@@ -384,8 +384,18 @@ describe('Agent view conversation list projection', () => {
   })
 
   test('a full update parses only displayed channel timestamps and does not map or filter whole lists', () => {
-    // Fresh records, so no earlier test's parse cache can hide a timestamp read.
-    const coldReadState = readState.map((state) => ({ ...state }))
+    // Fresh records with timestamps not seen by earlier tests, so no cache can hide a parse.
+    const coldReadState = readState.map((state) =>
+      state.latestActivityAt
+        ? { ...state, latestActivityAt: state.latestActivityAt.replace(/\.000Z$/, '.123Z') }
+        : { ...state }
+    )
+    const displayed = new Set([...direct, ...groups].map(({ id }) => id))
+    const uniqueDisplayedTimestamps = new Set(
+      coldReadState
+        .filter((state) => displayed.has(state.channelId) && state.latestActivityAt)
+        .map((state) => state.latestActivityAt)
+    )
     const parse = spyOn(Date, 'parse')
     const toSorted = spyOn(Array.prototype, 'toSorted')
     const sort = spyOn(Array.prototype, 'sort')
@@ -406,12 +416,15 @@ describe('Agent view conversation list projection', () => {
         coldReadState,
         projection.byChannel
       )
-      // Every channel with a summary is parsed once; the project summary, the quiet group and
-      // the second pass over the list are skipped.
-      expect(parse.mock.calls).toHaveLength(direct.length + groups.length - 1)
-      expect(toSorted.mock.contexts).toEqual([direct, groups])
-      expect(sort.mock.contexts).toHaveLength(1)
-      expect((sort.mock.contexts[0] as unknown[]).length).toBe(2 + sessions.length)
+      // Every displayed timestamp string is parsed once; the project summary, the quiet group,
+      // identical timestamps and the second pass over the list are skipped.
+      expect(parse.mock.calls).toHaveLength(uniqueDisplayedTimestamps.size)
+      expect(parse.mock.calls).toHaveLength(5)
+      expect(toSorted).not.toHaveBeenCalled()
+      expect(sort.mock.contexts).toHaveLength(3)
+      expect((sort.mock.contexts[0] as unknown[]).length).toBe(direct.length)
+      expect((sort.mock.contexts[1] as unknown[]).length).toBe(groups.length)
+      expect((sort.mock.contexts[2] as unknown[]).length).toBe(2 + sessions.length)
       for (const array of [
         coldReadState,
         direct,
@@ -448,7 +461,10 @@ describe('Agent view conversation list projection', () => {
 
       // One changed read-state record reparses only that record.
       const deltaReadState = [...coldReadState]
-      deltaReadState[0] = activityState('lead-old', 70)
+      deltaReadState[0] = {
+        ...activityState('lead-old', 70),
+        latestActivityAt: new Date(Date.UTC(2026, 2, 1, 0, 70, 0, 124)).toISOString(),
+      }
       const deltaProjection = projectReadState(deltaReadState)
       const deltaOrdered = agentViewConversations(
         navigation,

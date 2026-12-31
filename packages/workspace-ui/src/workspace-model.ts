@@ -41,27 +41,44 @@ export function reconcileWorkspaceChannelSelection(
 ): WorkspaceSelectionDecision {
   if (!input.channels) return { action: 'wait' }
 
-  if (input.selectedChannelId && input.channels.some(({ id }) => id === input.selectedChannelId)) {
-    return {
-      action: 'preserve',
-      clearExplicitSelection: input.explicitSelection === input.selectedChannelId,
+  const { channels, explicitSelection, navigation, selectedChannelId } = input
+  if (selectedChannelId) {
+    let selectedPresent = false
+    const channelCount = channels.length
+    for (let index = 0; index < channelCount; index += 1) {
+      if (channels[index]!.id === selectedChannelId) {
+        selectedPresent = true
+        break
+      }
+    }
+    if (selectedPresent) {
+      return {
+        action: 'preserve',
+        clearExplicitSelection: explicitSelection === selectedChannelId,
+      }
+    }
+    if (selectedChannelId === explicitSelection) {
+      return { action: 'preserve', clearExplicitSelection: false }
     }
   }
 
-  if (input.selectedChannelId && input.selectedChannelId === input.explicitSelection) {
-    return { action: 'preserve', clearExplicitSelection: false }
+  let firstProject: ProjectNavigationItem | undefined
+  const projects = navigation.projects
+  const projectCount = projects.length
+  for (let index = 0; index < projectCount; index += 1) {
+    const project = projects[index]!
+    if (project.selectionChannelId) {
+      firstProject = project
+      break
+    }
   }
-
-  const firstProject = input.navigation.projects.find(
-    ({ selectionChannelId }) => selectionChannelId
-  )
   const channelId =
     firstProject?.selectionChannelId ??
-    input.navigation.directAgentChannels[0]?.id ??
-    input.navigation.groupChannels[0]?.id
+    navigation.directAgentChannels[0]?.id ??
+    navigation.groupChannels[0]?.id
   return channelId
-    ? { action: 'select', channelId, projectId: firstProject?.project.id ?? null }
-    : input.selectedChannelId
+    ? { action: 'select', channelId, projectId: firstProject ? firstProject.project.id : null }
+    : selectedChannelId
       ? { action: 'clear' }
       : { action: 'wait' }
 }
@@ -74,49 +91,78 @@ function compareChannels(left: ChannelSummary, right: ChannelSummary) {
   )
 }
 
+function compareProjects(left: ProjectSummary, right: ProjectSummary) {
+  return (
+    left.sortOrder - right.sortOrder ||
+    left.name.localeCompare(right.name) ||
+    left.id.localeCompare(right.id)
+  )
+}
+
 export function projectWorkspaceNavigation(
   projects: readonly ProjectSummary[],
   channels: readonly ChannelSummary[]
 ): WorkspaceNavigation {
-  const activeChannels = channels.filter(({ lifecycleState }) => lifecycleState === 'active')
-  // One pass over the conversations instead of one filter per project: this runs after every
-  // message event.
+  // One pass classifies each active conversation instead of filtering the whole list once per
+  // kind. This runs after every message and channel event.
   const channelsByProject = new Map<string, ChannelSummary[]>()
-  for (const channel of activeChannels) {
-    if (channel.kind !== 'project' || !channel.projectId) continue
-    const list = channelsByProject.get(channel.projectId)
-    if (list) list.push(channel)
-    else channelsByProject.set(channel.projectId, [channel])
+  const directAgentChannels: ChannelSummary[] = []
+  const groupChannels: ChannelSummary[] = []
+  const channelCount = channels.length
+  for (let index = 0; index < channelCount; index += 1) {
+    const channel = channels[index]!
+    if (channel.lifecycleState !== 'active') continue
+    const kind = channel.kind
+    if (kind === 'project') {
+      const projectId = channel.projectId
+      if (!projectId) continue
+      const list = channelsByProject.get(projectId)
+      if (list) list.push(channel)
+      else channelsByProject.set(projectId, [channel])
+    } else if (kind === 'direct_agent') {
+      directAgentChannels.push(channel)
+    } else if (kind === 'group') {
+      groupChannels.push(channel)
+    }
   }
-  const projectItems = [...projects]
-    .filter(({ lifecycleState }) => lifecycleState === 'active')
-    .toSorted(
-      (left, right) =>
-        left.sortOrder - right.sortOrder ||
-        left.name.localeCompare(right.name) ||
-        left.id.localeCompare(right.id)
-    )
-    .map((project) => {
-      const projectChannels = (channelsByProject.get(project.id) ?? []).toSorted(compareChannels)
-      const primaryChannel = projectChannels.find(
-        ({ isPrimaryProjectChannel }) => isPrimaryProjectChannel
-      )
-      return Object.freeze({
+  if (directAgentChannels.length > 1) directAgentChannels.sort(compareChannels)
+  if (groupChannels.length > 1) groupChannels.sort(compareChannels)
+
+  const activeProjects: ProjectSummary[] = []
+  const projectCount = projects.length
+  for (let index = 0; index < projectCount; index += 1) {
+    const project = projects[index]!
+    if (project.lifecycleState === 'active') activeProjects.push(project)
+  }
+  if (activeProjects.length > 1) activeProjects.sort(compareProjects)
+
+  const projectItems: ProjectNavigationItem[] = []
+  const activeProjectCount = activeProjects.length
+  for (let index = 0; index < activeProjectCount; index += 1) {
+    const project = activeProjects[index]!
+    const projectChannels = channelsByProject.get(project.id) ?? []
+    if (projectChannels.length > 1) projectChannels.sort(compareChannels)
+    let primaryChannel: ChannelSummary | undefined
+    for (let channelIndex = 0; channelIndex < projectChannels.length; channelIndex += 1) {
+      const channel = projectChannels[channelIndex]!
+      if (channel.isPrimaryProjectChannel) {
+        primaryChannel = channel
+        break
+      }
+    }
+    const selectionChannel = primaryChannel ?? projectChannels[0]
+    projectItems.push(
+      Object.freeze({
         ...(primaryChannel ? { primaryChannel } : {}),
         project,
-        ...(primaryChannel || projectChannels[0]
-          ? { selectionChannelId: (primaryChannel ?? projectChannels[0])!.id }
-          : {}),
+        ...(selectionChannel ? { selectionChannelId: selectionChannel.id } : {}),
         visibleChannels: Object.freeze(projectChannels.length > 1 ? projectChannels : []),
       })
-    })
+    )
+  }
   return Object.freeze({
-    directAgentChannels: Object.freeze(
-      activeChannels.filter(({ kind }) => kind === 'direct_agent').toSorted(compareChannels)
-    ),
-    groupChannels: Object.freeze(
-      activeChannels.filter(({ kind }) => kind === 'group').toSorted(compareChannels)
-    ),
+    directAgentChannels: Object.freeze(directAgentChannels),
+    groupChannels: Object.freeze(groupChannels),
     projects: Object.freeze(projectItems),
   })
 }
@@ -126,18 +172,44 @@ export function projectWorkspaceNavigation(
  * the read state does not cover, sorts last, and ties keep the order given (the server's).
  * `rank` lifts a class of conversations, such as the workspace lead's, above the rest.
  */
+type ActivitySortEntry = Readonly<{
+  at: number
+  channel: ChannelSummary
+  rank: number
+}>
+
+function compareActivitySortEntries(left: ActivitySortEntry, right: ActivitySortEntry) {
+  return left.rank - right.rank || right.at - left.at
+}
+
+const zeroRank = () => 0
+
 export function orderConversationsByActivity(
   channels: readonly ChannelSummary[],
   readState: ReadonlyMap<string, Pick<ChannelReadStateSummary, 'latestActivityAt'>>,
-  rank: (channel: ChannelSummary) => number = () => 0
+  rank: (channel: ChannelSummary) => number = zeroRank
 ): ChannelSummary[] {
   // Parse each timestamp once, not twice per comparison. The cache follows the read-state record,
   // so a refetched list that shares unchanged records skips parsing them again.
+  const length = channels.length
   const activity = new Map<string, number>()
-  for (const channel of channels) activity.set(channel.id, activityOf(readState.get(channel.id)))
-  return channels.toSorted(
-    (left, right) => rank(left) - rank(right) || activity.get(right.id)! - activity.get(left.id)!
-  )
+  for (let index = 0; index < length; index += 1) {
+    const channel = channels[index]!
+    const id = channel.id
+    activity.set(id, activityOf(readState.get(id)))
+  }
+  if (length <= 1) return length === 1 ? [channels[0]!] : []
+  // Compute rank and activity once per row so the comparator only compares numbers. Ties keep
+  // the given order, as a stable sort did before.
+  const entries: ActivitySortEntry[] = []
+  for (let index = 0; index < length; index += 1) {
+    const channel = channels[index]!
+    entries.push({ at: activity.get(channel.id)!, channel, rank: rank(channel) })
+  }
+  entries.sort(compareActivitySortEntries)
+  const ordered: ChannelSummary[] = []
+  for (let index = 0; index < length; index += 1) ordered.push(entries[index]!.channel)
+  return ordered
 }
 
 type ActivityEntry = Pick<ChannelReadStateSummary, 'latestActivityAt'>
@@ -146,13 +218,30 @@ const parsedActivity = new WeakMap<
   Readonly<{ timestamp: string | undefined; at: number }>
 >()
 
+// Fresh equal read-state records reuse the timestamp parse for the same instant. The map is
+// bounded so long-lived sessions with many workspaces do not retain every timestamp seen.
+const parsedTimestampCache = new Map<string, number>()
+const PARSED_TIMESTAMP_CACHE_LIMIT = 8192
+
+function parseActivityTimestamp(timestamp: string): number {
+  const cached = parsedTimestampCache.get(timestamp)
+  if (cached !== undefined) return cached
+  const at = Date.parse(timestamp) || 0
+  if (parsedTimestampCache.size >= PARSED_TIMESTAMP_CACHE_LIMIT) {
+    const oldest = parsedTimestampCache.keys().next().value
+    if (oldest !== undefined) parsedTimestampCache.delete(oldest)
+  }
+  parsedTimestampCache.set(timestamp, at)
+  return at
+}
+
 /** The parsed activity timestamp of a read-state entry, reused while its timestamp is unchanged. */
 function activityOf(state: ActivityEntry | undefined): number {
   if (!state) return 0
   const timestamp = state.latestActivityAt
   const cached = parsedActivity.get(state)
   if (cached && cached.timestamp === timestamp) return cached.at
-  const at = Date.parse(timestamp ?? '') || 0
+  const at = timestamp ? parseActivityTimestamp(timestamp) : 0
   parsedActivity.set(state, { timestamp, at })
   return at
 }
@@ -188,7 +277,16 @@ type ReadStateByChannel = ReadonlyMap<
 function readStateIndex(
   readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
 ): ReadStateByChannel {
-  return new Map(readState.map((state) => [state.channelId, state] as const))
+  const byChannel = new Map<
+    string,
+    Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>
+  >()
+  const length = readState.length
+  for (let index = 0; index < length; index += 1) {
+    const state = readState[index]!
+    byChannel.set(state.channelId, state)
+  }
+  return byChannel
 }
 
 function workspaceLeadIds(
@@ -264,26 +362,27 @@ export function listedConversations(
   readStateByChannel: ReadStateByChannel = readStateIndex(readState)
 ): readonly ListedConversation[] {
   const lead = workspaceLeadIds(agents)
-  const leading: ListedConversation[] = []
+  const listed: ListedConversation[] = []
   const others: { at: number; listed: ListedConversation }[] = []
   // One pass over the ordered directs: the lead's own keep their ordered order, the others merge
   // with the local sessions by activity, ties keeping the direct before the session as before.
   for (const channel of ordered.direct) {
-    if (lead.has(channel.agentId ?? '')) leading.push(listedChannelRow(channel))
+    if (lead.has(channel.agentId ?? '')) listed.push(listedChannelRow(channel))
     else
       others.push({
         at: activityOf(readStateByChannel.get(channel.id)),
         listed: listedChannelRow(channel),
       })
   }
-  for (const session of sessions) {
+  const sessionCount = sessions.length
+  for (let index = 0; index < sessionCount; index += 1) {
+    const session = sessions[index]!
     others.push({
       at: Math.max(session.touchedAt, session.madeAt),
       listed: { kind: 'local', id: session.id, session },
     })
   }
-  others.sort((left, right) => right.at - left.at)
-  const listed = [...leading]
+  if (others.length > 1) others.sort((left, right) => right.at - left.at)
   for (const entry of others) listed.push(entry.listed)
   for (const channel of ordered.group) listed.push(listedChannelRow(channel))
   return listed
