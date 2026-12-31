@@ -4,6 +4,8 @@ import {
   applyDesktopWorkspaceCors,
   desktopTrustedOrigins,
   desktopWorkspacePreflight,
+  guardDesktopWorkspaceRequest,
+  handleDesktopWorkspacePreflight,
   rejectUntrustedDesktopWorkspaceRequest,
   trustedDesktopWorkspaceRequest,
 } from '../src/server/desktop-workspace'
@@ -118,5 +120,41 @@ describe('desktop workspace HTTP boundary', () => {
     )
     expect(untrustedPreflight.status).toBe(403)
     expect(untrustedPreflight.headers.get('access-control-allow-origin')).toBeNull()
+  })
+})
+
+const limited = () => new Response(null, { headers: { 'Retry-After': '30' }, status: 429 })
+
+describe('desktop workspace requests under the configured origins', () => {
+  test('the guard lets the shell through and refuses a page that claims to be it', async () => {
+    const environment = { NODE_ENV: 'production' } as NodeJS.ProcessEnv
+    expect(guardDesktopWorkspaceRequest(request(SHELL_ORIGIN), environment)).toBeNull()
+    const refused = guardDesktopWorkspaceRequest(request('https://evil.example'), environment)
+    expect(refused?.status).toBe(403)
+    expect(refused?.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  test('a preflight is answered for the shell only', () => {
+    expect(
+      handleDesktopWorkspacePreflight(request(SHELL_ORIGIN)).headers.get(
+        'access-control-allow-origin'
+      )
+    ).toBe(SHELL_ORIGIN)
+    expect(
+      handleDesktopWorkspacePreflight(request('https://evil.example')).headers.get(
+        'access-control-allow-origin'
+      )
+    ).toBeNull()
+  })
+
+  test('the desktop can read how long to wait before it asks again', () => {
+    const shared = applyDesktopWorkspaceCors(limited(), request(SHELL_ORIGIN), trustedOrigins)
+    expect(shared.headers.get('access-control-expose-headers')).toBe('Retry-After')
+    const other = applyDesktopWorkspaceCors(
+      limited(),
+      request('https://evil.example'),
+      trustedOrigins
+    )
+    expect(other.headers.get('access-control-expose-headers')).toBeNull()
   })
 })
