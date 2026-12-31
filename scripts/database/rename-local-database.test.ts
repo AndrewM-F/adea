@@ -8,6 +8,7 @@ import {
   renameStatements,
   rewriteLocalUrls,
 } from './rename-local-database.ts'
+import { runHostEffect } from '../tooling/host-effect.ts'
 
 const legacyRoles = [LEGACY_NAMES.admin, LEGACY_NAMES.app, LEGACY_NAMES.migration]
 const adeaRoles = [ADEA_NAMES.admin, ADEA_NAMES.app, ADEA_NAMES.migration]
@@ -188,4 +189,66 @@ test('fails closed when neither local administrator can authenticate', async () 
     })
   ).rejects.toThrow('could not sign in')
   expect(attempted).toEqual([ADEA_NAMES.admin, LEGACY_NAMES.admin])
+})
+
+test('a server that already uses the Adea names is only checked, and its env files still catch up', async () => {
+  const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { renameLocalDatabase } = await import('./rename-local-database.ts')
+  const root = mkdtempSync(join(tmpdir(), 'adea-rename-done-'))
+  mkdirSync(join(root, 'apps/web'), { recursive: true })
+  const stale = join(root, 'apps/web/.env')
+  const current = join(root, 'apps/web/.dev.vars')
+  writeFileSync(
+    stale,
+    'DATABASE_URL=postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq\n'
+  )
+  writeFileSync(current, 'OTHER=1\n')
+  let writes = 0
+  let closes = 0
+  // A tagged-template stand-in for Bun's `SQL` class, which a fake cannot be structurally.
+  const client = Object.assign(
+    (value: TemplateStringsArray | string[]) => {
+      if (!('raw' in value)) return value
+      const query = value.join('?')
+      if (query.includes('pg_database')) return Promise.resolve([{ datname: ADEA_NAMES.database }])
+      if (query.includes('pg_roles'))
+        return Promise.resolve(adeaRoles.map((rolname) => ({ rolname })))
+      if (query.includes('pg_stat_activity')) return Promise.resolve([{ count: 0 }])
+      return Promise.resolve([{ role: ADEA_NAMES.app, database: ADEA_NAMES.database }])
+    },
+    {
+      unsafe: async () => {
+        writes += 1
+      },
+      close: async () => {
+        closes += 1
+      },
+    }
+  ) as unknown as SQL
+  try {
+    await renameLocalDatabase({
+      port: '55432',
+      root,
+      connect: async () => client,
+      createApp: () => client,
+    })
+    expect(writes).toBe(0)
+    expect(closes).toBe(2)
+    expect(readFileSync(stale, 'utf8')).toBe(
+      'DATABASE_URL=postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea\n'
+    )
+    expect(readFileSync(current, 'utf8')).toBe('OTHER=1\n')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the command refuses a port that is not a number before it connects anywhere', async () => {
+  const { mainEffect } = await import('./rename-local-database.ts')
+  for (const port of ['db.example.com', '5432/other', '1'])
+    await expect(runHostEffect(mainEffect({ ADEA_POSTGRES_PORT: port }))).rejects.toThrow(
+      'ADEA_POSTGRES_PORT must be a port number'
+    )
 })

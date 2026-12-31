@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -860,8 +860,84 @@ describe('committed evidence records', () => {
   })
 })
 
+describe('what a presence probe or an unmeasured criterion may claim', () => {
+  test('a probe is present only when main has it, and a candidate that adds it is reported beside main', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'readiness-presence-'))
+    try {
+      git(dir, ['init', '-q'])
+      const main = commit(dir, { 'src/a.ts': 'export const alpha = 1\n' }, 'main')
+      const candidate = commit(dir, { 'src/b.ts': 'export const beta = 1\n' }, 'candidate')
+      const presence = (id: string, probe: string) =>
+        tinyCriterion(id, 'operations', { kind: 'presence', probes: [probe] })
+      const gap = (id: string, kind: string) =>
+        tinyCriterion(id, 'operations', { kind, reason: `${kind} here` })
+      const subject = {
+        ...tinyInventory(),
+        probes: {
+          alpha: { pattern: 'alpha', paths: ['src'] },
+          beta: { pattern: 'beta', paths: ['src'] },
+        },
+        criteria: [
+          presence('OPS-01', 'alpha'),
+          presence('OPS-02', 'beta'),
+          gap('OPS-03', 'not-measured'),
+          gap('OPS-04', 'unavailable'),
+          gap('OPS-05', 'not-claimed'),
+        ],
+      }
+      const measured = buildMeasurements(subject, {
+        cwd: dir,
+        mainRevision: main,
+        candidates: { '7': candidate },
+      })
+      expect(byId(measured, 'OPS-01')).toMatchObject({
+        status: 'present',
+        revision: main,
+        main: [{ probe: 'alpha', revision: main, count: 1, files: ['src/a.ts'] }],
+      })
+      expect(byId(measured, 'OPS-02')).toMatchObject({
+        status: 'absent',
+        main: [{ probe: 'beta', revision: main, count: 0, files: [] }],
+        candidates: [
+          {
+            pr: 7,
+            probes: [{ probe: 'beta', revision: candidate, count: 1, files: ['src/b.ts'] }],
+          },
+        ],
+      })
+      for (const [id, status] of [
+        ['OPS-03', 'not-measured'],
+        ['OPS-04', 'unavailable'],
+        ['OPS-05', 'not-claimed'],
+      ])
+        expect(byId(measured, id!)).toMatchObject({ status, reason: `${status} here` })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a malformed scan entry is a problem, not a clean surface', () => {
+    const [chat, ...rest] = surfaceEntries(AUDIT_SURFACES)
+    for (const [surfaces, problem] of [
+      [[chat, ...rest, 'settings'], 'surfaces[4] is not an object'],
+      [[{ ...chat, violations: ['color-contrast'] }, ...rest], 'chat has a malformed violation'],
+    ] as const)
+      expect(summarizeAxe(auditArtifact({ surfaces }), 0)).toMatchObject({
+        status: 'invalid',
+        problems: expect.arrayContaining([problem]),
+      })
+  })
+})
+
 test('the readiness CLI checks the committed inventory and rejects missing measurement inputs', async () => {
   await expect(runHostEffect(runCliEffect(['check']))).resolves.toBeUndefined()
+  const log = spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    await runHostEffect(runCliEffect(['check-receipt']))
+    expect(log).toHaveBeenCalledWith('Readiness receipt matches the committed inventory bytes.')
+  } finally {
+    log.mockRestore()
+  }
   await expect(runHostEffect(runCliEffect(['measure']))).rejects.toThrow('measure needs --main')
   await expect(
     runHostEffect(runCliEffect(['measure', '--main', 'HEAD', '--candidate', 'invalid']))

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   e2ePreparationCommands,
   runE2ePreparation,
+  runInheritedCommand,
   type PreparationCommand,
 } from './e2e-preparation.ts'
 
@@ -143,6 +144,32 @@ test('aborting preparation terminates and settles owned commands', async () => {
   const error = (await outcome) as AggregateError
   expect(error).toBeInstanceOf(AggregateError)
   expect(error.errors).toHaveLength(1)
+})
+
+test('one inherited command gets only the given environment, and an interrupted run never starts it', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'adea-inherited-command-'))
+  const out = join(directory, 'seen')
+  const script = `require('node:fs').writeFileSync(${JSON.stringify(out)}, String(process.env.GIVEN) + String(process.env.AMBIENT_FIXTURE))`
+  process.env['AMBIENT_FIXTURE'] = 'leaked'
+  try {
+    await expect(
+      runInheritedCommand(process.execPath, ['-e', script], AbortSignal.abort())
+    ).rejects.toThrow('Preparation aborted')
+    expect(existsSync(out)).toBe(false)
+    await runInheritedCommand(
+      process.execPath,
+      ['-e', script],
+      null,
+      replacedEnvironment({ GIVEN: 'yes' })
+    )
+    expect(readFileSync(out, 'utf8')).toBe('yesundefined')
+    await expect(runInheritedCommand(process.execPath, ['-e', 'process.exit(4)'])).rejects.toThrow(
+      'exit code 4'
+    )
+  } finally {
+    delete process.env['AMBIENT_FIXTURE']
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 /** How many live fixture descendants carry `marker` in their command line. */

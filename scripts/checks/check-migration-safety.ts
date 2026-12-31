@@ -93,21 +93,36 @@ export function guardedTags(journal: string, last = LAST_UNGUARDED): string[] {
   return tags.slice(index + 1)
 }
 
-if (import.meta.main) {
+/** What the guard says about a checkout: every finding with how to fix it, or that it passed. */
+export function guardMigrations(repository: string): { passed: boolean; report: string } {
   const directory = 'packages/db/drizzle'
-  const root = join(import.meta.dir, '../..', directory)
+  const root = join(repository, directory)
   const tags = guardedTags(readFileSync(join(root, 'meta/_journal.json'), 'utf8'))
   const findings = tags.flatMap((tag) =>
     checkMigration(`${directory}/${tag}.sql`, readFileSync(join(root, `${tag}.sql`), 'utf8'))
   )
-  for (const { file, line, message } of findings) console.error(`${file}:${line}: ${message}`)
-  if (findings.length > 0) {
-    console.error(
-      '\nAdd first, and remove in a later merge, once no released version reads the old shape. When it is safe' +
-        `\nnow, say why in the file: "-- safe-to-release: <reason>" (at least ${SHORTEST_REASON} characters).` +
-        '\nSee docs/database-operations.md, "Migration workflow".'
-    )
+  if (findings.length === 0)
+    return {
+      passed: true,
+      report: `Migration guard passed (${tags.length} migration(s) after ${LAST_UNGUARDED})`,
+    }
+  return {
+    passed: false,
+    report: [
+      ...findings.map(({ file, line, message }) => `${file}:${line}: ${message}`),
+      '',
+      'Add first, and remove in a later merge, once no released version reads the old shape. When it is safe',
+      `now, say why in the file: "-- safe-to-release: <reason>" (at least ${SHORTEST_REASON} characters).`,
+      'See docs/database-operations.md, "Migration workflow".',
+    ].join('\n'),
+  }
+}
+
+if (import.meta.main) {
+  const { passed, report } = guardMigrations(join(import.meta.dir, '../..'))
+  if (!passed) {
+    console.error(report)
     process.exit(1)
   }
-  console.log(`Migration guard passed (${tags.length} migration(s) after ${LAST_UNGUARDED})`)
+  console.log(report)
 }

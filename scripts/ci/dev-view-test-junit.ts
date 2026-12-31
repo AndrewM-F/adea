@@ -105,22 +105,24 @@ export function run(
   return runHostSync(runEffect(extra, test))
 }
 
-function mainEffect(argv: readonly string[]) {
-  return runEffect(argv).pipe(
+function mainEffect(
+  argv: readonly string[],
+  test?: (extra: readonly string[]) => number
+): Effect.Effect<number> {
+  return runEffect(argv, test).pipe(
     Effect.catch((failure) => {
       const error = failure.original
       console.error(error instanceof Error ? error.message : 'Dev View tests could not report')
       return Effect.succeed(1)
-    }),
-    Effect.tap((code) =>
-      Effect.sync(() => {
-        process.exitCode = code
-      })
-    ),
-    Effect.asVoid
+    })
   )
 }
 
+/** The command's exit code: the tests' own, or 1 with the reason printed when no report is complete. */
+export function main(argv: readonly string[], test?: (extra: readonly string[]) => number): number {
+  return runHostSync(mainEffect(argv, test))
+}
+
 if (import.meta.main) {
-  runHostSync(mainEffect(process.argv.slice(2)))
+  process.exitCode = main(process.argv.slice(2))
 }

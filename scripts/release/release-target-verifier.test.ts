@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path'
 import {
   PLATFORM_RENDERER,
   LINUX_INSTANCE_LOCK_GUARD,
+  linuxActivationProvenanceBytes,
   nativeWrapperProvenanceBytes,
   STOCK_CEF_HELPER_SHA256,
   STOCK_NATIVE_WRAPPER_CODE_DIGEST,
@@ -539,6 +540,30 @@ ${LINUX_ACTIVATION_GUARD}30000))) return;`
     withArchive('linux-x64', { replace: replacement, links: { [helper]: 'main.js' } }, (path) =>
       expect(() => check(path)).toThrow('exactly one regular Linux instance activation helper')
     )
+  })
+
+  test('takes the activation helper to compare with from this build, and only for a launcher that uses it', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'adea-release-provenance-'))
+    const launcher = `${LINUX_ACTIVATION_LOADER}
+${LINUX_ACTIVATION_GUARD}30000))) return;`
+    try {
+      const legacy = archive(join(directory, 'legacy'), 'linux-x64')
+      const guarded = archive(join(directory, 'guarded'), 'linux-x64', {
+        replace: { 'Resources/main.js': launcher },
+      })
+      expect(await linuxActivationProvenanceBytes('linux-x64', legacy)).toBeUndefined()
+      expect(await linuxActivationProvenanceBytes('linux-x64', guarded)).toEqual(
+        Buffer.from(await linuxInstanceActivationBytes())
+      )
+      // Other platforms have no such launcher, so their archive is not read for one.
+      expect(await linuxActivationProvenanceBytes('windows-x64', guarded)).toBeUndefined()
+      writeFileSync(join(directory, 'cut-off.tar.zst'), readFileSync(guarded).subarray(0, 64))
+      await expect(
+        linuxActivationProvenanceBytes('linux-x64', join(directory, 'cut-off.tar.zst'))
+      ).rejects.toThrow('Could not read the app archive')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   test('the Linux postBuild stage leaves legacy launchers alone and stages the fixed helper once', async () => {

@@ -1,10 +1,13 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   declaredVersion,
   formatReceipt,
+  main,
   parseReceipt,
   RECEIPT_PATH,
   readTarEntry,
@@ -209,5 +212,42 @@ describe('sync-release-package-pins', () => {
     const receipt = parseReceipt(text)
     expect(formatReceipt(receipt)).toBe(text)
     expect(declaredVersion(TOOLS, readWorkspaceManifests())).toBe(receipt[TOOLS]?.version)
+  })
+
+  test('the command checks without writing, writes only verified pins, and leaves a bad one alone', async () => {
+    const declared = declaredVersion(TOOLS, readWorkspaceManifests())
+    const bytes = tarball(TOOLS, declared)
+    const published = registry([{ name: TOOLS, version: declared, bytes }])
+    const directory = mkdtempSync(join(tmpdir(), 'adea-release-pins-'))
+    const receiptPath = join(directory, 'pins.json')
+    const stale = formatReceipt({
+      [TOOLS]: { version: '0.0.1', integrity: `sha512-${'A'.repeat(86)}==` },
+    })
+    const current = formatReceipt({ [TOOLS]: { version: declared, integrity: sri(bytes) } })
+    const ports = { receiptPath, fetch: published.fetch }
+    const output = [
+      spyOn(console, 'log').mockImplementation(() => {}),
+      spyOn(console, 'error').mockImplementation(() => {}),
+    ]
+    try {
+      writeFileSync(receiptPath, stale)
+      expect(await main(['--check'], ports)).toBe(1)
+      expect(readFileSync(receiptPath, 'utf8')).toBe(stale)
+
+      await expect(main([], { receiptPath, fetch: unavailableRegistry })).rejects.toThrow('503')
+      expect(readFileSync(receiptPath, 'utf8')).toBe(stale)
+
+      expect(await main([], ports)).toBe(0)
+      expect(readFileSync(receiptPath, 'utf8')).toBe(current)
+      expect(await main(['--check'], ports)).toBe(0)
+
+      // A mistyped flag must not fall through to the command that writes.
+      writeFileSync(receiptPath, stale)
+      expect(await main(['--chek'], ports)).toBe(2)
+      expect(readFileSync(receiptPath, 'utf8')).toBe(stale)
+    } finally {
+      for (const spy of output) spy.mockRestore()
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })
