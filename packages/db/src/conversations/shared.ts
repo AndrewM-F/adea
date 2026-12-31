@@ -221,7 +221,7 @@ async function requireWorkspaceUser(database: Database, workspaceId: string, use
   if (!membership) throw new Error('Conversation participant unavailable')
 }
 
-export async function validateParticipant(
+async function validateParticipant(
   database: Database,
   workspaceId: string,
   participant: ConversationParticipantRef
