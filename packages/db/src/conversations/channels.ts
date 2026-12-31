@@ -58,7 +58,7 @@ import {
   requireActiveProject,
   requireGroupMutationStanding,
   requireMembership,
-  validateParticipant,
+  validateParticipants,
 } from './shared'
 import type { ChannelRow, Database } from './shared'
 
@@ -1366,9 +1366,14 @@ export async function setChannelParticipants(
     if (channel.version !== expectedVersion) throw new Error('Channel version conflict')
     const unique = new Map(participants.map((entry) => [stableKey(entry), entry])).values()
     const normalized = [...unique]
-    for (const participant of normalized)
-      await validateParticipant(transaction, workspaceId, participant)
+    await validateParticipants(transaction, workspaceId, normalized)
     if (normalized.length) {
+      const userIds = normalized.flatMap((participant) =>
+        participant.kind === 'user' ? [participant.userId] : []
+      )
+      const agentIds = normalized.flatMap((participant) =>
+        participant.kind === 'agent' ? [participant.agentId] : []
+      )
       const quarantined = await transaction
         .select({ id: legacyAudienceQuarantine.id })
         .from(legacyAudienceQuarantine)
@@ -1377,15 +1382,22 @@ export async function setChannelParticipants(
             eq(legacyAudienceQuarantine.workspaceId, workspaceId),
             eq(legacyAudienceQuarantine.channelId, channelId),
             or(
-              ...normalized.map((participant) =>
-                and(
-                  eq(legacyAudienceQuarantine.principalKind, participant.kind),
-                  eq(
-                    legacyAudienceQuarantine.principalId,
-                    participant.kind === 'user' ? participant.userId : participant.agentId
-                  )
-                )!
-              )
+              ...(userIds.length
+                ? [
+                    and(
+                      eq(legacyAudienceQuarantine.principalKind, 'user'),
+                      inArray(legacyAudienceQuarantine.principalId, userIds)
+                    )!,
+                  ]
+                : []),
+              ...(agentIds.length
+                ? [
+                    and(
+                      eq(legacyAudienceQuarantine.principalKind, 'agent'),
+                      inArray(legacyAudienceQuarantine.principalId, agentIds)
+                    )!,
+                  ]
+                : [])
             )
           )
         )
@@ -1475,45 +1487,44 @@ export async function setChannelParticipants(
     const audienceGrant = new Map(audienceRows.map((row) => [row.userId, row]))
     const enlistmentGrant = new Map(enlistmentRows.map((row) => [row.agentId, row]))
     const frontier = updated.latestMessageSequence
+    const newAudienceGrants: (typeof groupAudienceGrants.$inferInsert)[] = []
+    const newEnlistmentGrants: (typeof groupEnlistmentGrants.$inferInsert)[] = []
     for (const participant of normalized) {
       const existing =
         participant.kind === 'user'
           ? audienceGrant.get(participant.userId)
           : enlistmentGrant.get(participant.agentId)
-      const grantId =
-        existing?.grantId ??
-        (participant.kind === 'user'
-          ? `implicit:member:${participant.userId}`
-          : `implicit:member:${participant.agentId}`)
-      if (!existing && participant.kind === 'user')
-        await transaction
-          .insert(groupAudienceGrants)
-          .values({
-            channelId,
-            expiresAt: null,
-            grantId,
-            issuedAt: now,
-            revision: 1,
-            revokedAt: null,
-            userId: participant.userId,
-            workspaceId,
-          })
-          .onConflictDoNothing()
-      if (!existing && participant.kind === 'agent')
-        await transaction
-          .insert(groupEnlistmentGrants)
-          .values({
-            agentId: participant.agentId,
-            channelId,
-            expiresAt: null,
-            grantId,
-            issuedAt: now,
-            revision: 1,
-            revokedAt: null,
-            workspaceId,
-          })
-          .onConflictDoNothing()
+      if (existing) continue
+      if (participant.kind === 'user')
+        newAudienceGrants.push({
+          channelId,
+          expiresAt: null,
+          grantId: `implicit:member:${participant.userId}`,
+          issuedAt: now,
+          revision: 1,
+          revokedAt: null,
+          userId: participant.userId,
+          workspaceId,
+        })
+      else
+        newEnlistmentGrants.push({
+          agentId: participant.agentId,
+          channelId,
+          expiresAt: null,
+          grantId: `implicit:member:${participant.agentId}`,
+          issuedAt: now,
+          revision: 1,
+          revokedAt: null,
+          workspaceId,
+        })
     }
+    if (newAudienceGrants.length)
+      await transaction.insert(groupAudienceGrants).values(newAudienceGrants).onConflictDoNothing()
+    if (newEnlistmentGrants.length)
+      await transaction
+        .insert(groupEnlistmentGrants)
+        .values(newEnlistmentGrants)
+        .onConflictDoNothing()
     await transaction
       .delete(groupAdmissions)
       .where(
