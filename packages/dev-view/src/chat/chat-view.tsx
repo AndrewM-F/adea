@@ -29,8 +29,6 @@ import type {
 } from './model'
 import {
   createTranscriptAccumulator,
-  latestQueueVersion,
-  runStateCursor,
   transcriptWindow,
   bindCheckpointRestore,
   type AttachmentPort,
@@ -79,13 +77,13 @@ import {
   createChatRunStateCache,
   nativeCallOpen,
   nativeTurnOpen,
-  sessionRunEvents,
   sessionRunRelaunchInput,
   type SessionEndedRun,
   type SessionRunRecord,
 } from './model/terminal-run'
-import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
-import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
+import type { ChatUsageFigures, ChatUsageModel } from './model/usage'
+import type { ChatCommandSuggestion } from './model/available-commands'
+import { createChatViewFacts, createRunCreatedIndex } from './chat-view-facts'
 import { createFocusKeeper } from '../focus-return'
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { tuiBridge } from '../terminal/tui-bridge'
@@ -321,6 +319,31 @@ const ENDED_RUN_STATES: ReadonlySet<string> = new Set([
   'disconnected',
 ])
 
+const sameRelaunch = (
+  left: SessionEndedRun['relaunch'],
+  right: SessionEndedRun['relaunch']
+): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.harnessInstallationId === right.harnessInstallationId &&
+    left.agentProfileId === right.agentProfileId &&
+    left.agentProfileVersion === right.agentProfileVersion &&
+    left.modelId === right.modelId &&
+    left.effort === right.effort)
+
+const sameEndedRun = (
+  left: SessionEndedRun | undefined,
+  right: SessionEndedRun | undefined
+): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.harnessRunId === right.harnessRunId &&
+    left.terminal === right.terminal &&
+    left.detail === right.detail &&
+    sameRelaunch(left.relaunch, right.relaunch))
+
 /** A state that ends the live view, which `observe` acts on at once. */
 const endsLiveView = (state: TranscriptAccumulator): boolean =>
   state.availability.status === 'stale_generation' ||
@@ -374,20 +397,31 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const generation = createMemo(() => conversation().generation)
   const lifecycle = createMemo(() => conversation().status)
   const projection = createMemo(() => conversation().projection)
-  const timingScope = createMemo(() =>
-    JSON.stringify([
-      sessionId(),
-      generation(),
-      conversation().scope.accountId,
-      conversation().scope.workspaceId,
-      conversation().scope.runtimeNodeId,
-      props.terminalId,
-    ])
+  const timingScope = createMemo(
+    () => ({
+      runtimeSessionId: sessionId(),
+      generation: generation(),
+      accountId: conversation().scope.accountId,
+      workspaceId: conversation().scope.workspaceId,
+      runtimeNodeId: conversation().scope.runtimeNodeId,
+      terminalId: props.terminalId,
+    }),
+    {
+      equals: (left, right) =>
+        left.runtimeSessionId === right.runtimeSessionId &&
+        left.generation === right.generation &&
+        left.accountId === right.accountId &&
+        left.workspaceId === right.workspaceId &&
+        left.runtimeNodeId === right.runtimeNodeId &&
+        left.terminalId === right.terminalId,
+    }
   )
   // Both start from the conversation as it opens; the attach effect below resets them per session.
   const [sessionTranscript, setTranscript] = createSignal<TranscriptAccumulator>(
     untrack(() => initialTranscript(conversation()))
   )
+  const transcriptFacts = createChatViewFacts()
+  const rawRunIndex = createRunCreatedIndex()
   // The runs this chat shows (`terminalId`): another agent's conversation in the same session is
   // left out, so two panes' chats never mix.
   const runIdentity = () => ({
@@ -403,12 +437,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const [runRecords, setRunRecords] = createSignal<readonly SessionRunRecord[]>([])
   const windowLostRuns = createMemo(() => {
     const window = sessionTranscript()
-    return (
-      !window.retention.complete &&
-      !window.events.some(
-        (event) => event.kind === 'run.created' && event.runtimeSessionId === sessionId()
-      )
-    )
+    return !window.retention.complete && !rawRunIndex.hasRunCreated(window.events, sessionId())
   })
   createEffect(
     () => ({
@@ -635,9 +664,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // A structured run whose harness ended (crashed, killed, or gone with an earlier app): the live
   // stream is not a live session, so chat says the harness ended and offers to start it again, as
   // an ended terminal offers a new one.
-  const endedRun = createMemo(() => runState().endedRun, {
-    equals: (left, right) => JSON.stringify(left) === JSON.stringify(right),
-  })
+  const endedRun = createMemo(() => runState().endedRun, { equals: sameEndedRun })
   const [restarting, setRestarting] = createSignal(false)
   const [restartError, setRestartError] = createSignal<string | undefined>()
   // A pane's agent starts again from its own terminal (Show Agent TUI): a restart here would launch
@@ -714,7 +741,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // Streamed tokens do not change the run's state; reading the window length
   // here asked the host for its runs on every token (and never again once the
   // window was full).
-  const runCursor = createMemo(() => runStateCursor(transcript().events))
+  const runCursor = createMemo(() => transcriptFacts.runStateCursor(transcript().events))
   createEffect(
     () => {
       // A new turn-moving event, status or generation can change the run's state, so each one
@@ -807,7 +834,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
 
   const observeFirstReply = (next: TranscriptAccumulator) =>
     rendererFirstReply.tracking() &&
-    rendererFirstReply.observe(sessionRunEvents(next.events, runIdentity(), runRecords()))
+    rendererFirstReply.observe(
+      runStateCache.derive(next.events, runIdentity(), runRecords()).events
+    )
 
   const attach = async () => {
     const model = props.model
@@ -1101,7 +1130,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       deriveHandoffInputFromConversation({
         conversation: {
           ...conversation(),
-          events: displayed.events,
+          events: transcriptFacts.handoffEvents(displayed.events),
           retention: displayed.retention,
         },
         connected: connected(),
@@ -1128,16 +1157,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     keepEqual(previous, deriveHandoffView())
   )
   const suggestions = createMemo<readonly ChatCommandSuggestion[]>((previous) =>
-    keepEqual(previous, latestCommandSuggestions(transcript().events, generation()))
+    keepEqual(previous, transcriptFacts.commandSuggestions(transcript().events, generation()))
   )
   const usage = createMemo<ChatUsageFigures | undefined>((previous) =>
-    keepEqual(previous, latestUsageFigures(transcript().events, generation(), props.usageModel))
+    keepEqual(previous, transcriptFacts.usage(transcript().events, generation(), props.usageModel))
   )
   const queueVersion = createMemo(() =>
-    latestQueueVersion(transcript().events, {
-      runtimeSessionId: sessionId(),
-      generation: generation(),
-    })
+    transcriptFacts.queueVersion(transcript().events, sessionId(), generation())
   )
 
   const changeDraft: ChatDraftChange | undefined =
