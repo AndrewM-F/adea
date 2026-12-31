@@ -25,6 +25,7 @@ import {
   SESSION_EVENTS_FILE,
   type SessionEventInput,
 } from '../shell/src/dev-runtime/harness/events'
+import { createJsonlJournal } from '../shell/src/dev-runtime/jsonl-journal'
 import { readSessionEventRecords } from './support/session-event-journal'
 
 const SCOPE_A: Scope = {
@@ -497,6 +498,66 @@ describe('session event journal', () => {
       rename.mockRestore()
       dirSyncs.mockRestore()
     }
+  })
+
+  test('a log nobody writes to any more keeps no file open', async () => {
+    const dir = dataDir()
+    const opened = new Set<number>()
+    const { openSync, closeSync } = fs
+    const opens = spyOn(fs, 'openSync').mockImplementation(((
+      ...args: Parameters<typeof openSync>
+    ) => {
+      const fd = openSync(...args)
+      opened.add(fd)
+      return fd
+    }) as typeof openSync)
+    const closes = spyOn(fs, 'closeSync').mockImplementation((fd) => {
+      closeSync(fd)
+      opened.delete(fd)
+    })
+    try {
+      // Signing in, signing out and changing workspace each build the log again over the same file.
+      for (let index = 0; index < 4; index += 1) {
+        const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+        log.append(input())
+        log.append(input())
+      }
+      expect(opened.size).toBeGreaterThan(0)
+      for (let waited = 0; opened.size > 0 && waited < 4_000; waited += 50) await Bun.sleep(50)
+      expect(opened.size).toBe(0)
+    } finally {
+      opens.mockRestore()
+      closes.mockRestore()
+    }
+  })
+
+  test('on Windows no handle is held between appends, so another log can replace the file', () => {
+    const dir = dataDir()
+    const journal = createJsonlJournal<{ n: number }>({
+      file: join(dir, 'journal.jsonl'),
+      format: 'test',
+      version: 1,
+      label: 'test',
+      decode: (value) => value as { n: number },
+      keepWriteHandle: false,
+    })
+    journal.rewrite([])
+    const opens = spyOn(fs, 'openSync')
+    const closes = spyOn(fs, 'closeSync')
+    try {
+      for (let n = 0; n < 3; n += 1) {
+        expect(journal.refresh().kind).toBe('unchanged')
+        journal.append(JSON.stringify({ n }))
+        expect(closes).toHaveBeenCalledTimes(opens.mock.calls.length)
+      }
+      expect(opens).toHaveBeenCalledTimes(3)
+    } finally {
+      opens.mockRestore()
+      closes.mockRestore()
+    }
+    journal.forget()
+    const read = journal.refresh()
+    expect(read.kind === 'reload' && read.lines.map(({ n }) => n)).toEqual([0, 1, 2])
   })
 
   test('a durable append reuses its handle and compaction fsyncs and renames only after it returns', async () => {
