@@ -74,4 +74,40 @@ describe('Worker startup graph', () => {
       false
     )
   })
+
+  test('the Control Plane SDK catalog loads on the first operation, not at startup', () => {
+    // Importing `@adea-ai/sdk` re-exports the whole Control Plane contract and runtime-sdk schema
+    // catalog through its index. The host loads the SDK dynamically on the first request that
+    // needs a Control Plane operation, so isolate startup must not statically import it.
+    const { packages } = staticGraph(entry)
+    expect([...packages].filter((name) => name === '@adea-ai/sdk')).toEqual([])
+    expect([...packages].filter((name) => name.startsWith('@adea-ai/contracts'))).toEqual([])
+  })
+
+  test('cold relay and device-sync handlers are evaluated on their route paths, not at startup', () => {
+    // The relay protocol, lead-turn relay and SDK-backed device sync are cold paths. Their route
+    // files stay in the startup route tree, but each imports its handler module dynamically inside
+    // the request handler instead of evaluating it for every isolate.
+    const { modules } = staticGraph(entry)
+    const files = [...modules]
+    expect(
+      files.some((file) =>
+        file.endsWith('/start/routes/api/v1/workspaces/$workspaceId/relay/background.ts')
+      )
+    ).toBe(true)
+    expect(
+      files.some((file) =>
+        file.endsWith('/start/routes/api/v1/workspaces/$workspaceId/sync/$action.ts')
+      )
+    ).toBe(true)
+    for (const cold of [
+      '/server/pi-device-relay-routes.ts',
+      '/server/device-sync-routes.ts',
+      '/server/device-sync-authorization.ts',
+      '/server/lead-turn-relay.ts',
+      '/server/lead-turn-sdk-port.ts',
+      '/server/lead-turn-children.ts',
+    ])
+      expect(files.some((file) => file.endsWith(cold))).toBe(false)
+  })
 })

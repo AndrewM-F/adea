@@ -20,11 +20,6 @@ import {
   projectLeadTurnProgress,
 } from '@adea-ai/api-client/lead-turn-observation'
 import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
-import {
-  leadTurnChildrenQuery,
-  projectLeadTurnChildCancel,
-  projectLeadTurnChildrenPage,
-} from './lead-turn-children'
 import { LeadRuntimeRefusal } from './lead-runtime-refusal'
 export type LeadRuntimeScope = Readonly<{
   workspaceId: string
@@ -841,6 +836,9 @@ export function createLeadTurnRuntimeEffect(
           }
         })
       return Effect.gen(function* () {
+        const { leadTurnChildrenQuery, projectLeadTurnChildrenPage } = yield* settledStep(
+          () => import('./lead-turn-children')
+        )
         const page = leadTurnChildrenQuery(query)
         const authority = seed
           ? seeded(scope, seed)
@@ -935,6 +933,9 @@ export function createLeadTurnRuntimeEffect(
           return yield* unavailable('OUTCOME_UNKNOWN')
         }
         return yield* Effect.gen(function* () {
+          const { projectLeadTurnChildCancel } = yield* settledStep(
+            () => import('./lead-turn-children')
+          )
           const result = projectLeadTurnChildCancel(value, delegationId)
           binding(result.binding, authority.intentId, prior)
           checkedHeld(scope, held)

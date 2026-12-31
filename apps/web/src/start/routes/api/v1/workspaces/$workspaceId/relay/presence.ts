@@ -1,10 +1,14 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../server/desktop-workspace'
-import { handlePiDeviceRelayPresence } from '../../../../../../../server/pi-device-relay-routes'
+
+// Relay handlers pull the relay protocol and lead-turn runtime graph; load them on the relay
+// path instead of evaluating them at isolate startup.
+const relayRoutes = () => import('../../../../../../../server/pi-device-relay-routes')
 export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/relay/presence')({
   server: {
     handlers: {
-      GET: ({ request, params }) => handlePiDeviceRelayPresence(request, params),
+      GET: async ({ request, params }) =>
+        (await relayRoutes()).handlePiDeviceRelayPresence(request, params),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

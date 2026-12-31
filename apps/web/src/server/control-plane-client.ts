@@ -10,10 +10,9 @@
  * No `server-only` marker: Bun-run unit tests import this module directly,
  * and the compiled client-boundary guard keeps `src/server` out of browsers.
  */
-import { ControlPlaneClient, ControlPlaneClientError } from '@adea-ai/sdk'
 import { Cause, Effect, Exit, Option } from 'effect'
 
-import { callControlPlaneOperation } from './control-plane-sdk'
+import { callControlPlaneOperation, loadControlPlaneSdk } from './control-plane-sdk'
 
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
@@ -233,6 +232,7 @@ export async function postControlPlane(
     OPAQUE_ID_PATTERN.test(body.requestId)
       ? body.requestId
       : ''
+  let sdk: typeof import('@adea-ai/sdk') | undefined
   try {
     if (
       !origin ||
@@ -252,7 +252,8 @@ export async function postControlPlane(
       !controlPlaneOriginAllowed(url, environment)
     )
       throw new Error('Invalid Control Plane origin')
-    const client = new ControlPlaneClient({
+    sdk = await loadControlPlaneSdk()
+    const client = new sdk.ControlPlaneClient({
       baseUrl: controlPlaneSdkBaseUrl(url),
       credential: credential.token,
       fetch: workersServiceFetch(dependencies.fetch ?? controlPlaneFetch()),
@@ -270,7 +271,8 @@ export async function postControlPlane(
     // SDK errors can contain upstream text. Carry only a validated code from
     // a correlated rejection; everything else is a fixed unavailable error.
     const validRejection =
-      cause instanceof ControlPlaneClientError &&
+      sdk !== undefined &&
+      cause instanceof sdk.ControlPlaneClientError &&
       cause.requestId === requestId &&
       cause.status !== undefined &&
       !['INVALID_CONTROL_PLANE_RESPONSE', 'INCOMPATIBLE_CONTRACT_VERSION'].includes(cause.code) &&
@@ -280,7 +282,7 @@ export async function postControlPlane(
       : new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is unavailable')
     reportFailure(
       operation,
-      cause instanceof ControlPlaneClientError ? (cause.status ?? 0) : 0,
+      sdk !== undefined && cause instanceof sdk.ControlPlaneClientError ? (cause.status ?? 0) : 0,
       error.code,
       requestId
     )
