@@ -18,8 +18,9 @@ import {
   ItemGroupEntry,
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
+import { indexChannelBindings } from './agent-sections-projection'
 import { messagingProviderAvailable, messagingProviderUnsupported } from './messaging-settings'
 import { ServiceMark } from './service-mark'
 import {
@@ -101,18 +102,38 @@ export function AgentChannelsSection(props: {
     }
   }
   onSettled(() => void load())
-  const binding = (provider: MessagingProvider) =>
-    state()?.bindings.find((row) => row.provider === provider)
-  const available = (provider: MessagingProvider) => {
+  type ChannelRow = Readonly<{
+    binding: MessagingConnection | undefined
+    ready: boolean
+    line: string | undefined
+    available: boolean
+  }>
+  const rows = createMemo<Readonly<Record<MessagingProvider, ChannelRow>> | undefined>(() => {
     const current = state()
-    return current
-      ? messagingProviderAvailable(current, provider, props.service.pair !== undefined)
-      : false
+    if (!current) return undefined
+    const bindings = indexChannelBindings(current.bindings, PROVIDERS)
+    const canPair = props.service.pair !== undefined
+    const next = {} as Record<MessagingProvider, ChannelRow>
+    for (const provider of PROVIDERS) {
+      const binding = bindings[provider]
+      const available = messagingProviderAvailable(current, provider, canPair)
+      const unsupported = messagingProviderUnsupported(current, provider)
+      next[provider] = {
+        binding,
+        ready: binding !== undefined && messagingConnectionReady(binding),
+        line: channelLine(provider, binding, available, Date.now(), unsupported),
+        available,
+      }
+    }
+    return next
+  })
+  const binding = (provider: MessagingProvider) => rows()?.[provider]?.binding
+  const ready = (provider: MessagingProvider) => rows()?.[provider]?.ready ?? false
+  const line = (provider: MessagingProvider) => {
+    const current = rows()
+    return current ? current[provider].line : 'Checking…'
   }
-  const unsupported = (provider: MessagingProvider) => {
-    const current = state()
-    return current ? messagingProviderUnsupported(current, provider) : false
-  }
+  const available = (provider: MessagingProvider) => rows()?.[provider]?.available ?? false
   const disconnect = async (row: MessagingConnection) => {
     const restoreFocus = keepFocus(rowControl(row.provider))
     setBusy(true)
@@ -187,7 +208,7 @@ export function AgentChannelsSection(props: {
                       {(row) => (
                         <>
                           <Show
-                            when={messagingConnectionReady(row())}
+                            when={ready(provider)}
                             fallback={
                               <Button
                                 type="button"
@@ -222,17 +243,7 @@ export function AgentChannelsSection(props: {
                   <span class="block truncate">{MESSAGING_PROVIDER_NAMES[provider]}</span>
                 </ItemTitle>
                 <ItemDescription clamp={false}>
-                  <span class="block truncate">
-                    {state()
-                      ? channelLine(
-                          provider,
-                          binding(provider),
-                          available(provider),
-                          Date.now(),
-                          unsupported(provider)
-                        )
-                      : 'Checking…'}
-                  </span>
+                  <span class="block truncate">{line(provider)}</span>
                 </ItemDescription>
               </ItemGroupEntry>
             )}

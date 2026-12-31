@@ -24,6 +24,7 @@ import {
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
+import { defaultTimeZoneOptions, timeZoneLabel } from './agent-sections-projection'
 import type {
   WorkspacePreferences,
   WorkspacePreferencesChange,
@@ -32,7 +33,13 @@ import type {
 import { createPreferenceSaver } from './preference-saver'
 import { changeWorkspacePreferences } from './preferences'
 
+export { timeZoneLabel }
+
 type Option = Readonly<{ value: string; label: string }>
+
+const QUIET_HOUR_OPTION_BY_VALUE: ReadonlyMap<string, Option> = new Map(
+  QUIET_HOUR_OPTIONS.map((option: Option): [string, Option] => [option.value, option])
+)
 
 export const AGENT_NOTIFICATION_ROWS: readonly Readonly<{
   key: AgentNotificationEvent
@@ -51,35 +58,6 @@ export const AGENT_NOTIFICATION_ROWS: readonly Readonly<{
   },
   { key: 'finished', label: 'A task finishes', detail: 'Only when you started it' },
 ])
-
-/** A zone as people say it: its city, without the region. */
-export function timeZoneLabel(zone: string): string {
-  return (zone.split('/').pop() ?? zone).replaceAll('_', ' ')
-}
-
-function localZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
-  }
-}
-
-function zoneOptions(selected: string): readonly Option[] {
-  let zones: string[] = []
-  try {
-    zones =
-      (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ??
-      []
-  } catch {
-    zones = []
-  }
-  if (selected && !zones.includes(selected)) zones = [selected, ...zones]
-  return [
-    { value: '', label: `This computer (${timeZoneLabel(localZone())})` },
-    ...zones.map((zone) => ({ value: zone, label: timeZoneLabel(zone) })),
-  ]
-}
 
 const SAVE_FAILED = 'Couldn’t save notifications. Try again.'
 const LOAD_FAILED = 'Couldn’t load notifications. Try again.'
@@ -150,12 +128,21 @@ export function AgentNotificationsSection(props: {
     save({ agentNotifications: { [props.agent.id]: { [key]: !now[key] } } })
   }
   const setQuiet = (quietHours: Partial<QuietHours>) => save({ quietHours })
-  const zones = createMemo(() => zoneOptions(preferences()?.quietHours.timeZone ?? ''))
+  const selectedZone = createMemo(() => preferences()?.quietHours.timeZone ?? '')
+  const zones = createMemo(() => defaultTimeZoneOptions.options(selectedZone()))
+  const zoneValue = createMemo(() => zones().find((option) => option.value === selectedZone()))
+  const clockValue = (key: 'from' | 'to') =>
+    createMemo(() => {
+      const current = preferences()
+      return current ? QUIET_HOUR_OPTION_BY_VALUE.get(current.quietHours[key]) : undefined
+    })
+  const fromValue = clockValue('from')
+  const toValue = clockValue('to')
 
-  const clockSelect = (label: string, key: 'from' | 'to') => (
+  const clockSelect = (label: string, key: 'from' | 'to', value: () => Option | undefined) => (
     <Select<Option>
-      options={[...QUIET_HOUR_OPTIONS]}
-      value={QUIET_HOUR_OPTIONS.find((option) => option.value === preferences()?.quietHours[key])}
+      options={QUIET_HOUR_OPTIONS}
+      value={value()}
       onChange={(option) => {
         if (option) setQuiet({ [key]: option.value })
       }}
@@ -230,17 +217,17 @@ export function AgentNotificationsSection(props: {
               <div class="flex flex-wrap gap-3">
                 <div class="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                   <span aria-hidden="true">From</span>
-                  {clockSelect('Quiet hours from', 'from')}
+                  {clockSelect('Quiet hours from', 'from', fromValue)}
                 </div>
                 <div class="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                   <span aria-hidden="true">To</span>
-                  {clockSelect('Quiet hours to', 'to')}
+                  {clockSelect('Quiet hours to', 'to', toValue)}
                 </div>
                 <div class="flex min-w-32 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                   <span aria-hidden="true">Time zone</span>
                   <Select<Option>
-                    options={[...zones()]}
-                    value={zones().find((option) => option.value === current().quietHours.timeZone)}
+                    options={zones()}
+                    value={zoneValue()}
                     onChange={(option) => {
                       if (option) setQuiet({ timeZone: option.value })
                     }}
