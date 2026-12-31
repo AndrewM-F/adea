@@ -264,3 +264,42 @@ test('a capability change updates the disabled choice, and a save updates and re
       .every((button) => button.getAttribute('aria-disabled') === null)
   ).toBe(true)
 })
+
+test('a completed save re-enables every supported option without needing a capability change', async () => {
+  const view = fixture()
+  await settle()
+  const row = projectRows(view.host)[0]!
+  const local = buttonsOf(row).find((button) => button.textContent === 'Local')!
+  local.focus()
+  view.gateUpdate()
+  local.click()
+  await settle()
+  expect(
+    buttonsOf(row).every(
+      (button) =>
+        button.getAttribute('aria-disabled') === 'true' && button.hasAttribute('data-disabled')
+    )
+  ).toBe(true)
+  view.releaseUpdate()
+  await settle()
+  // A status read that does not change availability should not be needed to clear the saving state.
+  for (const button of buttonsOf(row)) {
+    expect(button.hasAttribute('data-disabled')).toBe(false)
+    expect(button.getAttribute('aria-disabled')).toBeNull()
+  }
+  expect(document.activeElement).toBe(local)
+  expect(buttonsOf(row).find((button) => button.textContent === 'Local')).toBe(local)
+  view.setFleetState({ local: { report: report('missing', 'ready'), loading: false } })
+  await settle()
+  for (const button of buttonsOf(row)) {
+    expect(button.hasAttribute('data-disabled')).toBe(false)
+    expect(button.getAttribute('aria-disabled')).toBeNull()
+  }
+  const worktree = buttonsOf(row).find((button) => button.textContent === 'Worktree')!
+  local.focus()
+  local.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  expect(document.activeElement).toBe(worktree)
+  worktree.click()
+  await settle()
+  expect(worktree.getAttribute('aria-pressed')).toBe('true')
+})
