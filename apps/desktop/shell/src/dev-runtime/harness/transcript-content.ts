@@ -18,29 +18,26 @@ export function filteredTranscriptText(text: string): string {
     .replace(/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@]+@/gi, '$1[secret redacted]@')
     // A path keeps its place under the home folder; only the account's own name is left out.
     .replace(/(?:\/Users\/|\/home\/)[^\s/`"']+|[A-Za-z]:\\Users\\[^\s\\`"']+/g, '~')
-  let safe = ''
-  for (const char of filtered) {
-    const code = char.codePointAt(0)!
-    if ((code < 0x20 && code !== 9 && code !== 10 && code !== 13) || code === 0x7f) continue
-    safe += char
-  }
-  return safe
+    // Drop non-display controls but keep tab, LF and CR; one regex pass avoids rebuilding every
+    // transcript string character by character.
+    // oxlint-disable-next-line no-control-regex -- control characters are what this removes
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+  return filtered
 }
 
 /** Bounded explicit projection, never the workspace-memory delivery preamble. */
 export function transcriptPromptText(text: string): { text: string; textTruncated: boolean } {
   // Filter before truncating so a secret crossing the display cut cannot leak.
   const filtered = filteredTranscriptText(text)
-  let bounded = ''
   let bytes = 0
-  const encoder = new TextEncoder()
-  for (const char of filtered) {
-    const size = encoder.encode(char).byteLength
-    if (bytes + size > 16_384) return { text: bounded, textTruncated: true }
-    bounded += char
+  for (let index = 0; index < filtered.length; index += 1) {
+    const code = filtered.codePointAt(index)!
+    const size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    if (bytes + size > 16_384) return { text: filtered.slice(0, index), textTruncated: true }
     bytes += size
+    if (code > 0xffff) index += 1
   }
-  return { text: bounded, textTruncated: false }
+  return { text: filtered, textTruncated: false }
 }
 
 /** Defense in depth at the serialized transcript boundary, including legacy records. */
