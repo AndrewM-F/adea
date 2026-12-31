@@ -93,16 +93,21 @@ export function checkpointReadersCurrent(
 ): boolean {
   if (!isReleaseVersion(minVersion) || versionLessThan(minVersion, PI_SYNC_CHECKPOINT_READER_FLOOR))
     return false
-  return keyring.entries
-    .filter((entry) => entry.kind === 'device' && entry.revokedAt === undefined)
-    .every((entry) =>
-      nodes.some(
-        (node) =>
-          node.controlPlaneRuntimeNodeRefId === entry.deviceId &&
-          isReleaseVersion(node.softwareVersion) &&
-          !versionLessThan(node.softwareVersion, minVersion)
-      )
-    )
+  const devices = keyring.entries.filter(
+    (entry) => entry.kind === 'device' && entry.revokedAt === undefined
+  )
+  if (devices.length === 0) return true
+  // One pass over Adea's machine list: each device is then a map lookup, not a scan of every node.
+  // A node id seen more than once reads as current when any of its entries is.
+  const readable = new Map<unknown, boolean>()
+  for (const node of nodes) {
+    const version = node.softwareVersion
+    const current = isReleaseVersion(version) && !versionLessThan(version, minVersion)
+    const id = node.controlPlaneRuntimeNodeRefId
+    if (current || readable.get(id) === true) readable.set(id, true)
+    else if (!readable.has(id)) readable.set(id, false)
+  }
+  return devices.every((entry) => readable.get(entry.deviceId) === true)
 }
 
 export function piSyncCheckpointViewPath(dataDir: string, controlPlaneWorkspaceId: string): string {

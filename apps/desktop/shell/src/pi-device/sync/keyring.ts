@@ -10,9 +10,21 @@ export function syncKeyring(
   read: typeof verifiedRelayKeyring = verifiedRelayKeyring
 ): () => Promise<AuthorizedSenderKeyring> {
   let floor = 0
+  // The accepted signed revision is immutable: return the same object while the revision and its
+  // signature do not change, so callers may keep derived facts keyed by it across rounds.
+  let accepted: AuthorizedSenderKeyring | undefined
   return async () => {
     const keyring = await read({ ...input, ...(floor > 0 ? { minimumRevision: floor } : {}) })
     floor = Math.max(floor, keyring.revision)
+    if (
+      accepted !== undefined &&
+      accepted.signature.length > 0 &&
+      accepted.signature === keyring.signature &&
+      accepted.revision === keyring.revision &&
+      accepted.workspaceId === keyring.workspaceId
+    )
+      return accepted
+    accepted = keyring
     return keyring
   }
 }

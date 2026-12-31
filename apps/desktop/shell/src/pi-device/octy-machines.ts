@@ -585,6 +585,19 @@ export function createOctyMachines(
   /** The machines Octy can be sent to: live devices the keyring lists that Adea has paired. */
   const machines = async (keyring: AuthorizedSenderKeyring) => {
     const nodes = await input.nodes().catch(() => [] as readonly OctyRuntimeNode[])
+    // One pass over Adea's machine list, then each keyring device is a map lookup: a workspace
+    // with many machines must not scan the whole node list for every entry.
+    const paired = new Map<string, OctyRuntimeNode>()
+    for (const candidate of nodes) {
+      const id = candidate?.controlPlaneRuntimeNodeRefId
+      if (
+        typeof id !== 'string' ||
+        candidate.pairingState !== 'paired' ||
+        typeof candidate.id !== 'string'
+      )
+        continue
+      if (!paired.has(id)) paired.set(id, candidate)
+    }
     return keyring.entries.flatMap((entry) => {
       if (
         entry.kind !== 'device' ||
@@ -594,12 +607,7 @@ export function createOctyMachines(
         !entry.encryptionPublicKey
       )
         return []
-      const node = nodes.find(
-        (candidate) =>
-          candidate.controlPlaneRuntimeNodeRefId === entry.deviceId &&
-          candidate.pairingState === 'paired' &&
-          typeof candidate.id === 'string'
-      )
+      const node = paired.get(entry.deviceId)
       if (!node) return []
       return [
         {
@@ -614,23 +622,45 @@ export function createOctyMachines(
     })
   }
 
+  type Sender = Readonly<{
+    signing: RelaySigningKeyPair
+    own: AuthorizedSenderKeyring['entries'][number]
+    octy: RelaySigningKeyPair
+    cert: string
+  }>
+
+  /** One request's sealed sender facts, made once and reused across its machines and pages. */
+  const senderFor = (keyring: AuthorizedSenderKeyring) => {
+    let prepared: Promise<Sender | undefined> | undefined
+    return (): Promise<Sender | undefined> => {
+      prepared ??= (async () => {
+        const signing = await deviceKey()
+        const own = keyring.entries.find(
+          (entry) => entry.senderKeyId === signing.keyId && entry.revokedAt === undefined
+        )
+        if (!own) return undefined
+        const octy = await input.octyKeys.signer(input.workspaceId)
+        const cert = await certifyOctyKey({
+          workspaceId: input.relayWorkspaceId,
+          deviceId: input.deviceId,
+          octyPublicKey: octy.publicKey,
+          device: signing,
+        })
+        return { signing, own, octy, cert }
+      })()
+      return prepared
+    }
+  }
+
   const send = async (
     keyring: AuthorizedSenderKeyring,
     target: Awaited<ReturnType<typeof machines>>[number],
-    request: PeerDevRequest
+    request: PeerDevRequest,
+    sender?: () => Promise<Sender | undefined>
   ): Promise<OctyMachinesAnswer> => {
-    const signing = await deviceKey()
-    const own = keyring.entries.find(
-      (entry) => entry.senderKeyId === signing.keyId && entry.revokedAt === undefined
-    )
-    if (!own) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
-    const octy = await input.octyKeys.signer(input.workspaceId)
-    const cert = await certifyOctyKey({
-      workspaceId: input.relayWorkspaceId,
-      deviceId: input.deviceId,
-      octyPublicKey: octy.publicKey,
-      device: signing,
-    })
+    const prepared = await (sender ?? senderFor(keyring))()
+    if (!prepared) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
+    const { signing, own, octy, cert } = prepared
     const commandId = `cmd_${randomBytes(16).toString('hex')}`
     // Signed over the request exactly as the machine will read it back from the plaintext.
     const body = JSON.parse(JSON.stringify(request)) as PeerDevRequest
@@ -732,15 +762,21 @@ export function createOctyMachines(
   const worktreeAt = async (
     keyring: AuthorizedSenderKeyring,
     target: Target,
-    worktreeId: string
+    worktreeId: string,
+    sender: () => Promise<Sender | undefined>
   ): Promise<WorktreeAt | OctyMachinesAnswer> => {
     let cursor: string | undefined
     for (let page = 0; page < WORKTREE_PAGES_MAX; page += 1) {
-      const answer = await send(keyring, target, {
-        v: 1,
-        operation: 'dev.worktree.list',
-        body: { limit: WORKTREE_PAGE, ...(cursor === undefined ? {} : { cursor }) },
-      }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+      const answer = await send(
+        keyring,
+        target,
+        {
+          v: 1,
+          operation: 'dev.worktree.list',
+          body: { limit: WORKTREE_PAGE, ...(cursor === undefined ? {} : { cursor }) },
+        },
+        sender
+      ).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
       const body = isRecord(answer.body) ? answer.body : {}
       if (answer.status !== 200 || body.ok !== true || !isRecord(body.value)) return answer
       const { items, nextCursor } = body.value
@@ -763,14 +799,20 @@ export function createOctyMachines(
   const fileIdentity = async (
     keyring: AuthorizedSenderKeyring,
     target: Target,
-    { body, resource }: PeerDevRequest
+    { body, resource }: PeerDevRequest,
+    sender: () => Promise<Sender | undefined>
   ): Promise<Readonly<{ identity: Record<string, unknown> }> | OctyMachinesAnswer> => {
-    const answer = await send(keyring, target, {
-      v: 1,
-      operation: 'dev.files.stat',
-      body: { worktreeId: body.worktreeId, path: body.path },
-      ...(resource ? { resource } : {}),
-    }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+    const answer = await send(
+      keyring,
+      target,
+      {
+        v: 1,
+        operation: 'dev.files.stat',
+        body: { worktreeId: body.worktreeId, path: body.path },
+        ...(resource ? { resource } : {}),
+      },
+      sender
+    ).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
     const reply = isRecord(answer.body) ? answer.body : {}
     if (reply.ok === false && isRecord(reply.error) && reply.error.code === 'not_found')
       return { identity: ABSENT_FILE }
@@ -783,13 +825,14 @@ export function createOctyMachines(
   const bind = async (
     keyring: AuthorizedSenderKeyring,
     target: Target,
-    request: PeerDevRequest
+    request: PeerDevRequest,
+    sender: () => Promise<Sender | undefined>
   ): Promise<PeerDevRequest | OctyMachinesAnswer> => {
     const kind = worktreeBinding(request.operation)
     const { worktreeId } = request.body
     if (!kind || typeof worktreeId !== 'string') return request
     if (request.resource && plainPaths(request.body).length === 0) return request
-    const at = await worktreeAt(keyring, target, worktreeId)
+    const at = await worktreeAt(keyring, target, worktreeId, sender)
     return 'status' in at ? at : inWorktree(request, kind, at)
   }
 
@@ -820,6 +863,7 @@ export function createOctyMachines(
       if (!target)
         // Adea answered nothing about any machine, or this one is not among them.
         return known.length === 0 ? MAY_RUN : refused(404, 'OCTY_MACHINE_UNKNOWN')
+      const sender = senderFor(keyring)
 
       let access: OctyMachineAccess
       let off: boolean
@@ -831,11 +875,16 @@ export function createOctyMachines(
           return MAY_RUN
         }
       else {
-        const answer = await send(keyring, target, {
-          v: 1,
-          operation: PROBE,
-          body: { workspaceId: input.workspaceId },
-        }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+        const answer = await send(
+          keyring,
+          target,
+          {
+            v: 1,
+            operation: PROBE,
+            body: { workspaceId: input.workspaceId },
+          },
+          sender
+        ).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
         access = octyAccessFromAnswer(answer)
         off = isRecord(answer.body) && answer.body.code === 'CONTROL_GRANT_REVOKED'
       }
@@ -852,7 +901,7 @@ export function createOctyMachines(
       let bound = request
       // Without full access the machine's person is asked first, by the change itself.
       if (access === 'full') {
-        const answer = await bind(keyring, target, request)
+        const answer = await bind(keyring, target, request, sender)
         if ('status' in answer)
           return answer.status >= 400 && answer.status < 500 ? answer : MAY_RUN
         bound = answer
@@ -865,6 +914,9 @@ export function createOctyMachines(
       const keyring = await input.keyring().catch(() => undefined)
       if (!keyring) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
       const found = await machines(keyring)
+      // Every probe is sealed and signed as the same Octy key of this workspace: read its identity
+      // file and certify its key once for the whole list, not once per machine.
+      const sender = senderFor(keyring)
       const listed: OctyMachine[] = await Promise.all(
         found.map(async (target) => {
           const thisMachine = target.entry.deviceId === input.deviceId
@@ -872,11 +924,16 @@ export function createOctyMachines(
           const octy: OctyMachineAccess = thisMachine
             ? input.octyHere()
             : octyAccessFromAnswer(
-                await send(keyring, target, {
-                  v: 1,
-                  operation: PROBE,
-                  body: { workspaceId: input.workspaceId },
-                }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+                await send(
+                  keyring,
+                  target,
+                  {
+                    v: 1,
+                    operation: PROBE,
+                    body: { workspaceId: input.workspaceId },
+                  },
+                  sender
+                ).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
               )
           return { machineId: target.entry.deviceId!, name: target.name, thisMachine, octy }
         })
@@ -900,16 +957,17 @@ export function createOctyMachines(
         (candidate) => candidate.entry.deviceId === parsed.machineId
       )
       if (!target) return refused(404, 'OCTY_MACHINE_UNKNOWN')
+      const sender = senderFor(keyring)
       // Nothing was changed yet while the worktree and the file are looked up, so a failure there
       // is a plain refusal, never an unknown outcome.
-      let bound = await bind(keyring, target, parsed.request)
+      let bound = await bind(keyring, target, parsed.request, sender)
       if ('status' in bound) return withExpectedBody(bound, parsed.request.operation)
       if (bound.operation === 'dev.files.write' && bound.body.expectedIdentity === undefined) {
-        const file = await fileIdentity(keyring, target, bound)
+        const file = await fileIdentity(keyring, target, bound, sender)
         if ('status' in file) return withExpectedBody(file, bound.operation)
         bound = { ...bound, body: { ...bound.body, expectedIdentity: file.identity } }
       }
-      const answer = await send(keyring, target, bound).catch(() =>
+      const answer = await send(keyring, target, bound, sender).catch(() =>
         refused(502, 'RELAY_UNAVAILABLE')
       )
       return withExpectedBody(withFileText(answer, bound.operation), bound.operation)

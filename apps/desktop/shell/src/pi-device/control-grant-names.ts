@@ -37,11 +37,16 @@ export async function nameControlGrants(
         grant.revokedAt === undefined &&
         (CODE_LABEL.test(grant.peerLabel) || grant.peerKind === undefined)
     )
+  // One pass over the keyring, then each pending grant is a map lookup; a workspace can list many
+  // machines and sessions, and this runs on every membership round.
+  const byPeerId = new Map<string, AuthorizedSenderKeyring['entries'][number]>()
+  for (const entry of input.keyring.entries) {
+    const peerId = accountControlPeerId(entry)
+    if (!byPeerId.has(peerId)) byPeerId.set(peerId, entry)
+  }
   let named = 0
   for (const grant of pending) {
-    const entry = input.keyring.entries.find(
-      (candidate) => accountControlPeerId(candidate) === grant.peerId
-    )
+    const entry = byPeerId.get(grant.peerId)
     if (!entry) continue
     const peerKind = entry.kind === 'device' ? ('machine' as const) : ('session' as const)
     let peerLabel = grant.peerLabel
