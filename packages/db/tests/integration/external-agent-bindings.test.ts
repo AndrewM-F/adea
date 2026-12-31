@@ -24,12 +24,14 @@ import {
 import {
   acknowledgeExternalAgentReplies,
   createExternalAgentConnection,
+  endExternalAgentSharedFiles,
   externalAgentCallbackVerified,
   ExternalAgentDeliveryConflictError,
   externalAgentLinkForBearer,
   externalAgentReplyTarget,
   issueExternalAgentOAuthTokens,
   listExternalAgentReplies,
+  readExternalAgentSharedFile,
   recordExternalAgentDelivery,
   registerExternalAgentOAuthClient,
   renewExternalAgentConnectionToken,
@@ -37,6 +39,7 @@ import {
   saveExternalAgentSubscription,
   settleExternalAgentDelivery,
   storeExternalAgentReply,
+  storeExternalAgentSharedFile,
 } from '../../src/external-agents'
 import { createUserWithAuthIdentity } from '../../src/identity'
 import { createProject } from '../../src/projects'
@@ -128,6 +131,35 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
     ).toBe('pending')
     await revokeExternalAgentConnection(connection.db, owner, linked.id)
     expect(await renew(owner, first)).toBeUndefined()
+  })
+
+  test('ending shared files stops every link given out for one connection, for its owner only', async () => {
+    const owner = await person('owner')
+    const [first, second] = [await link(owner), await link(owner)]
+    const now = new Date()
+    const share = async (connectionId: string) => {
+      const tokenDigest = digest()
+      await storeExternalAgentSharedFile(connection.db, owner, connectionId, {
+        tokenDigest,
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        sizeBytes: 5,
+        content: 'aGVsbG8=',
+        now,
+      })
+      return async () =>
+        (await readExternalAgentSharedFile(connection.db, tokenDigest, now)) !== undefined
+    }
+    const served = [await share(first.id), await share(first.id), await share(second.id)]
+    const which = () => Promise.all(served.map((works) => works()))
+    expect(await which()).toEqual([true, true, true])
+    expect(
+      await endExternalAgentSharedFiles(connection.db, await person('stranger'), first.id)
+    ).toBeUndefined()
+    expect(await which()).toEqual([true, true, true])
+    expect(await endExternalAgentSharedFiles(connection.db, owner, first.id)).toBe(2)
+    expect(await which()).toEqual([false, false, true])
+    expect(await endExternalAgentSharedFiles(connection.db, owner, first.id)).toBe(0)
   })
 
   test('binds a link once, pinned to the device lead profile, and projects it', async () => {

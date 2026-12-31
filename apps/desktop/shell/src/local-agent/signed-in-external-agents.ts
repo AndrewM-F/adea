@@ -31,12 +31,14 @@ import type { ExternalAgentTables, StoredExternalDelivery } from './store'
 type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string; author?: string }>
 
 /** What the window handed over for one delivery. */
-/** File metadata the window knows about a message. The desktop reads the reference to share the file. */
+/** File metadata the window knows about a message. The desktop finds the file itself to share it. */
 export type ExternalAgentAttachmentMeta = Readonly<{
   name: string
   mimeType?: string
   sizeBytes?: number
-  /** Where the file lives, when the window knows: an https URL or a path on this machine. */
+  /** The artifact this machine published the file as; that file is read, never a path given here. */
+  artifactId?: string
+  /** The https link the file was published as. */
   reference?: string
 }>
 

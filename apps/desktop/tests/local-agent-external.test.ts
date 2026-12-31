@@ -3,7 +3,15 @@
 // provider is a fake Grok routine webhook.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -35,6 +43,7 @@ import {
 } from '../shell/src/local-agent/external-agents'
 import { createSignedInExternalAgents } from '../shell/src/local-agent/signed-in-external-agents'
 import { localAgentStorePath, openLocalAgentStore } from '../shell/src/local-agent/store'
+import { rememberOctyResultFile } from '../shell/src/pi-device/octy-machines'
 import { standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
@@ -1516,6 +1525,8 @@ describe('a link made from this machine in a signed-in workspace', () => {
     let holdUpload: (() => Promise<void>) | undefined
     const uploads: unknown[] = []
     const cloud: ExternalAgentCloud = async (method, path, body) => {
+      if (method === 'DELETE' && path === `/api/v1/account/external-agents/${CONNECTION}/files`)
+        return { status: 200, body: { ended: 0 } }
       if (method === 'POST' && path === `/api/v1/account/external-agents/${CONNECTION}/files`) {
         uploads.push(body)
         await holdUpload?.()
@@ -1557,6 +1568,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
     })
     const file = join(context.dir, 'notes.txt')
     writeFileSync(file, 'hello')
+    rememberOctyResultFile(resultIndexPath, 'art-notes', file)
     await agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
     await agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
       url: 'https://grok.test/routines/abc/webhook',
@@ -1574,7 +1586,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       'msg-share',
       'See this',
       [],
-      [{ name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5, reference: file }]
+      [{ name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5, artifactId: 'art-notes' }]
     )
     await agents.tick()
     expect(uploads).toHaveLength(1)
@@ -1602,7 +1614,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       'msg-off',
       'See this',
       [],
-      [{ name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5, reference: file }]
+      [{ name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5, artifactId: 'art-notes' }]
     )
     await agents.tick()
     expect(uploads).toHaveLength(1)
@@ -1627,7 +1639,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
           name: 'big.bin',
           mimeType: 'application/octet-stream',
           sizeBytes: 25 * 1024 * 1024 + 1,
-          reference: file,
+          artifactId: 'art-notes',
         },
       ]
     )
@@ -1659,29 +1671,71 @@ describe('a link made from this machine in a signed-in workspace', () => {
       { name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: 12 },
     ])
 
-    writeFileSync(resultIndexPath, JSON.stringify({ 'octy-result/abc': { path: file } }))
+    // Only the file this machine published as the picked artifact is read: never a path in the
+    // message, a reference (a coworker can copy one), or an entry written before this check.
+    const secret = join(context.dir, 'private.txt')
+    writeFileSync(secret, 'private')
+    writeFileSync(
+      resultIndexPath,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(resultIndexPath, 'utf8')),
+        'octy-result/abc': { path: secret },
+        'art-old': { path: secret, machineId: 'another-machine' },
+      })
+    )
+    for (const [index, pointsAt] of [
+      { reference: secret },
+      { reference: `file://${secret}` },
+      { reference: 'octy-result/abc' },
+      { artifactId: 'octy-result/abc' },
+      { artifactId: 'art-old' },
+      { artifactId: 'art-unknown' },
+      { artifactId: 'constructor' },
+    ].entries()) {
+      agents.deliver(
+        CLOUD_WORKSPACE,
+        CLOUD_AGENT,
+        CHANNEL,
+        `msg-other-${index}`,
+        'See this',
+        [],
+        [{ name: 'notes.txt', ...pointsAt }]
+      )
+      await agents.tick()
+      expect(uploads).toHaveLength(1)
+      expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'notes.txt' }])
+    }
+    // Nor what a link put in the published file's place points at.
+    const swapped = join(context.dir, 'swapped.txt')
+    writeFileSync(swapped, 'mine')
+    rememberOctyResultFile(resultIndexPath, 'art-swapped', swapped)
+    rmSync(swapped)
+    symlinkSync(secret, swapped)
     agents.deliver(
       CLOUD_WORKSPACE,
       CLOUD_AGENT,
       CHANNEL,
-      'msg-result',
+      'msg-swapped',
       'See this',
       [],
-      [
-        {
-          name: 'notes.txt',
-          mimeType: 'text/plain',
-          sizeBytes: 5,
-          reference: 'octy-result/abc',
-        },
-      ]
+      [{ name: 'swapped.txt', artifactId: 'art-swapped' }]
     )
     await agents.tick()
-    expect(uploads).toHaveLength(2)
-    expect(context.hook.received.at(-1)!.body.attachments[0]).toMatchObject({
-      name: 'notes.txt',
-      url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}`,
-    })
+    expect(uploads).toHaveLength(1)
+    // In a group a file goes by name only, whatever the hand-over says.
+    agents.deliverToGroup(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      'group-channel',
+      'msg-group',
+      'See this',
+      [],
+      { title: 'Launch', participants: ['Research Bot'], addressed: ['Research Bot'] },
+      [{ name: 'notes.txt', artifactId: 'art-notes' }]
+    )
+    await agents.tick()
+    expect(uploads).toHaveLength(1)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'notes.txt' }])
 
     const limit = 25 * 1024 * 1024
     const deliverFixture = (id: string) =>
@@ -1716,7 +1770,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
     await agents.tick()
     expect(declaredReads).toBe(0)
     expect(declaredCancelled).toBe(true)
-    expect(uploads).toHaveLength(2)
+    expect(uploads).toHaveLength(1)
     expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'fixture.bin' }])
 
     let reads = 0
@@ -1750,7 +1804,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       expect(reads).toBe(limit / chunk.length + 1)
       expect(cancelled).toBe(true)
       expect(stream.locked).toBe(false)
-      expect(uploads).toHaveLength(2)
+      expect(uploads).toHaveLength(1)
       expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'fixture.bin' }])
     } finally {
       ack.resolve()
@@ -1761,7 +1815,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
     fixtureResponse = new Response(new Uint8Array(limit))
     deliverFixture('msg-exact-limit')
     await agents.tick()
-    expect(uploads).toHaveLength(3)
+    expect(uploads).toHaveLength(2)
     expect((uploads.at(-1) as { contentBase64: string }).contentBase64.length).toBe(
       Math.ceil(limit / 3) * 4
     )
@@ -1779,7 +1833,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
     })
     deliverFixture('msg-decoded-length')
     await agents.tick()
-    expect(uploads).toHaveLength(4)
+    expect(uploads).toHaveLength(3)
     expect((uploads.at(-1) as { contentBase64: string }).contentBase64).toBe('AQID')
     expect(context.hook.received.at(-1)!.body.attachments[0]).toMatchObject({ sizeBytes: 3 })
 
@@ -1844,6 +1898,144 @@ describe('a link made from this machine in a signed-in workspace', () => {
     )
   })
 
+  test('turning sharing off ends the download links already given out, once Adea is reached', async () => {
+    const context = setup()
+    const FILES = `/api/v1/account/external-agents/${CONNECTION}/files`
+    /** Links Adea still serves: ended by a DELETE, never by this machine alone. */
+    const live = new Set<string>()
+    let made = 0
+    let reachable = true
+    let holdUpload: (() => Promise<void>) | undefined
+    const cloud: ExternalAgentCloud = async (method, path, body) => {
+      if (path === FILES) {
+        if (!reachable) throw new Error('offline')
+        if (method === 'DELETE') {
+          const ended = live.size
+          live.clear()
+          return { status: 200, body: { ended } }
+        }
+        await holdUpload?.()
+        const url = `https://octy.ink/api/external-agent-files/${String((made += 1)).padStart(43, 'u')}`
+        live.add(url)
+        return { status: 201, body: { url } }
+      }
+      if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
+        return { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+      if (path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`))
+        return { status: 200, body: { agent: { id: CLOUD_AGENT } } }
+      return context.relayCloud(method, path, body)
+    }
+    const store = openLocalAgentStore(':memory:')
+    const keys = new Map<string, string>()
+    const resultIndexPath = join(context.dir, 'octy-result-files.json')
+    let clock = Date.now()
+    const open = () =>
+      createSignedInExternalAgents({
+        tables: store.signedIn,
+        cloud: () => cloud,
+        resultIndexPath,
+        secrets: {
+          get: (key) => keys.get(key),
+          set: (key, value) => void keys.set(key, value),
+          delete: (key) => void keys.delete(key),
+        },
+        now: () => new Date(clock),
+      })
+    let agents = open()
+    stops.push(() => {
+      agents.stop()
+      store.close()
+    })
+    const file = join(context.dir, 'notes.txt')
+    writeFileSync(file, 'hello')
+    rememberOctyResultFile(resultIndexPath, 'art-notes', file)
+    await agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
+    await agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await agents.tick()
+    await context.answer(context.hook.received.at(-1)!.body.claim, 'pong', 'reply-ping')
+    await agents.tick()
+    let messages = 0
+    const send = () => {
+      agents.deliver(
+        CLOUD_WORKSPACE,
+        CLOUD_AGENT,
+        CHANNEL,
+        `msg-link-${(messages += 1)}`,
+        'See this',
+        [],
+        [{ name: 'notes.txt', artifactId: 'art-notes' }]
+      )
+      return agents.tick()
+    }
+    const sentUrl = () => context.hook.received.at(-1)!.body.attachments[0].url
+    const share = (enabled: boolean) => agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, enabled)
+
+    // Off ends what went out, before the switch answers.
+    await send()
+    expect(live).toContain(sentUrl())
+    await share(false)
+    expect(live.size).toBe(0)
+
+    // Out of reach, the switch is still off, and a later pass ends the link.
+    await share(true)
+    await send()
+    reachable = false
+    expect(await share(false)).toBe(false)
+    expect(live.size).toBe(1)
+    // Turned on again meanwhile: nothing new goes out before the old link ended.
+    await share(true)
+    await send()
+    expect(sentUrl()).toBeUndefined()
+    await share(false)
+    reachable = true
+    await agents.tick()
+    expect(live.size).toBe(0)
+
+    // An upload under way when it was turned off is stored after the rest ended: ended too.
+    await share(true)
+    const uploading = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    holdUpload = async () => {
+      uploading.resolve()
+      await resume.promise
+    }
+    const pending = send()
+    await uploading.promise
+    await share(false)
+    resume.resolve()
+    await pending
+    holdUpload = undefined
+    expect(sentUrl()).toBeUndefined()
+    expect(live.size).toBe(0)
+
+    // Quit before Adea was reached: the next run ends it.
+    await share(true)
+    await send()
+    expect(live.size).toBe(1)
+    reachable = false
+    await share(false)
+    agents.stop()
+    reachable = true
+    agents = open()
+    agents.start(60 * 60_000)
+    await agents.tick()
+    expect(live.size).toBe(0)
+
+    // Links end by themselves after 15 minutes, so an Adea out of reach is not asked for ever.
+    await share(true)
+    await send()
+    reachable = false
+    await share(false)
+    clock += 15 * 60_000
+    await agents.tick()
+    reachable = true
+    await agents.tick()
+    expect(live.size).toBe(1)
+  })
+
   test('a dot receives only a correctly signed metadata-only event when sharing turns off during subscription lookup', async () => {
     const context = setup()
     let uploads = 0
@@ -1871,9 +2063,11 @@ describe('a link made from this machine in a signed-in workspace', () => {
     }
     const store = openLocalAgentStore(':memory:')
     const keys = new Map<string, string>()
+    const resultIndexPath = join(context.dir, 'octy-result-files.json')
     const agents = createSignedInExternalAgents({
       tables: store.signedIn,
       cloud: () => cloud,
+      resultIndexPath,
       secrets: {
         get: (key) => keys.get(key),
         set: (key, value) => void keys.set(key, value),
@@ -1893,6 +2087,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(true)
     const file = join(context.dir, 'fixture.txt')
     writeFileSync(file, 'abc')
+    rememberOctyResultFile(resultIndexPath, 'art-fixture', file)
     const entered = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     holdSubscription = async () => {
@@ -1906,7 +2101,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       'msg-dot-off',
       'See this',
       [],
-      [{ name: 'fixture.txt', reference: file }]
+      [{ name: 'fixture.txt', artifactId: 'art-fixture' }]
     )
     const pending = agents.tick()
     try {

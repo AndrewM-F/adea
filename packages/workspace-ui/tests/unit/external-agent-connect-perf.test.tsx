@@ -512,6 +512,7 @@ function makeCarrierFixture(options: CarrierFixtureOptions = {}) {
     countedObject({
       unopened: false,
       filename: 'report.pdf',
+      owner: owner('usr-0'),
       mediaType: 'application/pdf',
       sizeBytes: 42,
       provenance: { url: 'https://files.example/report.pdf' },
@@ -520,6 +521,7 @@ function makeCarrierFixture(options: CarrierFixtureOptions = {}) {
     countedObject({
       unopened: true,
       filename: 'hidden.txt',
+      owner: owner('usr-0'),
       mediaType: 'text/plain',
       sizeBytes: 10,
       provenance: {},

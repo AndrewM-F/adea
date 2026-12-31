@@ -257,6 +257,63 @@ describe('messages a signed-in desktop hands to its external agent', () => {
     expect(await directPass(() => [])).toEqual([])
   })
 
+  test('a file is read only by what its owner published, never by what a coworker’s record points at', async () => {
+    const mine = { kind: 'user', userId: 'usr' }
+    const theirs = { kind: 'user', userId: 'usr-2' }
+    const file = {
+      location: { reference: 'octy-result/abc' },
+      mediaType: 'text/plain',
+      sizeBytes: 3,
+    }
+    const url = 'https://example.com/report'
+    const delivered: { attachments?: unknown }[] = []
+    const done = Promise.withResolvers<void>()
+    const stop = startExternalAgentCarrier({
+      agents: () => [linkedAgent],
+      client: groupClient({
+        deliverExternalAgentMessage: async (_: string, input: { attachments?: unknown }) =>
+          void delivered.push(input),
+        heldExternalAgentReplies: async () => {
+          done.resolve()
+          return []
+        },
+        listArtifactsByIds: async () => [
+          { ...file, filename: 'mine.txt', id: 'art-1', owner: mine, provenance: {} },
+          { ...file, filename: 'my link', id: 'art-2', owner: mine, provenance: { url } },
+          {
+            ...file,
+            filename: 'sealed',
+            id: 'art-3',
+            owner: mine,
+            provenance: { details: { url } },
+          },
+          { ...file, filename: 'theirs.txt', id: 'art-4', owner: theirs, provenance: {} },
+          { ...file, filename: 'their link', id: 'art-5', owner: theirs, provenance: { url } },
+          { ...file, filename: 'agent', id: 'art-6', owner: agent, provenance: {} },
+        ],
+        listChannels: async () => [
+          { agentId: 'agt', id: 'chn', kind: 'direct_agent', lifecycleState: 'active' },
+        ],
+        listMessages: async () => ({
+          messages: [message(1, person, 'See these', { artifactIds: ['a', 'b'] })],
+        }),
+      }),
+      now: () => NOW,
+      workspaceId: 'wrk',
+    })
+    await done.promise
+    stop()
+    const told = { mimeType: 'text/plain', sizeBytes: 3 }
+    expect(delivered[0]?.attachments).toEqual([
+      { ...told, artifactId: 'art-1', name: 'mine.txt' },
+      { ...told, name: 'my link', reference: url },
+      { ...told, name: 'sealed', reference: url },
+      { ...told, name: 'theirs.txt' },
+      { ...told, name: 'their link' },
+      { ...told, name: 'agent' },
+    ])
+  })
+
   test('in a group, only a live turn that asks the agent is handed over, with who said what', async () => {
     const delivered: { messageId: string }[] = []
     const done = Promise.withResolvers<void>()

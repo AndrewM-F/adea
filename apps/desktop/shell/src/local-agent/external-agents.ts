@@ -12,6 +12,7 @@
 // Sent is never shown as answered: a provider's 200 means a run started, not that it answered.
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { lstat, realpath } from 'node:fs/promises'
 
 import {
   EXTERNAL_AGENT_CAPABILITIES,
@@ -141,12 +142,13 @@ export type ExternalAgentRelayOptions = Readonly<{
   onSetUp?: (link: StoredExternalLink) => Promise<void> | void
   /** The message's text, opened from its seal; undefined when it cannot be opened. */
   messageText: (messageId: string) => Promise<string | undefined>
-  /** Optional file metadata for the message, with a local reference used to share the file when sharing is on. */
+  /** The message's files, each with what it is read by when sharing is on. */
   messageAttachments?: (messageId: string) => Promise<
     | readonly Readonly<{
         name: string
         mimeType?: string
         sizeBytes?: number
+        artifactId?: string
         reference?: string
       }>[]
     | undefined
@@ -398,9 +400,19 @@ type AttachmentForAgent = Readonly<{
   name: string
   mimeType?: string
   sizeBytes?: number
+  artifactId?: string
   reference?: string
   url?: string
 }>
+
+/** How long Adea serves a shared copy: after this, a link given out has ended by itself. */
+const SHARED_FILE_LINK_MS = 15 * MINUTE_MS
+
+const nameOnly = ({
+  artifactId: _artifactId,
+  reference: _reference,
+  ...rest
+}: AttachmentForAgent): AttachmentForAgent => rest
 
 const shareFilesAccount = (connectionId: string) => `${connectionId}:share-files`
 
@@ -411,11 +423,13 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function indexedResultPath(indexPath: string | undefined, reference: string): string | undefined {
-  if (!indexPath || !reference.startsWith('octy-result/')) return undefined
+/** The file this machine published as an artifact (`rememberOctyResultFile`), if it did. */
+function publishedFilePath(indexPath: string, artifactId: string): string | undefined {
   try {
-    const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as Record<string, { path?: unknown }>
-    const path = parsed?.[reference]?.path
+    const parsed: unknown = JSON.parse(readFileSync(indexPath, 'utf8'))
+    const entry =
+      isRecord(parsed) && Object.hasOwn(parsed, artifactId) ? parsed[artifactId] : undefined
+    const path = isRecord(entry) ? entry.realPath : undefined
     return typeof path === 'string' && path.startsWith('/') ? path : undefined
   } catch {
     return undefined
@@ -456,16 +470,17 @@ async function boundedAttachmentBytes(
   }
 }
 
+/**
+ * The bytes of the file the person picked: its https link, or the file this machine published as
+ * that artifact. A path is never taken from the message, whose files' records others can write.
+ */
 async function readAttachmentBytes(
-  reference: string | undefined,
+  { artifactId, reference }: AttachmentForAgent,
   fetchImpl: typeof fetch,
   indexPath?: string
 ): Promise<Uint8Array | undefined> {
-  if (!reference) return undefined
-  const indexed = indexedResultPath(indexPath, reference)
-  if (indexed) reference = indexed
   try {
-    if (reference.startsWith('https://')) {
+    if (reference?.startsWith('https://')) {
       const response = await fetchImpl(reference, {
         redirect: 'error',
         signal: AbortSignal.timeout(15_000),
@@ -485,13 +500,13 @@ async function readAttachmentBytes(
       }
       return await boundedAttachmentBytes(response.body)
     }
-    const path = reference.startsWith('file://')
-      ? decodeURIComponent(new URL(reference).pathname)
-      : reference
-    if (!path.startsWith('/')) return undefined
-    const file = Bun.file(path)
-    if (!(await file.exists()) || file.size > SHARED_FILE_MAX_BYTES) return undefined
-    return await boundedAttachmentBytes(file.stream())
+    const path = indexPath && artifactId ? publishedFilePath(indexPath, artifactId) : undefined
+    if (!path) return undefined
+    const info = await lstat(path)
+    // Something else in the file's place (a link, a pipe) is not the file that was published.
+    if (!info.isFile() || info.size > SHARED_FILE_MAX_BYTES || (await realpath(path)) !== path)
+      return undefined
+    return await boundedAttachmentBytes(Bun.file(path).stream())
   } catch {
     return undefined
   }
@@ -613,14 +628,41 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const sharesFiles = (connectionId: string) =>
     secrets.get(shareFilesAccount(connectionId)) !== 'off'
 
+  /** Whether this run has looked for links whose sharing was turned off before it started. */
+  let switchesRead = false
+  /** Links whose download links still have to end on Adea, and since when. */
+  const endingFiles = new Map<string, Readonly<{ at: number }>>()
+  const endFilesSoon = (connectionId: string) =>
+    void endingFiles.set(connectionId, { at: now().getTime() })
+
+  /**
+   * Has Adea end every download link given out for a link. True once none is left to end; until
+   * then each pass asks again, for as long as such a link could still work.
+   */
+  async function endFiles(connectionId: string): Promise<boolean> {
+    const asked = endingFiles.get(connectionId)
+    if (!asked) return true
+    if (now().getTime() - asked.at < SHARED_FILE_LINK_MS) {
+      const answer = await options
+        .cloud()?.('DELETE', `/api/v1/account/external-agents/${connectionId}/files`)
+        .catch(() => undefined)
+      if (answer?.status !== 200) return false
+    }
+    // Asked again meanwhile (an upload finished late): that one still has to end.
+    if (endingFiles.get(connectionId) !== asked) return false
+    endingFiles.delete(connectionId)
+    return true
+  }
+
   async function shareAttachments(
     connectionId: string,
     attachments: readonly AttachmentForAgent[]
   ): Promise<AttachmentForAgent[]> {
-    const meta = attachments.map(({ reference: _reference, ...rest }) => rest)
+    const meta = attachments.map(nameOnly)
     if (!attachments.length || !sharesFiles(connectionId)) return meta
     const cloud = options.cloud()
-    if (!cloud) return meta
+    // Links from before sharing was last turned off end before a new one is made.
+    if (!cloud || !(await endFiles(connectionId))) return meta
     let total = 0
     const out: AttachmentForAgent[] = []
     for (const attachment of attachments) {
@@ -637,11 +679,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         out.push(plain)
         continue
       }
-      const bytes = await readAttachmentBytes(
-        attachment.reference,
-        doFetch,
-        options.resultIndexPath
-      )
+      const bytes = await readAttachmentBytes(attachment, doFetch, options.resultIndexPath)
       if (
         !bytes ||
         bytes.byteLength > SHARED_FILE_MAX_BYTES ||
@@ -661,8 +699,12 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
           contentBase64: toBase64(bytes),
         }
       ).catch(() => undefined)
-      // An already-started upload may finish, but its new link must not leave this device.
-      if (!sharesFiles(connectionId)) return meta
+      // An already-started upload may finish, but its new link must not leave this device, and the
+      // copy Adea may have made after it was asked to end them all is ended too.
+      if (!sharesFiles(connectionId)) {
+        endFilesSoon(connectionId)
+        return meta
+      }
       const url =
         uploaded?.status === 201 &&
         typeof uploaded.body === 'object' &&
@@ -698,7 +740,10 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       delivery.purpose === 'message' && delivery.messageId && options.messageAttachments
         ? ((await options.messageAttachments(delivery.messageId)) ?? []).slice(0, 10)
         : []
-    const attachments = await shareAttachments(connectionId, handedAttachments)
+    // The switch is one person's, for their own chat: a group's files go by name only.
+    const attachments = group
+      ? handedAttachments.map(nameOnly)
+      : await shareAttachments(connectionId, handedAttachments)
     if (!text.trim() && attachments.length)
       text =
         attachments.length === 1 ? '(Attached a file)' : `(Attached ${attachments.length} files)`
@@ -1419,6 +1464,18 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         )
     const cloud = options.cloud()
     if (!cloud) return
+    if (running && !switchesRead) {
+      // Adea may not have been reached before the last quit: links given out then end now.
+      try {
+        for (const link of store.externalLinks())
+          if (link.state !== 'revoked' && !sharesFiles(link.connectionId))
+            endFilesSoon(link.connectionId)
+        switchesRead = true
+      } catch {
+        // A locked keyring: read at the next pass, and this one still collects the answers.
+      }
+    }
+    for (const connectionId of endingFiles.keys()) await endFiles(connectionId)
     for (const { connectionId } of store.unfinishedExternalLinks())
       if (!connecting.has(connectionId))
         await takeBack(connectionId, cloud).catch((error: unknown) =>
@@ -1679,7 +1736,12 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     async setFileSharing(agentId: string, enabled: boolean) {
       const link = linkOrRefuse(agentId)
       if (enabled) secrets.delete(shareFilesAccount(link.connectionId))
-      else await keepSecret(shareFilesAccount(link.connectionId), 'off')
+      else {
+        // Off first, so nothing new goes out; then what already went out ends.
+        await keepSecret(shareFilesAccount(link.connectionId), 'off')
+        endFilesSoon(link.connectionId)
+        await endFiles(link.connectionId)
+      }
       return enabled
     },
 

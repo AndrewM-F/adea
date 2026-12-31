@@ -865,8 +865,9 @@ export function ExternalAgentConnectDialog(props: {
                       {shareFiles() ? 'Sharing attached files: on' : 'Sharing attached files: off'}
                     </Button>
                     <p class="text-xs text-muted-foreground">
-                      On by default. Shared copies are deleted after 15 minutes. A file over 25 MB,
-                      or past 50 MB in one message, is named only.
+                      On by default. Shared copies are deleted after 15 minutes, or as soon as you
+                      turn this off. A coworker’s file, a file over 25 MB, or one past 50 MB in one
+                      message, is named only.
                     </p>
                   </div>
                 </Show>

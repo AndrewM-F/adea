@@ -2,8 +2,9 @@
 // copy when sharing is on for that link (on by default). octy.ink can read the copy while it is
 // kept. The download URL carries an unguessable token; only its SHA-256 is stored, and the file is
 // tied to the link that uploaded it. Copies expire after 15 minutes and are deleted by the hourly
-// sweep, not on the first download, so the agent can retry.
+// sweep, not on the first download, so the agent can retry. Turning sharing off deletes them at once.
 import {
+  endExternalAgentSharedFiles,
   EXTERNAL_AGENT_SHARED_FILE_MAX_BYTES,
   readExternalAgentSharedFile,
   storeExternalAgentSharedFile,
@@ -84,6 +85,19 @@ export async function externalAgentSharedFileUploadResponse(
     { url: url.toString(), expiresAt: stored.expiresAt.toISOString(), sizeBytes: bytes.byteLength },
     { status: 201 }
   )
+}
+
+/** Ends every download link already given out for a link the person owns. */
+export async function externalAgentSharedFilesEndResponse(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef | undefined,
+  connectionId: string
+): Promise<Response> {
+  if (!principal) return Response.json({ code: 'unauthenticated' }, { status: 401 })
+  if (!UUID.test(connectionId)) return Response.json({ code: 'not_found' }, { status: 404 })
+  const ended = await endExternalAgentSharedFiles(database, principal, connectionId)
+  if (ended === undefined) return Response.json({ code: 'not_found' }, { status: 404 })
+  return Response.json({ ended }, { headers: { 'cache-control': 'private, no-store' } })
 }
 
 export async function externalAgentSharedFileDownloadResponse(

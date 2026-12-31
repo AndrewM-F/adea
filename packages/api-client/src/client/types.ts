@@ -324,6 +324,18 @@ export type ApiHeldExternalAgentReply = Readonly<{
   /** Answers a group's turn (#388), which may have ended since. */
   group?: boolean
 }>
+
+/** A file of a message, as the desktop is told of it when it hands the message to an agent. */
+export type ApiExternalAgentAttachment = Readonly<{
+  name: string
+  mimeType?: string
+  sizeBytes?: number
+  /** The artifact this machine published the file as; it reads that file and no other. */
+  artifactId?: string
+  /** The https link the file was published as. */
+  reference?: string
+}>
+
 /** One earlier message handed to an external agent with a new one; in a group, `author` said it. */
 export type ApiExternalAgentHistoryEntry = Readonly<{
   role: 'person' | 'agent'
