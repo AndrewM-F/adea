@@ -75,3 +75,29 @@ describe('project override rows', () => {
     ).toEqual(['Website'])
   })
 })
+
+test('a large binding list is looked up once per binding and keeps name order', () => {
+  const bindings = Array.from({ length: 200 }, (_, index) =>
+    binding(`project-${String(index).padStart(3, '0')}`)
+  )
+  const named = new Map(
+    bindings.map((project, index) => [project.id, `Project ${String(index % 17)}`])
+  )
+  let lookups = 0
+  const names = {
+    get(id: string) {
+      lookups += 1
+      return named.get(id)
+    },
+  } as unknown as ReadonlyMap<string, string>
+
+  const rows = projectOverrideRows([...bindings, binding('unlisted')], names)
+
+  expect(lookups).toBe(bindings.length + 1)
+  expect(rows).toHaveLength(bindings.length)
+  expect(rows.map((row) => row.name)).toEqual(
+    bindings
+      .map((project) => named.get(project.id)!)
+      .toSorted((left, right) => left.localeCompare(right))
+  )
+})

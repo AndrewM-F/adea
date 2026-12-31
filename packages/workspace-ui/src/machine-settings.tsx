@@ -791,12 +791,12 @@ export function projectOverrideRows(
   projects: readonly Project[],
   names: ReadonlyMap<string, string>
 ): readonly ProjectOverrideRow[] {
-  return projects
-    .flatMap((project) => {
-      const name = names.get(project.id)?.trim()
-      return name ? [{ project, name }] : []
-    })
-    .toSorted((left, right) => left.name.localeCompare(right.name))
+  const rows: ProjectOverrideRow[] = []
+  for (const project of projects) {
+    const name = names.get(project.id)?.trim()
+    if (name) rows.push({ project, name })
+  }
+  return rows.toSorted((left, right) => left.name.localeCompare(right.name))
 }
 
 /**
@@ -823,6 +823,57 @@ export function workspaceProjectNames(
   return names
 }
 
+/** One project's override row; its choices only rebuild when what the machine allows changes. */
+function ProjectOverrideRowView(props: {
+  row: () => ProjectOverrideRow
+  machineDefault?: ExecutionMode
+  capabilities?: MachineExecutionSnapshot['capabilities']
+  saving: string | undefined
+  onChoose: (project: Project, choice: ProjectOverrideChoice) => void
+}) {
+  // Only what the buttons show: a poll that changes a mode's reason, not whether it is pickable,
+  // leaves every row's choices in place instead of building new option nodes.
+  const optionKey = createMemo(() => {
+    const defaultMode = props.machineDefault ?? ''
+    const unsupported = EXECUTION_MODES.map((mode) =>
+      props.capabilities?.[mode].state === 'unsupported' ? '1' : '0'
+    ).join('')
+    return `${defaultMode}\n${unsupported}`
+  })
+  const options = createMemo(() => {
+    const [machineDefault = '', unsupported = ''] = optionKey().split('\n')
+    return [
+      {
+        value: 'default' as const,
+        label: machineDefault
+          ? `Default (${EXECUTION_MODE_LABELS[machineDefault as ExecutionMode]})`
+          : 'Default',
+      },
+      ...EXECUTION_MODES.map((mode, index) => ({
+        value: mode,
+        label: EXECUTION_MODE_LABELS[mode],
+        disabled: unsupported[index] === '1',
+      })),
+    ]
+  })
+  return (
+    <SettingsRow
+      label={props.row().name}
+      data-project-override={props.row().project.id}
+      description={props.row().project.executionMode ? 'Own mode' : 'Uses the machine default'}
+    >
+      <ChoiceGroup
+        aria-label={`Execution mode for ${props.row().name}`}
+        size="xs"
+        value={props.row().project.executionMode ?? 'default'}
+        options={options()}
+        disabled={props.saving !== undefined}
+        onChange={(choice) => props.onChoose(props.row().project, choice)}
+      />
+    </SettingsRow>
+  )
+}
+
 /** Each project on this computer: Use machine default, or its own mode. */
 function ProjectOverrides(props: {
   runtime?: DevRuntimeService
@@ -840,10 +891,50 @@ function ProjectOverrides(props: {
     : []
   const names = createMemo(() => workspaceProjectNames(lists, props.projectNames))
   const [projects, setProjects] = createSignal<readonly Project[]>()
+  let previousRows: readonly ProjectOverrideRow[] | undefined
+  // Rows whose project and name did not change keep their object, so one project's save does not
+  // touch every other row in the table.
   const rows = createMemo(() => {
     const listed = projects()
     const known = names()
-    return listed && known ? projectOverrideRows(listed, known) : undefined
+    if (!listed || !known) {
+      previousRows = undefined
+      return undefined
+    }
+    const next = projectOverrideRows(listed, known) as ProjectOverrideRow[]
+    const previous = previousRows
+    if (!previous) return (previousRows = next)
+    if (previous.length !== next.length) return (previousRows = next)
+    let inOrder = true
+    for (let index = 0; index < next.length; index += 1)
+      if (previous[index]!.project.id !== next[index]!.project.id) {
+        inOrder = false
+        break
+      }
+    if (inOrder) {
+      let same = true
+      for (let index = 0; index < next.length; index += 1) {
+        const row = next[index]!
+        const old = previous[index]!
+        if (old.project === row.project && old.name === row.name) next[index] = old
+        else same = false
+      }
+      if (same) return previous
+      previousRows = next
+      return next
+    }
+    const byId = new Map<string, ProjectOverrideRow>()
+    for (const row of previous) byId.set(row.project.id, row)
+    let same = true
+    const reconciled = next.map((row, index) => {
+      const old = byId.get(row.project.id)
+      const stable = old && old.project === row.project && old.name === row.name ? old : row
+      if (stable !== row || previous[index] !== stable) same = false
+      return stable
+    })
+    if (same) return previous
+    previousRows = reconciled
+    return reconciled
   })
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'machine-project-override-error' })
@@ -885,27 +976,23 @@ function ProjectOverrides(props: {
       restoreFocus()
     }
   }
-  const options = () => [
-    {
-      value: 'default' as const,
-      label: props.machineDefault
-        ? `Default (${EXECUTION_MODE_LABELS[props.machineDefault]})`
-        : 'Default',
-    },
-    ...EXECUTION_MODES.map((mode) => ({
-      value: mode,
-      label: EXECUTION_MODE_LABELS[mode],
-      disabled: props.capabilities?.[mode].state === 'unsupported',
-    })),
-  ]
   /** Why a mode the projects cannot pick is off, when the machine's default is the reason. */
-  const heldBack = () =>
-    EXECUTION_MODES.flatMap((mode) => {
-      const capability = props.capabilities?.[mode]
-      return capability?.state === 'unsupported' && capability.reason === 'machine_mode'
-        ? [{ mode, hint: capability.hint }]
-        : []
-    })
+  const heldBack = createMemo(
+    () =>
+      EXECUTION_MODES.flatMap((mode) => {
+        const capability = props.capabilities?.[mode]
+        return capability?.state === 'unsupported' && capability.reason === 'machine_mode'
+          ? [{ mode, hint: capability.hint }]
+          : []
+      }),
+    {
+      equals: (previous, next) =>
+        previous.length === next.length &&
+        previous.every(
+          (entry, index) => entry.mode === next[index]?.mode && entry.hint === next[index]?.hint
+        ),
+    }
+  )
   return (
     <SettingsSection title="Projects" help="A project can use its own mode on this computer.">
       <Show
@@ -925,20 +1012,13 @@ function ProjectOverrides(props: {
       >
         <For each={rows() ?? []} keyed={(row) => row.project.id}>
           {(row) => (
-            <SettingsRow
-              label={row().name}
-              data-project-override={row().project.id}
-              description={row().project.executionMode ? 'Own mode' : 'Uses the machine default'}
-            >
-              <ChoiceGroup
-                aria-label={`Execution mode for ${row().name}`}
-                size="xs"
-                value={row().project.executionMode ?? 'default'}
-                options={options()}
-                disabled={saving() !== undefined}
-                onChange={(choice) => void choose(row().project, choice)}
-              />
-            </SettingsRow>
+            <ProjectOverrideRowView
+              row={row}
+              machineDefault={props.machineDefault}
+              capabilities={props.capabilities}
+              saving={saving()}
+              onChoose={choose}
+            />
           )}
         </For>
         <For each={heldBack()}>
