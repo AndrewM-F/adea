@@ -11,6 +11,7 @@ import {
 } from '@adea-ai/db'
 import { sha256Hex } from '@adea-ai/api-client/external-agents'
 import type { UserPrincipalRef } from '@adea-ai/types'
+import { readBoundedJson } from './bounded-request-body'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
@@ -35,13 +36,6 @@ function decodeBase64(text: string): Uint8Array | undefined {
   }
 }
 
-async function readJson(request: Request): Promise<unknown> {
-  const text = await request.text()
-  if (new TextEncoder().encode(text).byteLength > UPLOAD_BODY_MAX_BYTES)
-    throw new Error('too_large')
-  return JSON.parse(text) as unknown
-}
-
 export async function externalAgentSharedFileUploadResponse(
   request: Request,
   database: AgentHqDatabase,
@@ -50,11 +44,9 @@ export async function externalAgentSharedFileUploadResponse(
 ): Promise<Response> {
   if (!principal) return Response.json({ code: 'unauthenticated' }, { status: 401 })
   if (!UUID.test(connectionId)) return Response.json({ code: 'not_found' }, { status: 404 })
-  let body: unknown
-  try {
-    body = await readJson(request)
-  } catch (error) {
-    const tooLarge = error instanceof Error && error.message === 'too_large'
+  const read = await readBoundedJson(request, UPLOAD_BODY_MAX_BYTES)
+  if (!read.ok) {
+    const tooLarge = read.reason === 'too_large'
     return Response.json(
       { code: tooLarge ? 'file_too_large' : 'invalid_request' },
       {
@@ -62,6 +54,7 @@ export async function externalAgentSharedFileUploadResponse(
       }
     )
   }
+  const body = read.value
   if (typeof body !== 'object' || body === null || Array.isArray(body))
     return Response.json({ code: 'invalid_request' }, { status: 400 })
   const record = body as Record<string, unknown>
