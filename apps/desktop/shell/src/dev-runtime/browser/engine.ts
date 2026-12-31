@@ -738,14 +738,34 @@ function messageFrom(value: unknown): string {
   if (value instanceof Error) return (value.message || value.name).slice(0, 4096)
   if (value && typeof value === 'object') {
     const descriptor = value as { description?: unknown; value?: unknown }
-    if (typeof descriptor.description === 'string') return descriptor.description.slice(0, 4096)
-    if (typeof descriptor.value === 'string') return descriptor.value.slice(0, 4096)
+    const description = descriptor.description
+    if (typeof description === 'string') return description.slice(0, 4096)
+    const describedValue = descriptor.value
+    if (typeof describedValue === 'string') return describedValue.slice(0, 4096)
   }
   try {
     return JSON.stringify(value).slice(0, 4096)
   } catch {
     return 'browser diagnostic could not be serialized'
   }
+}
+
+/** Bounds a browser console line without formatting arguments past the 4 KiB cap. */
+function boundedConsoleLog(type: string, args: readonly unknown[]): string {
+  if (type.length >= 4096) return type.slice(0, 4096)
+  let out = `${type}: `
+  if (out.length >= 4096) return out.slice(0, 4096)
+  for (let index = 0; index < args.length; index += 1) {
+    if (index > 0) {
+      if (out.length >= 4096) return out
+      out += ' '
+      if (out.length >= 4096) return out
+    }
+    const text = messageFrom(args[index])
+    if (out.length + text.length >= 4096) return `${out}${text}`.slice(0, 4096)
+    out += text
+  }
+  return out
 }
 
 function boundsFromQuad(
@@ -2495,7 +2515,7 @@ export function createBunWebViewLaneEngine(
           diagnostic(lane.id, {
             level: type === 'error' ? 'error' : type === 'warn' ? 'warning' : 'info',
             category: 'console',
-            message: `${type}: ${args.map(messageFrom).join(' ')}`.slice(0, 4096),
+            message: boundedConsoleLog(type, args),
           })
         },
       })

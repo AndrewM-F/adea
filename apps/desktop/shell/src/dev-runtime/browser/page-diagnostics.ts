@@ -19,8 +19,57 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-function bounded(message: string): string {
-  return message.length > MAX_MESSAGE ? `${message.slice(0, MAX_MESSAGE - 1)}…` : message
+/** Bounds a join without building the untrusted tail past the message cap. */
+function boundedParts(parts: readonly string[]): string {
+  let length = 0
+  for (const part of parts) {
+    length += part.length
+    if (length > MAX_MESSAGE) break
+  }
+  if (length <= MAX_MESSAGE) return parts.join('')
+  let out = ''
+  let remaining = MAX_MESSAGE - 1
+  for (const part of parts) {
+    if (remaining <= 0) break
+    if (part.length <= remaining) {
+      out += part
+      remaining -= part.length
+    } else {
+      out += part.slice(0, remaining)
+      remaining = 0
+    }
+  }
+  return `${out}…`
+}
+
+/**
+ * A console message bounded to one diagnostic row. Large argument arrays and strings stop
+ * being read as soon as the prefix fills the cap, so page payloads are never fully joined first.
+ */
+function boundedConsoleMessage(type: string, args: unknown): string {
+  let out = ''
+  let overflow = false
+  const append = (chunk: string): boolean => {
+    if (overflow) return false
+    const room = MAX_MESSAGE - out.length
+    if (chunk.length <= room) {
+      out += chunk
+      return true
+    }
+    const keep = MAX_MESSAGE - 1 - out.length
+    if (keep > 0) out += chunk.slice(0, keep)
+    else if (out.length > MAX_MESSAGE - 1) out = out.slice(0, MAX_MESSAGE - 1)
+    overflow = true
+    return false
+  }
+  if (!append(type) || !append(': ')) return overflow ? `${out}…` : out
+  if (Array.isArray(args)) {
+    for (let index = 0; index < args.length; index += 1) {
+      if (index > 0 && !append(' ')) break
+      if (overflow || !append(remoteText(args[index]))) break
+    }
+  }
+  return overflow ? `${out}…` : out
 }
 
 /** Origin and path only: a query string or fragment can carry a token. */
@@ -30,7 +79,11 @@ export function diagnosticUrl(value: unknown): string {
   try {
     const url = new URL(raw)
     if (url.protocol === 'data:' || url.protocol === 'blob:') return `${url.protocol} URL`
-    return `${url.origin}${url.pathname}`.slice(0, 1024)
+    const origin = url.origin
+    const pathname = url.pathname
+    if (origin.length >= 1024) return origin.slice(0, 1024)
+    if (origin.length + pathname.length <= 1024) return origin + pathname
+    return origin + pathname.slice(0, 1024 - origin.length)
   } catch {
     return 'unparsable URL'
   }
@@ -40,9 +93,10 @@ export function diagnosticUrl(value: unknown): string {
 function remoteText(value: unknown): string {
   if (typeof value === 'string') return value
   const object = record(value)
-  if (typeof object.value === 'string') return object.value
-  if (object.value !== undefined && object.value !== null && typeof object.value !== 'object')
-    return String(object.value)
+  const primitive = object.value
+  if (typeof primitive === 'string') return primitive
+  if (primitive !== undefined && primitive !== null && typeof primitive !== 'object')
+    return String(primitive)
   if (typeof object.description === 'string') return object.description
   if (object.type === 'undefined') return 'undefined'
   if (object.subtype === 'null') return 'null'
@@ -94,11 +148,10 @@ export function createPageDiagnostics() {
       switch (method) {
         case 'Runtime.consoleAPICalled': {
           const type = text(data.type) ?? 'log'
-          const args = Array.isArray(data.args) ? data.args.map(remoteText).join(' ') : ''
           return {
             level: consoleLevel(type),
             category: 'console',
-            message: bounded(`${type}: ${args}`),
+            message: boundedConsoleMessage(type, data.args),
           }
         }
         case 'Runtime.exceptionThrown': {
@@ -112,7 +165,7 @@ export function createPageDiagnostics() {
           return {
             level: 'error',
             category: 'console',
-            message: bounded(`${description}${where}`),
+            message: boundedParts([description, where]),
           }
         }
         case 'Log.entryAdded': {
@@ -125,7 +178,7 @@ export function createPageDiagnostics() {
           return {
             level: consoleLevel(level),
             category: 'console',
-            message: bounded(`${text(entry.source) ?? 'log'}: ${message}`),
+            message: boundedParts([text(entry.source) ?? 'log', ': ', message]),
           }
         }
         case 'Network.requestWillBeSent': {
@@ -137,12 +190,17 @@ export function createPageDiagnostics() {
           const status = typeof response.status === 'number' ? response.status : 0
           if (status < 400) return undefined
           forget(data.requestId)
+          const statusText = text(response.statusText)
           return {
             level: status >= 500 ? 'error' : 'warning',
             category: 'network',
-            message: bounded(
-              `${status}${text(response.statusText) ? ` ${response.statusText as string}` : ''}: ${diagnosticUrl(response.url)}`
-            ),
+            message: boundedParts([
+              String(status),
+              statusText === undefined ? '' : ' ',
+              statusText ?? '',
+              ': ',
+              diagnosticUrl(response.url),
+            ]),
           }
         }
         case 'Network.loadingFinished': {
@@ -159,7 +217,7 @@ export function createPageDiagnostics() {
           return {
             level: 'error',
             category: 'network',
-            message: bounded(`request failed (${reason}): ${url ?? 'unknown URL'}`),
+            message: boundedParts(['request failed (', reason, '): ', url ?? 'unknown URL']),
           }
         }
         default:
