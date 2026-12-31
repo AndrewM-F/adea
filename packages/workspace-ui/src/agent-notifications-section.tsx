@@ -129,7 +129,11 @@ export function AgentNotificationsSection(props: {
   }
   const setQuiet = (quietHours: Partial<QuietHours>) => save({ quietHours })
   const selectedZone = createMemo(() => preferences()?.quietHours.timeZone ?? '')
-  const zones = createMemo(() => defaultTimeZoneOptions.options(selectedZone()))
+  // Even if the selection is unchanged, a preference refresh may follow a local zone change.
+  // The shared cache still returns the identical choices when that context is unchanged.
+  const zones = createMemo(() =>
+    defaultTimeZoneOptions.options(preferences()?.quietHours.timeZone ?? '')
+  )
   const zoneValue = createMemo(() => zones().find((option) => option.value === selectedZone()))
   const clockValue = (key: 'from' | 'to') =>
     createMemo(() => {

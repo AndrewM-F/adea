@@ -301,3 +301,112 @@ describe('agent section projections', () => {
     for (const [index, node] of before.entries()) expect(after[index]).toBe(node)
   })
 })
+
+// Model the renderer's Intl context changing while the process stays alive. The test does not
+// change the machine time zone.
+function withLocalZone() {
+  const Original = Intl.DateTimeFormat
+  let zone = 'UTC'
+  const localArgs = (args: unknown[]) => [args[0], { ...(args[1] as object), timeZone: zone }]
+  Intl.DateTimeFormat = new Proxy(Original, {
+    apply(target, receiver, args) {
+      return Reflect.apply(target, receiver, localArgs(args))
+    },
+    construct(target, args, receiver) {
+      return Reflect.construct(target, localArgs(args), receiver)
+    },
+  })
+  return {
+    set: (next: string) => (zone = next),
+    restore: () => (Intl.DateTimeFormat = Original),
+    expected: (date: string) =>
+      new Original(undefined, { timeZone: zone, month: 'short', day: 'numeric' }).format(
+        new Date(date)
+      ),
+  }
+}
+
+test('rule detail context refreshes on a list read and remount, including unchanged rows', async () => {
+  const intl = withLocalZone()
+  const item = rule({ createdAt: '2026-12-19T02:00:00.000Z' })
+  const service = {
+    available: async () => true,
+    list: async () => [{ ...item }],
+    edit: async () => ({ ...item }),
+  }
+  const mount = () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => <AgentRulesSection agent={agent} service={service as never} />,
+      root
+    )
+    disposers.push(dispose)
+    return root
+  }
+  try {
+    const root = mount()
+    await until(
+      () =>
+        root.textContent?.includes('added from an approval, ' + intl.expected(item.createdAt)) ===
+        true,
+      'initial approval date'
+    )
+    const edit = root.querySelector<HTMLButtonElement>('[data-rule-edit="rul_1"]')!
+    intl.set('America/New_York')
+    edit.click()
+    await until(() => root.querySelector('input[placeholder="project:adea"]') !== null, 'editor')
+    const save = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Save rule'
+    )!
+    save.click()
+    await until(() => root.querySelector('input[placeholder="project:adea"]') === null, 'saved')
+    expect(root.textContent).toContain('added from an approval, ' + intl.expected(item.createdAt))
+    expect(root.querySelector('[data-rule-edit="rul_1"]')).toBe(edit)
+    const fresh = mount()
+    await until(() => fresh.querySelector('[data-rule-edit="rul_1"]') !== null, 'remounted')
+    expect(fresh.textContent).toContain('added from an approval, ' + intl.expected(item.createdAt))
+  } finally {
+    intl.restore()
+  }
+})
+
+test('an unrelated preference save refreshes the computer zone label without changing selection', async () => {
+  const intl = withLocalZone()
+  let stored = normalizeWorkspacePreferences({
+    ...defaultWorkspacePreferences,
+    quietHours: { enabled: true, from: '22:00', to: '07:00', timeZone: '' },
+  })
+  let saves = 0
+  const settings = {
+    load: async () => stored,
+    save: async (next: typeof stored) => (stored = next),
+    update: async (patch: Parameters<typeof changeWorkspacePreferences>[1]) => {
+      stored = changeWorkspacePreferences(stored, patch)
+      saves++
+      return stored
+    },
+  }
+  try {
+    const root = document.createElement('div')
+    document.body.append(root)
+    disposers.push(
+      render(() => <AgentNotificationsSection agent={agent} settings={settings as never} />, root)
+    )
+    await until(
+      () => root.textContent?.includes('This computer (UTC)') === true,
+      'initial local zone label'
+    )
+    intl.set('America/New_York')
+    const control = root.querySelector<HTMLInputElement>(
+      '[aria-label="A task finishes"] input, input[aria-label="A task finishes"]'
+    )!
+    control.click()
+    await until(() => saves > 0, 'unrelated preference saved')
+    await promisesSettled()
+    expect(root.textContent).toContain('This computer (New York)')
+    expect(stored.quietHours.timeZone).toBe('')
+  } finally {
+    intl.restore()
+  }
+})

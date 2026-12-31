@@ -180,17 +180,10 @@ export function reconcileActiveRules(
   return { rules: kept, unchanged: false, keepsEditing }
 }
 
-let detailDateFormat: Intl.DateTimeFormat | undefined
-
-function formatRuleDetail(rule: OctyRule): string {
+function formatRuleDetail(rule: OctyRule, dateFormat: Intl.DateTimeFormat): string {
   if (rule.source !== 'approval') return toolName(rule.tool)
   const day = new Date(rule.createdAt)
-  const date = Number.isNaN(day.getTime())
-    ? ''
-    : `, ${(detailDateFormat ??= new Intl.DateTimeFormat(undefined, {
-        month: 'short',
-        day: 'numeric',
-      })).format(day)}`
+  const date = Number.isNaN(day.getTime()) ? '' : `, ${dateFormat.format(day)}`
   return `${toolName(rule.tool)} · added from an approval${date}`
 }
 
@@ -202,19 +195,35 @@ const ruleDetailKey = (rule: OctyRule) =>
 export type RuleDetailCache = Readonly<{
   detail(rule: OctyRule): string
   retain(rules: readonly OctyRule[]): void
+  refreshContext(): boolean
 }>
 
 /** Formats each distinct rule detail once and drops details for rules no longer listed. */
-export function createRuleDetailCache(
-  format: (rule: OctyRule) => string = formatRuleDetail
-): RuleDetailCache {
+export function createRuleDetailCache(format?: (rule: OctyRule) => string): RuleDetailCache {
   const byKey = new Map<string, string>()
+  let dateFormat: Intl.DateTimeFormat | undefined
+  let context: string | undefined
+  // A list read is already a display refresh boundary. Recheck its date context once, not
+  // per detail. A new section must not inherit another section's old local time zone.
+  const refreshContext = (): boolean => {
+    if (format) return false
+    const next = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+    const { locale, timeZone, calendar, numberingSystem } = next.resolvedOptions()
+    const key = `${locale}\u0000${timeZone}\u0000${calendar}\u0000${numberingSystem}`
+    if (key === context) return false
+    context = key
+    dateFormat = next
+    byKey.clear()
+    return true
+  }
   return {
+    refreshContext,
     detail(rule: OctyRule): string {
+      if (!format && !dateFormat) refreshContext()
       const key = ruleDetailKey(rule)
       const cached = byKey.get(key)
       if (cached !== undefined) return cached
-      const detail = format(rule)
+      const detail = format ? format(rule) : formatRuleDetail(rule, dateFormat!)
       byKey.set(key, detail)
       return detail
     },
