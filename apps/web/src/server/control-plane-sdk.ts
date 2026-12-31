@@ -1,8 +1,19 @@
 /** Published, version-pinned Control Plane operations used by Adea's host. */
-import { ControlApiOperations, ControlPlaneClient } from '@adea-ai/sdk'
+import type { ControlPlaneClient } from '@adea-ai/sdk'
+
+/**
+ * The installed SDK's index re-exports the whole Control Plane contract catalog and runtime-sdk
+ * schemas, and evaluating that catalog is a large share of Worker isolate startup. Load it on the
+ * first Control Plane operation instead; the module cache keeps the catalog for every later call.
+ */
+let controlPlaneSdk: Promise<typeof import('@adea-ai/sdk')> | undefined
+
+export function loadControlPlaneSdk(): Promise<typeof import('@adea-ai/sdk')> {
+  return (controlPlaneSdk ??= import('@adea-ai/sdk'))
+}
 
 /** Keep the SDK's typed request parsing at each operation boundary. */
-export function callControlPlaneOperation(
+export async function callControlPlaneOperation(
   client: ControlPlaneClient,
   path: string,
   body: Record<string, unknown>
@@ -11,6 +22,7 @@ export function callControlPlaneOperation(
   requestId: string
   correlation: { traceId: string }
 }> {
+  const { ControlApiOperations } = await loadControlPlaneSdk()
   switch (path) {
     case ControlApiOperations.listRuntimeConnections.path:
       return client.listRuntimeConnections(
