@@ -947,6 +947,30 @@ export function registerTerminalRuntime(
     return latest.toString()
   }
 
+  /** Values one synchronous projection of several terminals needs only once, not per record. */
+  type RecordProjection = Readonly<{
+    sidecarId: string
+    health: TerminalRecord['health']
+    lastSequences: ReadonlyMap<string, bigint>
+  }>
+
+  function projectionFor(entries: readonly AdeaTerminal[]): RecordProjection {
+    const wanted = new Set(entries.map((entry) => entry.terminalId))
+    const lastSequences = new Map<string, bigint>()
+    for (const state of readSessions.values()) {
+      if (!wanted.has(state.terminalId)) continue
+      const latest = lastSequences.get(state.terminalId)
+      if (latest === undefined || state.nextSequence > latest)
+        lastSequences.set(state.terminalId, state.nextSequence)
+    }
+    const state = input.core.state()
+    return {
+      sidecarId: state.status === 'ready' ? state.coreId : '',
+      health: backend.health(),
+      lastSequences,
+    }
+  }
+
   /** The running core's id: which Core instance holds the process. */
   function coreId(): string {
     const state = input.core.state()
@@ -965,18 +989,23 @@ export function registerTerminalRuntime(
       : input.resolveSessionGeneration?.(runtimeSessionId)
   }
 
-  function recordFor(entry: AdeaTerminal): TerminalRecord {
-    const reported = backend.status(entry.terminalId)
+  function recordFor(entry: AdeaTerminal, projection?: RecordProjection): TerminalRecord {
+    // A terminal Core has not reported a status for has none in the mirror either; skip the
+    // lookup that would scan every Core terminal just to find that out.
+    const reported =
+      entry.core.reported && entry.core.status ? backend.status(entry.terminalId) : undefined
     return {
       id: entry.terminalId,
       scope: entry.scope,
       runtimeSessionId: entry.runtimeSessionId,
       worktreeId: entry.worktreeId,
-      sidecarId: coreId(),
+      sidecarId: projection?.sidecarId ?? coreId(),
       processRecordId: entry.processRecordId,
       state: stateOf(entry),
-      health: backend.health(),
-      lastSeq: lastSequence(entry.terminalId),
+      health: projection?.health ?? backend.health(),
+      lastSeq: projection
+        ? (projection.lastSequences.get(entry.terminalId) ?? 0n).toString()
+        : lastSequence(entry.terminalId),
       generation: entry.generation,
       ...(entry.shellProfileId !== undefined ? { shellProfileId: entry.shellProfileId } : {}),
       ...(reported
@@ -1192,20 +1221,19 @@ export function registerTerminalRuntime(
 
     'dev.terminal.list': async (command) => {
       const body = devOperationDecoders['dev.terminal.list'].request(command.body)
-      const items = backend
-        .list()
-        .map(recordFor)
-        .filter((record) => {
-          if (
-            typeof body.runtimeSessionId === 'string' &&
-            record.runtimeSessionId !== body.runtimeSessionId
-          )
-            return false
-          if (typeof body.worktreeId === 'string' && record.worktreeId !== body.worktreeId)
-            return false
-          if (typeof body.state === 'string' && record.state !== body.state) return false
-          return true
-        })
+      const matching = backend.list().filter((entry) => {
+        if (
+          typeof body.runtimeSessionId === 'string' &&
+          entry.runtimeSessionId !== body.runtimeSessionId
+        )
+          return false
+        if (typeof body.worktreeId === 'string' && entry.worktreeId !== body.worktreeId)
+          return false
+        if (typeof body.state === 'string' && stateOf(entry) !== body.state) return false
+        return true
+      })
+      const projection = matching.length > 0 ? projectionFor(matching) : undefined
+      const items = matching.map((entry) => recordFor(entry, projection))
       return { items, observedAt: new Date(now()).toISOString() }
     },
 
@@ -1258,9 +1286,9 @@ export function registerTerminalRuntime(
     'dev.terminal.detach': async (command) => currentRecord(command),
     'dev.terminal.resize': async (command) => {
       const body = devOperationDecoders['dev.terminal.resize'].request(command.body)
-      requireEntry(command)
+      const entry = requireEntry(command)
       backend.resize(body.terminalId as string, body.cols as number, body.rows as number)
-      return currentRecord(command)
+      return recordFor(entry)
     },
     // Core has no per-signal delivery: an interrupt presses the program's stop
     // key, unless its agent is stopped another way; terminate and kill both end the program with Core's escalation
