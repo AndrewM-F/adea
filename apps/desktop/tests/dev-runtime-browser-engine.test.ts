@@ -1861,6 +1861,50 @@ describe('the lane fast path', () => {
     expect(hostLines).toEqual([])
   })
 
+  test('browser console rows stop formatting large arguments past their 4096 cap', async () => {
+    const seen: { level: string; category: string; message: string }[] = []
+    const { view } = await live({
+      onDiagnostic: (_laneId, diagnostic) => seen.push(diagnostic),
+    })
+    const payloads = Array.from({ length: 500 }, (_, index) => `${'c'.repeat(120)}-${index}`)
+    let descriptionReads = 0
+    const args = payloads.map((payload) => ({
+      get description() {
+        descriptionReads += 1
+        return payload
+      },
+    }))
+    view.options.console('log', ...args)
+    expect(descriptionReads).toBeLessThan(50)
+    expect(seen).toEqual([
+      {
+        level: 'info',
+        category: 'console',
+        message: `log: ${payloads.join(' ')}`.slice(0, 4096),
+      },
+    ])
+
+    seen.length = 0
+    view.options.console('error', 'x'.repeat(4092), 'tail')
+    expect(seen).toEqual([
+      {
+        level: 'error',
+        category: 'console',
+        message: `error: ${'x'.repeat(4092)} tail`.slice(0, 4096),
+      },
+    ])
+
+    seen.length = 0
+    view.options.console('w'.repeat(5000), 'tail')
+    expect(seen).toEqual([
+      {
+        level: 'info',
+        category: 'console',
+        message: `${'w'.repeat(5000)}: tail`.slice(0, 4096),
+      },
+    ])
+  })
+
   test('a popup in an in-process frame is placed on the page and committed in that frame', async () => {
     const { view, send, controls } = await live()
     // The frame tree (Page.getFrameTree) knows `child-frame`; its agent world is not the main one.
