@@ -158,10 +158,7 @@ export function createPeerTerminalPump(input: {
         for (const wake of pump.waiters) wake()
       },
     })
-    pump.viewer.catch(() => {
-      pump.closed = 'lost'
-      for (const wake of pump.waiters) wake()
-    })
+    pump.viewer.catch(() => drop(pump))
     return pump
   }
 

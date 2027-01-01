@@ -1964,6 +1964,47 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     expect(viewers).toHaveLength(2)
   })
 
+  test('a rejected terminal input attachment releases its viewer slot', async () => {
+    const failure = new Error('terminal exited during attach')
+    const pump = createPeerTerminalPump({
+      open: async () => {
+        throw failure
+      },
+    })
+    try {
+      await expect(
+        pump.write({ peerId: 'a', terminalId: 't', generation: 1, bytes: new Uint8Array([42]) })
+      ).rejects.toBe(failure)
+      expect(pump.size()).toBe(0)
+      expect(pump.peerIds()).toEqual([])
+    } finally {
+      pump.detach()
+    }
+  })
+
+  test('failed terminal input attachments cannot exhaust the peer viewer cap', async () => {
+    const failure = new Error('terminal exited during attach')
+    let written = 0
+    const pump = createPeerTerminalPump({
+      now: () => 1000,
+      open: async ({ terminalId }) => {
+        if (terminalId !== 'live') throw failure
+        return { write: async () => void (written += 1), detach: () => undefined }
+      },
+    })
+    const write = (terminalId: string) =>
+      pump.write({ peerId: 'a', terminalId, generation: 1, bytes: new Uint8Array([42]) })
+    try {
+      for (let index = 0; index < 8; index += 1)
+        await expect(write(`missing-${index}`)).rejects.toBe(failure)
+      await write('live')
+      expect(written).toBe(1)
+      expect(pump.size()).toBe(1)
+    } finally {
+      pump.detach()
+    }
+  })
+
   test('input waiting on a viewer cannot write after its peer is detached', async () => {
     const ready = Promise.withResolvers<void>()
     let written = 0
