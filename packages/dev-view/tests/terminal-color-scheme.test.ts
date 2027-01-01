@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import {
-  colorFgBg,
   colorSchemeOfBackground,
   colorSchemeReport,
   installColorSchemeReports,
@@ -68,8 +67,6 @@ test('colours parse from the resolved forms and report as xterm does', () => {
   expect(oscColor('transparent')).toBeUndefined()
   expect(colorSchemeReport('dark')).toBe('\x1b[?997;1n')
   expect(colorSchemeReport('light')).toBe('\x1b[?997;2n')
-  expect(colorFgBg('dark')).toBe('15;0')
-  expect(colorFgBg('light')).toBe('0;15')
 })
 
 /** A parsed colour as rounded channels and its alpha. */

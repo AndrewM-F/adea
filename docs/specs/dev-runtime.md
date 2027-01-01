@@ -5957,7 +5957,7 @@ yields to the browser's paste event so plain text pastes through bracketed
 paste (covering Linux/Windows `Ctrl+V` and Omarchy's `Super+V`), while a
 media-only or empty clipboard still delivers raw `0x16` to the PTY. If no
 paste arrives, releasing V or starting the next input delivers that byte
-before the next key. Blur cancels it. Explicit raw mode and non-agent TUIs
+before the next key. Blur cancels it. Non-agent TUIs
 keep Ctrl+V as a program key regardless of the clipboard. IME
 composition and TUI raw-mode key routing keep
 full-screen applications in control of every key, with the pane intercepting
@@ -9223,9 +9223,7 @@ a pure fold over the shared run registry:
 
 The command itself is still scope-admitted for the active scope only; a
 sibling workspace's id is returned as data and never becomes an authorized
-scope. The read writes nothing. The client helper `workspaceSummaries()` in
-`apps/web/src/lib/desktop-dev-runtime.ts` is a one-shot pull that fails
-closed to `undefined`; the consuming UI owns polling cadence.
+scope. The read writes nothing.
 
 ### Desktop harness notifications
 

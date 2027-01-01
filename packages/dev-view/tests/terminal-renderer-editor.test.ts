@@ -1,21 +1,12 @@
-// Issue #396 renderer policy and editor reducer: WebGL→DOM fallback ladder
-// (init failure, bounded context-loss recovery) and the bottom editor's
-// massive/control paste confirmation, history navigation, deduplicated
-// history commits, and raw-mode escape hatch.
+// Issue #396 renderer policy and terminal paste: WebGL→DOM fallback ladder
+// (init failure, bounded context-loss recovery) and the massive/control paste
+// confirmation.
 import { describe, expect, jest, test } from 'bun:test'
 
 import { applyObservation, createBlocksState } from '../src/terminal/blocks'
 import {
   claimSurfacePaste,
   createCtrlVPasteFallback,
-  createEditorState,
-  editorChangeDraft,
-  editorConfirmPaste,
-  editorHistoryStep,
-  editorRejectPaste,
-  editorSend,
-  editorStagePaste,
-  editorToggleMode,
   MASSIVE_PASTE_CHARS,
   MASSIVE_PASTE_LINES,
   pasteConfirmationDescription,
@@ -144,7 +135,7 @@ const makeSurfacePasteEvent = (text: string) => {
   }
 }
 
-describe('bottom editor', () => {
+describe('terminal paste', () => {
   test('only massive and control-character pastes require confirmation', () => {
     expect(pasteNeedsConfirmation('plain text')).toBe(false)
     expect(pasteNeedsConfirmation('two\nlines')).toBe(false)
@@ -159,24 +150,6 @@ describe('bottom editor', () => {
     expect(pasteConfirmationDescription('bell\x07text')).toBe(
       'Paste contains control characters. Send anyway?'
     )
-
-    const state = createEditorState()
-    // Normal multiline paste goes straight into the draft without staging.
-    const normal = editorStagePaste(state, 'a\nb')
-    expect(normal.pendingPaste).toBeUndefined()
-    expect(normal.draft).toBe('a\nb')
-
-    // Massive paste stages for explicit confirmation.
-    const staged = editorStagePaste(state, manyLines)
-    expect(staged.pendingPaste).toBe(manyLines)
-    expect(staged.draft).toBe('')
-    const confirmed = editorConfirmPaste(staged)
-    expect(confirmed.draft).toBe(manyLines)
-    expect(confirmed.pendingPaste).toBeUndefined()
-    // Rejection leaves the draft untouched.
-    const rejected = editorRejectPaste(staged)
-    expect(rejected.draft).toBe('')
-    expect(rejected.pendingPaste).toBeUndefined()
   })
 
   test('surface paste stops propagation so xterm never double-pastes', () => {
@@ -239,49 +212,6 @@ describe('bottom editor', () => {
     fallback.cancel()
     fallback.finish()
     expect(writes).toEqual(['\x16', 'x', '\x16', 'second'])
-  })
-
-  test('history navigation stashes the in-progress draft and restores it', () => {
-    let state = createEditorState(['latest', 'older'])
-    state = editorChangeDraft(state, 'in progress')
-    state = editorHistoryStep(state, 'up')
-    expect(state.draft).toBe('latest')
-    state = editorHistoryStep(state, 'up')
-    expect(state.draft).toBe('older')
-    expect(state.historyIndex).toBe(1)
-    state = editorHistoryStep(state, 'down')
-    expect(state.draft).toBe('latest')
-    state = editorHistoryStep(state, 'down')
-    expect(state.draft).toBe('in progress')
-    expect(state.historyIndex).toBeNull()
-    // Clamped at both ends.
-    state = editorHistoryStep(state, 'down')
-    expect(state.draft).toBe('in progress')
-  })
-
-  test('send commits a deduplicated bounded history entry and clears the draft', () => {
-    let state = createEditorState(['bun test'])
-    state = editorChangeDraft(state, 'bun lint')
-    const sent = editorSend(state)!
-    expect(sent.payload).toBe('bun lint')
-    expect(sent.state.draft).toBe('')
-    expect(sent.state.history).toEqual(['bun lint', 'bun test'])
-    // Sending the same command moves it to the front instead of duplicating.
-    const again = editorChangeDraft(sent.state, 'bun lint')
-    const sentAgain = editorSend(again)!
-    expect(sentAgain.state.history).toEqual(['bun lint', 'bun test'])
-    // An empty draft never sends.
-    expect(editorSend(createEditorState())).toBeNull()
-  })
-
-  test('raw mode bypasses compose affordances for full-screen TUIs', () => {
-    let state = createEditorState()
-    state = editorStagePaste(state, 'x'.repeat(MASSIVE_PASTE_CHARS))
-    const raw = editorToggleMode(state)
-    expect(raw.mode).toBe('raw')
-    expect(raw.pendingPaste).toBeUndefined()
-    const compose = editorToggleMode(raw)
-    expect(compose.mode).toBe('compose')
   })
 })
 

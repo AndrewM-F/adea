@@ -181,50 +181,39 @@ const key = (overrides: Partial<Parameters<typeof routePaneKey>[0]> = {}) => ({
 
 describe('surface key routing (TUI pass-through, IME-safe)', () => {
   test('plain Ctrl+F and Ctrl+C reach the terminal untouched (readline regression)', () => {
-    expect(routePaneKey(key({ key: 'f', ctrlKey: true }), 'raw')).toBe('none')
-    expect(routePaneKey(key({ key: 'c', ctrlKey: true }), 'raw')).toBe('none')
+    expect(routePaneKey(key({ key: 'f', ctrlKey: true }))).toBe('none')
+    expect(routePaneKey(key({ key: 'c', ctrlKey: true }))).toBe('none')
   })
 
   test('Cmd+Shift+F is left to the Dev view (focus mode on a Mac), not taken for search', () => {
-    expect(routePaneKey(key({ key: 'f', metaKey: true, shiftKey: true }), 'raw')).toBe('none')
+    expect(routePaneKey(key({ key: 'f', metaKey: true, shiftKey: true }))).toBe('none')
   })
 
   test('search opens via Cmd+F and Ctrl+Shift+F; copy mirrors the convention', () => {
     setShortcutPlatform('mac')
-    expect(routePaneKey(key({ key: 'f', metaKey: true }), 'raw')).toBe('search')
-    expect(routePaneKey(key({ key: 'c', metaKey: true }), 'raw')).toBe('copy-selection')
+    expect(routePaneKey(key({ key: 'f', metaKey: true }))).toBe('search')
+    expect(routePaneKey(key({ key: 'c', metaKey: true }))).toBe('copy-selection')
     setShortcutPlatform('linux')
-    expect(routePaneKey(key({ key: 'F', ctrlKey: true, shiftKey: true }), 'raw')).toBe('search')
-    expect(routePaneKey(key({ key: 'C', ctrlKey: true, shiftKey: true }), 'raw')).toBe(
-      'copy-selection'
-    )
+    expect(routePaneKey(key({ key: 'F', ctrlKey: true, shiftKey: true }))).toBe('search')
+    expect(routePaneKey(key({ key: 'C', ctrlKey: true, shiftKey: true }))).toBe('copy-selection')
     // Omarchy's Super+C sends Ctrl+Insert, the old universal copy.
-    expect(routePaneKey(key({ key: 'Insert', ctrlKey: true }), 'raw')).toBe('copy-selection')
+    expect(routePaneKey(key({ key: 'Insert', ctrlKey: true }))).toBe('copy-selection')
     setShortcutPlatform(undefined)
   })
 
   test('shifted Ctrl+C with alt and unmodified keys stay terminal-bound', () => {
-    expect(
-      routePaneKey(key({ key: 'C', ctrlKey: true, shiftKey: true, altKey: true }), 'raw')
-    ).toBe('none')
-    expect(routePaneKey(key({ key: 'f' }), 'raw')).toBe('none')
+    expect(routePaneKey(key({ key: 'C', ctrlKey: true, shiftKey: true, altKey: true }))).toBe(
+      'none'
+    )
+    expect(routePaneKey(key({ key: 'f' }))).toBe('none')
   })
 
   test('IME composition keys are never intercepted', () => {
-    expect(routePaneKey(key({ key: 'f', metaKey: true, isComposing: true }), 'raw')).toBe('none')
-    expect(routePaneKey(key({ key: 'f', metaKey: true, keyCode: 229 }), 'raw')).toBe('none')
+    expect(routePaneKey(key({ key: 'f', metaKey: true, isComposing: true }))).toBe('none')
+    expect(routePaneKey(key({ key: 'f', metaKey: true, keyCode: 229 }))).toBe('none')
     expect(isImeComposing(key({ isComposing: true }))).toBe(true)
     expect(isImeComposing(key({ keyCode: 229 }))).toBe(true)
     expect(isImeComposing(key({}))).toBe(false)
-  })
-
-  test('routing is identical in both editor modes (raw mode is pass-through)', () => {
-    setShortcutPlatform('mac')
-    for (const mode of ['compose', 'raw'] as const) {
-      expect(routePaneKey(key({ key: 'a' }), mode)).toBe('none')
-      expect(routePaneKey(key({ key: 'f', metaKey: true }), mode)).toBe('search')
-    }
-    setShortcutPlatform(undefined)
   })
 
   test('plain Ctrl+V yields to native paste off macOS and stays raw on macOS', () => {
@@ -233,8 +222,7 @@ describe('surface key routing (TUI pass-through, IME-safe)', () => {
       expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true }))).toBe(true)
       expect(isSurfacePasteKey(key({ key: 'V', ctrlKey: true }))).toBe(true)
       const paste = key({ key: 'v', ctrlKey: true })
-      expect(isSurfacePasteKey(paste, 'raw')).toBe(false)
-      expect(isSurfacePasteKey(paste, 'compose', true)).toBe(false)
+      expect(isSurfacePasteKey(paste, true)).toBe(false)
       expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, shiftKey: true }))).toBe(false)
       expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, altKey: true }))).toBe(false)
       expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, metaKey: true }))).toBe(false)

@@ -25,14 +25,6 @@ export function colorSchemeReport(scheme: TerminalColorScheme): string {
   return `\x1b[?997;${scheme === 'dark' ? 1 : 2}n`
 }
 
-/**
- * COLORFGBG (`fg;bg`, palette indexes) for programs that only look at the environment: the
- * convention Vim, Pi and others read, white on black or black on white.
- */
-export function colorFgBg(scheme: TerminalColorScheme): string {
-  return scheme === 'dark' ? '15;0' : '0;15'
-}
-
 /** One rgb() channel: a number 0-255 or a percentage. */
 function rgbChannel(part: string): number {
   return part.endsWith('%') ? (Number.parseFloat(part) / 100) * 255 : Number.parseFloat(part)

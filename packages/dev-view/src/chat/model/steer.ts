@@ -334,5 +334,3 @@ export function createSteerController(input: {
     },
   }
 }
-
-export type SteerController = ReturnType<typeof createSteerController>
