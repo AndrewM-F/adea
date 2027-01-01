@@ -1742,6 +1742,32 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
       ).value.items.map((item) => item.id)
     expect(await listed(none, 'dev.session.list')).toEqual(['rs_local'])
     expect(await listed(none, 'dev.project.list')).toEqual(['p_local'])
+    const projectPage = async (body: Record<string, unknown>) =>
+      ((await run(none, 'dev.project.list', body)).body as { value: unknown }).value
+    expect(await projectPage({ limit: 1 })).toEqual({
+      items: [{ id: 'p_local' }],
+      observedAt: undefined,
+    })
+    hosts['project:p_z'] = ['local']
+    items['dev.project.list']!.push({ id: 'p_z' })
+    expect(await projectPage({ limit: 1 })).toEqual({
+      items: [{ id: 'p_local' }],
+      nextCursor: 'p_local',
+      observedAt: undefined,
+    })
+    expect(await projectPage({ limit: 1, cursor: 'p_local' })).toEqual({
+      items: [{ id: 'p_z' }],
+      observedAt: undefined,
+    })
+    items['dev.project.list']!.pop()
+    const beforeInvalid = commands.length
+    expect(await run(none, 'dev.project.list', { limit: 0 })).toMatchObject({
+      body: { ok: false, error: { code: 'invalid_state' } },
+    })
+    expect(await run(none, 'dev.project.list', { cursor: 42 })).toMatchObject({
+      body: { ok: false, error: { code: 'invalid_state' } },
+    })
+    expect(commands).toHaveLength(beforeInvalid)
     expect(await listed(none, 'dev.terminal.list')).toEqual([])
     expect(await listed(none, 'dev.project.folderList')).toEqual(['f2'])
     // A view grant there reads but never runs work there.

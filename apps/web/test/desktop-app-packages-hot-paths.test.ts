@@ -242,6 +242,7 @@ test('assetUrl keeps package path encoding and rejects escapes without splitting
 test('project names use the last path part for slash and backslash paths without splitting', async () => {
   const { createDesktopAppPackages } = await freshModule()
   const projects = [
+    ...Array.from({ length: 500 }, (_, i) => ({ id: String(i), repos: [] })),
     {
       id: 'p.win',
       repos: [{ rootBookmarkId: 'b.win', canonicalRoot: 'C:\\Users\\ada\\Projects\\app\\' }],
@@ -263,7 +264,10 @@ test('project names use the last path part for slash and backslash paths without
     projects: () => projects,
     devRuntime: {
       preferenceScope: () => ({ workspaceId: 'ws.hot-path' }),
-      execute: async () => ({ ok: true, value: { items: projects } }),
+      execute: async (cmd: { body: { limit?: number } }) => ({
+        ok: true,
+        value: { items: projects.slice(0, cmd.body.limit) },
+      }),
     } as unknown as DevRuntimeService,
   })
   const service = createDesktopAppPackages(shell.devRuntime)

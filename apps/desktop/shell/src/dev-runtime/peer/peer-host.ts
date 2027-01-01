@@ -11,6 +11,7 @@
 // machine it touches needs its own grant for the peer (control-grants.ts `target`, adea#313), and
 // lists leave out what the peer cannot reach there.
 import {
+  decodeDevCommand,
   devOperationDefinitions,
   type DevCommand,
   type DevErrorCode,
@@ -49,6 +50,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import { createRoamRoutes, type RoamSession } from '../../local-agent/roam-routes'
 import type { PeerDevCaller, PeerDevHost } from '../../pi-device/direct-dev'
+import { projectPage } from '../project-session/project-page'
 import { createPeerTerminalPump, PeerTerminalError, type OpenViewer } from './terminal-pump'
 import type { createPeerPreviewStream } from './preview-stream'
 import { parsePlacementStart, type createPlacementObserver } from './placement-observation'
@@ -729,7 +731,31 @@ export function createPeerDevRuntimeHost(input: {
         )
       }
     }
+    // Page only after the host has checked every project's reach. A continuation
+    // describes the visible inventory and uses an ID already returned to the caller.
+    const pageVisibleProjects =
+      reach &&
+      request.operation === 'dev.project.list' &&
+      (request.body.limit !== undefined || request.body.cursor !== undefined)
+    if (pageVisibleProjects) {
+      try {
+        decodeDevCommand(command)
+      } catch {
+        return devRefusal(request, 'invalid_state', 'Invalid project list request.')
+      }
+      command = { ...command, body: {} }
+    }
     let reply = await reachFilter(request, caller, await input.dispatch(command))
+    if (pageVisibleProjects && reply.ok) {
+      const page = reply.value as { items: { id: string }[]; observedAt: string }
+      const selected = projectPage(
+        page.items,
+        (item) => item.id,
+        request.body.cursor as string | undefined,
+        request.body.limit as number | undefined
+      )
+      reply = { ...reply, value: { ...selected, observedAt: page.observedAt } }
+    }
     if (reply.ok && request.operation === 'dev.files.read') {
       const value = reply.value as FileReadResult
       reply = { ...reply, value: { ...value, bytes: Buffer.from(value.bytes).toString('base64') } }

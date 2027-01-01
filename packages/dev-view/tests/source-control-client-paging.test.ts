@@ -80,3 +80,22 @@ test('labels follow the cursor past the first hundred', async () => {
   await createScmClient(runtime as never, scope).labels('repo-1')
   expect(calls[1]!.cursor).toBe('cursor-1')
 })
+
+test('project inventory follows a bounded continuation beyond 500 items', async () => {
+  const projects = Array.from({ length: 501 }, (_, i) => ({ id: 'project-' + i }))
+  const calls: Array<{ cursor?: string; limit?: number }> = []
+  const runtime = {
+    execute: async (command: { operation: string; body: { cursor?: string; limit?: number } }) => {
+      expect(command.operation).toBe('dev.project.list')
+      calls.push(command.body)
+      return {
+        ok: true,
+        value: command.body.cursor
+          ? { items: projects.slice(500) }
+          : { items: projects.slice(0, 500), nextCursor: projects[499]!.id },
+      }
+    },
+  }
+  expect(await createScmClient(runtime as never, scope).projects()).toEqual(projects as never)
+  expect(calls).toEqual([{ limit: 500 }, { limit: 500, cursor: 'project-499' }])
+})

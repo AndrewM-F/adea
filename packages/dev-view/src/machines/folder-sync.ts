@@ -79,8 +79,7 @@ export function createFolderSyncClient(runtime: DevRuntimeService): FolderSyncCl
       (await execute<{ items: readonly FolderSyncPair[] }>(runtime, 'dev.sync.list', {})).items,
     projects: async () =>
       projectChoices(
-        (await execute<{ items: readonly Project[] }>(runtime, 'dev.project.list', { limit: 500 }))
-          .items
+        (await execute<{ items: readonly Project[] }>(runtime, 'dev.project.list', {})).items
       ),
     machines: async () =>
       (await execute<{ items: readonly PeerMachine[] }>(runtime, 'dev.peer.list', {})).items
@@ -94,7 +93,6 @@ export function createFolderSyncClient(runtime: DevRuntimeService): FolderSyncCl
         (
           await execute<{ items: readonly Project[] }>(runtime, 'dev.peer.projects', {
             machineId,
-            limit: 500,
           })
         ).items
       ),
