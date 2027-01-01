@@ -1,6 +1,6 @@
 import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 
-import { homeCatalogFor, type HomeTheme } from './home-catalog'
+import { homeCatalogFor, type HomeCatalogEntry, type HomeTheme } from './home-catalog'
 import { storeHome } from './home-storage'
 
 export { homeOpensOnLaunch } from './home-open-on-launch'
@@ -75,6 +75,19 @@ export const HOME_COLORS = [
   { id: 'accent', label: 'Accent', swatch: 'bg-accent', token: '--accent' },
 ] as const
 
+const HOME_COLOR_BY_ID = new Map<string, (typeof HOME_COLORS)[number]>(
+  HOME_COLORS.map((color) => [color.id, color])
+)
+const CATALOG_BY_THEME: Record<HomeTheme, ReadonlyMap<string, HomeCatalogEntry>> = {
+  dark: new Map(homeCatalogFor('dark').map((entry) => [entry.id, entry])),
+  light: new Map(homeCatalogFor('light').map((entry) => [entry.id, entry])),
+}
+
+function homeCatalogEntry(theme: HomeTheme, id: unknown): HomeCatalogEntry | undefined {
+  if (theme !== 'dark' && theme !== 'light') return undefined
+  return typeof id === 'string' ? CATALOG_BY_THEME[theme].get(id) : undefined
+}
+
 export type HomeThemeColorId = (typeof HOME_COLORS)[number]['id']
 /** A theme ground by id, or a custom color as a lowercase `#rrggbb`. */
 export type HomeColorId = HomeThemeColorId | `#${string}`
@@ -101,7 +114,7 @@ export function isDarkHomeColor(color: `#${string}`): boolean {
 function normalizeHomeColor(value: unknown, fallback: HomeColorId): HomeColorId {
   if (typeof value !== 'string') return fallback
   if (isCustomHomeColor(value)) return value.toLowerCase() as `#${string}`
-  return HOME_COLORS.some((color) => color.id === value) ? (value as HomeThemeColorId) : fallback
+  return HOME_COLOR_BY_ID.has(value) ? (value as HomeThemeColorId) : fallback
 }
 
 export type HomeSettingsV1 = Readonly<{
@@ -186,11 +199,17 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
   if (r.version !== 1) return d
   // Every stored choice is kept, also for a widget whose app is not loaded yet (an installed app).
   const widgetsRaw = (typeof r.widgets === 'object' && r.widgets) || {}
-  const widgets = Object.fromEntries(
-    Object.entries(widgetsRaw as Record<string, unknown>)
-      .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
-      .slice(0, MAX_WIDGETS)
-  ) as Record<HomeWidgetId, boolean>
+  const entries: [string, boolean][] = []
+  if (typeof widgetsRaw === 'object' && widgetsRaw !== null) {
+    for (const key in widgetsRaw) {
+      if (!Object.hasOwn(widgetsRaw, key)) continue
+      const value = (widgetsRaw as Record<string, unknown>)[key]
+      if (typeof value !== 'boolean') continue
+      entries.push([key, value])
+      if (entries.length >= MAX_WIDGETS) break
+    }
+  }
+  const widgets = Object.fromEntries(entries) as Record<HomeWidgetId, boolean>
   const dim = typeof r.dim === 'number' && Number.isFinite(r.dim) ? r.dim : d.dim
   const catalog = normalizeHomeCatalogPick(r)
   const background = normalizeHomeBackgroundChoice(r, catalog)
@@ -249,9 +268,7 @@ function normalizeHomeCatalogPick(r: Record<string, unknown>): HomeSettingsV1['c
   const stored = (typeof r.catalog === 'object' && r.catalog) || { dark: r.catalogId }
   const pickFor = (theme: HomeTheme) => {
     const id = (stored as Record<string, unknown>)[theme]
-    return homeCatalogFor(theme).some((entry) => entry.id === id)
-      ? (id as string)
-      : defaultHomeSettings.catalog[theme]
+    return homeCatalogEntry(theme, id) ? (id as string) : defaultHomeSettings.catalog[theme]
   }
   return Object.freeze({ dark: pickFor('dark'), light: pickFor('light') })
 }
@@ -260,29 +277,40 @@ function normalizeHomeCatalogPick(r: Record<string, unknown>): HomeSettingsV1['c
 const MAX_WIDGETS = 64
 const WIDGET_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 
-const freezeColumns = <L extends HomeColumns>(columns: readonly (readonly HomeWidgetId[])[]): L =>
-  Object.freeze(columns.map((ids) => Object.freeze([...ids]))) as unknown as L
+const freezeOwnedColumns = <L extends HomeColumns>(columns: HomeWidgetId[][]): L => {
+  for (const column of columns) Object.freeze(column)
+  return Object.freeze(columns) as unknown as L
+}
 
 /** A stored column list with repeated and malformed ids dropped (the first place of an id wins). */
 function storedColumns(raw: readonly unknown[]): HomeWidgetId[][] {
   const seen = new Set<string>()
-  return raw.map((column) =>
-    (Array.isArray(column) ? column : []).filter((id): id is HomeWidgetId => {
-      if (typeof id !== 'string' || !WIDGET_ID.test(id) || seen.has(id)) return false
-      if (seen.size >= MAX_WIDGETS) return false
-      seen.add(id)
-      return true
-    })
-  )
+  const columns: HomeWidgetId[][] = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const column = raw[index]
+    const kept: HomeWidgetId[] = []
+    if (Array.isArray(column) && seen.size < MAX_WIDGETS) {
+      for (let at = 0; at < column.length; at += 1) {
+        if (seen.size >= MAX_WIDGETS) break
+        const id = column[at]
+        if (typeof id !== 'string' || seen.has(id) || !WIDGET_ID.test(id)) continue
+        seen.add(id)
+        kept.push(id)
+      }
+    }
+    columns.push(kept)
+  }
+  return columns
 }
 
 /** Adds the built-in widgets `columns` lacks at the end of their column in `defaults`. */
 function withBuiltIns<L extends HomeColumns>(columns: HomeWidgetId[][], defaults: L): L {
-  const seen = new Set(columns.flat())
+  const seen = new Set<HomeWidgetId>()
+  for (const column of columns) for (const id of column) seen.add(id)
   defaults.forEach((column, index) => {
     for (const id of column) if (!seen.has(id)) columns[index]!.push(id)
   })
-  return freezeColumns<L>(columns)
+  return freezeOwnedColumns<L>(columns)
 }
 
 /**
@@ -295,13 +323,19 @@ export function normalizeHomeLayout(raw: unknown): HomeLayout {
   return withBuiltIns(storedColumns(raw), defaultHomeLayout)
 }
 
-const isBuiltIn = (id: HomeWidgetId) => defaultHomeLayout.some((ids) => ids.includes(id))
+const BUILT_IN_WIDGETS = new Set(defaultHomeLayout.flat())
+const isBuiltIn = (id: HomeWidgetId) => BUILT_IN_WIDGETS.has(id)
 
 /** Whether a two-column layout holds the built-in widgets in the default order. */
 function isDefaultTwoColumnOrder(layout: HomeLayout): boolean {
   return defaultHomeLayout.every((ids, index) => {
-    const builtIn = layout[index].filter(isBuiltIn)
-    return builtIn.length === ids.length && ids.every((id, at) => builtIn[at] === id)
+    let at = 0
+    for (const id of layout[index]) {
+      if (!isBuiltIn(id)) continue
+      if (ids[at] !== id) return false
+      at += 1
+    }
+    return at === ids.length
   })
 }
 
@@ -320,10 +354,15 @@ export function normalizeHomeLayout3(
     return { layout3: withBuiltIns(storedColumns(raw), defaultHomeLayout3), arranged: true }
   if (isDefaultTwoColumnOrder(layout)) {
     const columns = defaultHomeLayout3.map((ids) => [...ids])
-    layout.forEach((ids, index) => columns[index]!.push(...ids.filter((id) => !isBuiltIn(id))))
-    return { layout3: freezeColumns<HomeLayout3>(columns), arranged: true }
+    layout.forEach((ids, index) => {
+      for (const id of ids) if (!isBuiltIn(id)) columns[index]!.push(id)
+    })
+    return { layout3: freezeOwnedColumns<HomeLayout3>(columns), arranged: true }
   }
-  return { layout3: freezeColumns<HomeLayout3>([layout[0], layout[1], []]), arranged: false }
+  return {
+    layout3: freezeOwnedColumns<HomeLayout3>([[...layout[0]], [...layout[1]], []]),
+    arranged: false,
+  }
 }
 
 /**
@@ -335,12 +374,28 @@ export function placeHomeWidgets<L extends HomeColumns>(
   layout: L,
   widgets: readonly HomeWidgetPlacement[]
 ): L {
-  const columns = layout.map((column) => [...column])
-  const placed = new Set(columns.flat())
-  for (const widget of widgets)
-    if (!placed.has(widget.id))
-      columns[Math.min(widget.defaultColumn ?? 1, columns.length - 1)]!.push(widget.id)
-  return freezeColumns<L>(columns)
+  const columns: HomeWidgetId[][] = []
+  const placed = new Set<HomeWidgetId>()
+  const layoutCount = layout.length
+  for (let columnIndex = 0; columnIndex < layoutCount; columnIndex += 1) {
+    const source = layout[columnIndex]!
+    const sourceLength = source.length
+    const copy: HomeWidgetId[] = []
+    for (let index = 0; index < sourceLength; index += 1) {
+      const id = source[index]!
+      copy.push(id)
+      placed.add(id)
+    }
+    columns.push(copy)
+  }
+  const widgetCount = widgets.length
+  const lastColumn = columns.length - 1
+  for (let index = 0; index < widgetCount; index += 1) {
+    const widget = widgets[index]!
+    const id = widget.id
+    if (!placed.has(id)) columns[Math.min(widget.defaultColumn ?? 1, lastColumn)]!.push(id)
+  }
+  return freezeOwnedColumns<L>(columns)
 }
 
 /** `placeHomeWidgets` with only the widgets Home offers now. */
@@ -348,10 +403,40 @@ export function homeLayoutFor<L extends HomeColumns>(
   layout: L,
   widgets: readonly HomeWidgetPlacement[]
 ): L {
-  const offered = new Set(widgets.map((widget) => widget.id))
-  return freezeColumns<L>(
-    placeHomeWidgets(layout, widgets).map((column) => column.filter((id) => offered.has(id)))
-  )
+  const columns: HomeWidgetId[][] = []
+  const placed = new Set<HomeWidgetId>()
+  const layoutCount = layout.length
+  for (let columnIndex = 0; columnIndex < layoutCount; columnIndex += 1) {
+    const source = layout[columnIndex]!
+    const sourceLength = source.length
+    const copy: HomeWidgetId[] = []
+    for (let index = 0; index < sourceLength; index += 1) {
+      const id = source[index]!
+      copy.push(id)
+      placed.add(id)
+    }
+    columns.push(copy)
+  }
+  const offered = new Set<HomeWidgetId>()
+  const widgetCount = widgets.length
+  const lastColumn = columns.length - 1
+  for (let index = 0; index < widgetCount; index += 1) {
+    const widget = widgets[index]!
+    const id = widget.id
+    offered.add(id)
+    if (!placed.has(id)) columns[Math.min(widget.defaultColumn ?? 1, lastColumn)]!.push(id)
+  }
+  for (let columnIndex = 0; columnIndex < columns.length; columnIndex += 1) {
+    const column = columns[columnIndex]!
+    const columnLength = column.length
+    let write = 0
+    for (let index = 0; index < columnLength; index += 1) {
+      const id = column[index]!
+      if (offered.has(id)) column[write++] = id
+    }
+    column.length = write
+  }
+  return freezeOwnedColumns<L>(columns)
 }
 
 /** Whether a widget is on Home: the person's choice, else the widget's default. */
@@ -404,22 +489,33 @@ export function moveHomeWidget<L extends HomeColumns>(
   before?: HomeWidgetId,
   single = false
 ): L {
-  const display = (single ? [layout.flat()] : layout.map((ids) => [...ids])).map((ids) =>
-    ids.filter((candidate) => candidate !== id)
-  )
-  const into = display[Math.min(Math.max(column, 0), display.length - 1)]!
-  const at = before && before !== id ? into.indexOf(before) : -1
-  into.splice(at < 0 ? into.length : at, 0, id)
-  if (!single) return freezeColumns<L>(display)
-  const order = into
+  if (!single) {
+    const display = layout.map((ids) => {
+      const kept: HomeWidgetId[] = []
+      for (const candidate of ids) if (candidate !== id) kept.push(candidate)
+      return kept
+    })
+    const into = display[Math.min(Math.max(column, 0), display.length - 1)]!
+    const at = before && before !== id ? into.indexOf(before) : -1
+    into.splice(at < 0 ? into.length : at, 0, id)
+    return freezeOwnedColumns<L>(display)
+  }
+  const order: HomeWidgetId[] = []
+  for (const ids of layout) for (const candidate of ids) if (candidate !== id) order.push(candidate)
+  const at = before && before !== id ? order.indexOf(before) : -1
+  order.splice(at < 0 ? order.length : at, 0, id)
   const index = order.indexOf(id)
   const neighbour = order[index + 1] ?? order[index - 1]
   const target = neighbour === undefined ? 0 : layout.findIndex((ids) => ids.includes(neighbour))
-  const next = layout.map((ids) => ids.filter((candidate) => candidate !== id))
+  const next = layout.map((ids) => {
+    const kept: HomeWidgetId[] = []
+    for (const candidate of ids) if (candidate !== id) kept.push(candidate)
+    return kept
+  })
   const ids = next[target]!
   const position = order[index + 1] === undefined ? ids.length : ids.indexOf(order[index + 1]!)
   ids.splice(position, 0, id)
-  return freezeColumns<L>(next)
+  return freezeOwnedColumns<L>(next)
 }
 
 /**
@@ -434,22 +530,62 @@ export function stepHomeWidget<L extends HomeColumns>(
   shown: (id: HomeWidgetId) => boolean,
   single = false
 ): L {
-  const display = single ? [layout.flat()] : layout
-  const from = display.findIndex((ids) => ids.includes(id))
+  const display: readonly (readonly HomeWidgetId[])[] = single ? [layout.flat()] : layout
+  let from = -1
+  for (let column = 0; column < display.length; column += 1)
+    if (display[column]!.includes(id)) {
+      from = column
+      break
+    }
   if (from < 0) return layout
-  const visible = (column: number) =>
-    (display[column] ?? []).filter((candidate) => shown(candidate) || candidate === id)
-  const own = visible(from)
-  const index = own.indexOf(id)
-  if (direction === 'up')
-    return index > 0 ? moveHomeWidget(layout, id, from, own[index - 1], single) : layout
-  if (direction === 'down')
-    return index < own.length - 1
-      ? moveHomeWidget(layout, id, from, own[index + 2], single)
-      : layout
+  const own = display[from] ?? []
+  if (direction === 'up') {
+    let previous: HomeWidgetId | undefined
+    for (const candidate of own) {
+      if (!shown(candidate) && candidate !== id) continue
+      if (candidate === id) break
+      previous = candidate
+    }
+    return previous !== undefined ? moveHomeWidget(layout, id, from, previous, single) : layout
+  }
+  if (direction === 'down') {
+    let found = false
+    let after = 0
+    let target: HomeWidgetId | undefined
+    for (const candidate of own) {
+      if (!shown(candidate) && candidate !== id) continue
+      if (!found) {
+        if (candidate === id) found = true
+        continue
+      }
+      after += 1
+      if (after === 2) {
+        target = candidate
+        break
+      }
+    }
+    if (after === 0) return layout
+    return moveHomeWidget(layout, id, from, target, single)
+  }
   const to = from + (direction === 'left' ? -1 : 1)
   if (to < 0 || to >= display.length) return layout
-  return moveHomeWidget(layout, id, to, visible(to)[index], single)
+  let index = 0
+  for (const candidate of own) {
+    if (!shown(candidate) && candidate !== id) continue
+    if (candidate === id) break
+    index += 1
+  }
+  let target: HomeWidgetId | undefined
+  let at = 0
+  for (const candidate of display[to] ?? []) {
+    if (!shown(candidate) && candidate !== id) continue
+    if (at === index) {
+      target = candidate
+      break
+    }
+    at += 1
+  }
+  return moveHomeWidget(layout, id, to, target, single)
 }
 
 /**
@@ -461,20 +597,44 @@ export function balanceHomeLayout(
   layout: HomeLayout3,
   shown: (id: HomeWidgetId) => boolean
 ): HomeLayout3 {
-  const columns = layout.map((ids) => [...ids])
-  const count = (column: number) => columns[column]!.filter(shown).length
-  const total = count(0) + count(1) + count(2)
+  const counts = [0, 0, 0]
+  for (let column = 0; column < 3; column += 1)
+    for (const id of layout[column]) if (shown(id)) counts[column] = counts[column]! + 1
+  const total = counts[0]! + counts[1]! + counts[2]!
   if (total < 3) return layout
+  const target = Math.floor(total / 3)
+  if (counts[2]! >= target) return layout
+  const columns = layout.map((ids) => [...ids])
+  const movedToThird: HomeWidgetId[] = []
   let moved = false
-  while (count(2) < Math.floor(total / 3)) {
-    const from = count(0) >= count(1) ? 0 : 1
-    const last = columns[from]!.findLast(shown)
+  while (counts[2]! < target) {
+    const from = counts[0]! >= counts[1]! ? 0 : 1
+    const column = columns[from]!
+    let last: HomeWidgetId | undefined
+    for (let index = column.length - 1; index >= 0; index -= 1) {
+      const candidate = column[index]!
+      if (shown(candidate)) {
+        last = candidate
+        break
+      }
+    }
     if (last === undefined) break
-    columns[from] = columns[from]!.filter((candidate) => candidate !== last)
-    columns[2]!.unshift(last)
+    let write = 0
+    let removed = 0
+    for (let index = 0; index < column.length; index += 1) {
+      const candidate = column[index]!
+      if (candidate === last) removed += 1
+      else column[write++] = candidate
+    }
+    column.length = write
+    counts[from] = counts[from]! - removed
+    counts[2] = counts[2]! + 1
+    movedToThird.push(last)
     moved = true
   }
-  return moved ? freezeColumns<HomeLayout3>(columns) : layout
+  if (!moved) return layout
+  columns[2] = movedToThird.toReversed().concat(columns[2]!)
+  return freezeOwnedColumns<HomeLayout3>(columns)
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -501,16 +661,43 @@ export function readHomeRecord<T>(
   return value
 }
 
-const savedHomeSettings = (storage: () => StorageLike | undefined) =>
-  readHomeRecord(storage, HOME_SETTINGS_STORAGE_KEY, (parsed) =>
-    (parsed as { version?: unknown } | null)?.version === 1
-      ? normalizeHomeSettings(parsed)
-      : undefined
-  )
+const isHomeSettingsRecord = (parsed: unknown): parsed is Record<string, unknown> =>
+  typeof parsed === 'object' && parsed !== null && (parsed as { version?: unknown }).version === 1
+
+// A window that reads the same stored record on a refresh or focus event gets the same frozen
+// settings without parsing and normalizing it again. Only bounded valid records are kept.
+const HOME_SETTINGS_READ_CACHE_LIMIT = 8
+const HOME_SETTINGS_READ_CACHE_MAX_RAW = 64 * 1024
+const homeSettingsReadCache = new Map<string, HomeSettingsV1>()
+
+function rememberHomeSettings(raw: string, settings: HomeSettingsV1): void {
+  if (raw.length > HOME_SETTINGS_READ_CACHE_MAX_RAW) return
+  if (homeSettingsReadCache.size >= HOME_SETTINGS_READ_CACHE_LIMIT) {
+    const oldest = homeSettingsReadCache.keys().next().value
+    if (oldest !== undefined) homeSettingsReadCache.delete(oldest)
+  }
+  homeSettingsReadCache.set(raw, settings)
+}
 
 export function readHomeSettings(storage: () => StorageLike | undefined): HomeSettingsV1 {
   try {
-    return savedHomeSettings(storage) ?? defaultHomeSettings
+    const raw = storage()?.getItem(HOME_SETTINGS_STORAGE_KEY)
+    if (!raw) return defaultHomeSettings
+    const cached = homeSettingsReadCache.get(raw)
+    if (cached !== undefined) return cached
+    let value: HomeSettingsV1 | undefined
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      value = isHomeSettingsRecord(parsed) ? normalizeHomeSettings(parsed) : undefined
+    } catch {
+      value = undefined
+    }
+    if (value === undefined) {
+      storage()?.setItem(`${HOME_SETTINGS_STORAGE_KEY}:quarantine:v1`, raw)
+      return defaultHomeSettings
+    }
+    rememberHomeSettings(raw, value)
+    return value
   } catch {
     return defaultHomeSettings
   }
@@ -523,10 +710,21 @@ export function writeHomeSettings(
 ): boolean {
   let saved = false
   storeHome(() => {
-    // Throws while a record Home cannot use has no copy yet.
-    savedHomeSettings(storage)
+    const raw = storage()?.getItem(HOME_SETTINGS_STORAGE_KEY)
+    const serialized = JSON.stringify(settings)
+    // A record equal to what is being saved is valid JSON written by Home; anything else is read
+    // (and quarantined when unusable) as before. Throws while an unusable record has no copy yet.
+    if (raw && (raw !== serialized || settings.version !== 1)) {
+      let readable = false
+      try {
+        readable = isHomeSettingsRecord(JSON.parse(raw))
+      } catch {
+        readable = false
+      }
+      if (!readable) storage()?.setItem(`${HOME_SETTINGS_STORAGE_KEY}:quarantine:v1`, raw)
+    }
     const kept = storage()
-    kept?.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+    kept?.setItem(HOME_SETTINGS_STORAGE_KEY, serialized)
     saved = kept !== undefined
   })
   return saved
@@ -538,10 +736,12 @@ export function mergeHomeSettings(
   shown: HomeSettingsV1,
   next: HomeSettingsV1
 ): HomeSettingsV1 {
-  const changed = Object.entries(next).filter(
-    ([key, value]) => shown[key as keyof HomeSettingsV1] !== value
-  )
-  return { ...saved, ...Object.fromEntries(changed) }
+  const merged: Record<string, unknown> = { ...saved }
+  for (const key of Object.keys(next) as (keyof HomeSettingsV1)[]) {
+    const value = next[key]
+    if (shown[key] !== value) merged[key] = value
+  }
+  return merged as HomeSettingsV1
 }
 
 /** Whether the app should open on Home: read once at launch, before the first route settles. */
@@ -572,7 +772,7 @@ export function resolveHomeBackground(
     case 'color': {
       if (isCustomHomeColor(settings.color))
         return { kind: 'color', swatch: 'bg-background', custom: settings.color }
-      const color = HOME_COLORS.find((c) => c.id === settings.color) ?? HOME_COLORS[0]
+      const color = HOME_COLOR_BY_ID.get(settings.color) ?? HOME_COLORS[0]
       return { kind: 'color', swatch: color.swatch }
     }
     case 'upload':
@@ -585,9 +785,8 @@ export function resolveHomeBackground(
       return { kind: 'image', src: entry.src, name: entry.name }
     }
     case 'catalog': {
-      const entry = homeCatalogFor(context.theme).find(
-        (candidate) => candidate.id === settings.catalog[context.theme]
-      )
+      if (context.theme !== 'dark' && context.theme !== 'light') return themeColor
+      const entry = CATALOG_BY_THEME[context.theme].get(settings.catalog[context.theme])
       return entry ? { kind: 'image', src: entry.src, name: entry.name } : themeColor
     }
   }
@@ -601,20 +800,42 @@ export function homeGreeting(now: Date): string {
   return 'Good evening'
 }
 
+const FORMATTED_INSTANT_CACHE_LIMIT = 512
+const formattedInstants = new WeakMap<Intl.DateTimeFormat, Map<number, string>>()
+
+/** Formats an instant with a cached formatter, reusing the text while the formatter (zone) lives. */
+function formatInstant(formatter: Intl.DateTimeFormat, date: Date): string {
+  let times = formattedInstants.get(formatter)
+  if (!times) formattedInstants.set(formatter, (times = new Map()))
+  const instant = date.getTime()
+  const cached = times.get(instant)
+  if (cached !== undefined) return cached
+  const formatted = formatter.format(date)
+  if (times.size >= FORMATTED_INSTANT_CACHE_LIMIT) {
+    const oldest = times.keys().next().value
+    if (oldest !== undefined) times.delete(oldest)
+  }
+  times.set(instant, formatted)
+  return formatted
+}
+
 export function formatHomeClock(now: Date, clock: HomeClock): string {
   if (clock === 'off') return ''
   // Home re-renders on its own tick and on every data change, so the formatter is reused per zone.
-  return clock === '12h'
-    ? zonedDateFormat('home-clock-12h', undefined, {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true,
-      }).format(now)
-    : zonedDateFormat('home-clock-24h', undefined, {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: false,
-      }).format(now)
+  return formatInstant(
+    clock === '12h'
+      ? zonedDateFormat('home-clock-12h', undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        })
+      : zonedDateFormat('home-clock-24h', undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: false,
+        }),
+    now
+  )
 }
 
 /** Gauges per row: two for one or two subscriptions, three for three, four from four up. */
@@ -652,10 +873,13 @@ export function homeUsageSections<T extends UsageAlignable>(
 ): HomeUsageSections<T> {
   const subs: T[] = []
   const apis: T[] = []
-  items.forEach((item) => {
+  const itemCount = items.length
+  for (let index = 0; index < itemCount; index += 1) {
+    if (!(index in items)) continue
+    const item = items[index]!
     if (item.kind === 'api_credits') apis.push(item)
     else subs.push(item)
-  })
+  }
   if (subs.length === 0) {
     return {
       subscriptions: [],
@@ -671,10 +895,10 @@ export function homeUsageSections<T extends UsageAlignable>(
     }
   }
   const subCols: (T | undefined)[] = subs
-  const apiCols: (T | undefined)[] = subs.map(() => undefined)
+  const apiCols = Array.from<T | undefined>({ length: subs.length })
   // Stack the slots in reverse so each credit takes its family's first free column.
   const slots = new Map<string, number[]>()
-  for (let index = subs.length - 1; index >= 0; index--) {
+  for (let index = subs.length - 1; index >= 0; index -= 1) {
     const family = subs[index]!.family
     if (family === undefined) continue
     const indices = slots.get(family)
@@ -682,13 +906,18 @@ export function homeUsageSections<T extends UsageAlignable>(
     else slots.set(family, [index])
   }
   const unmatched: T[] = []
-  for (const api of apis) {
-    const matchIndex = api.family === undefined ? undefined : slots.get(api.family)?.pop()
+  const apiCount = apis.length
+  for (let index = 0; index < apiCount; index += 1) {
+    const api = apis[index]!
+    const family = api.family
+    const matchIndex = family === undefined ? undefined : slots.get(family)?.pop()
     if (matchIndex !== undefined) apiCols[matchIndex] = api
     else unmatched.push(api)
   }
   let slot = 0
-  for (const api of unmatched) {
+  const unmatchedCount = unmatched.length
+  for (let index = 0; index < unmatchedCount; index += 1) {
+    const api = unmatched[index]!
     while (slot < apiCols.length && apiCols[slot] !== undefined) slot += 1
     if (slot < apiCols.length) {
       apiCols[slot] = api
@@ -698,19 +927,27 @@ export function homeUsageSections<T extends UsageAlignable>(
     }
   }
   const columns = homeGaugeColumns(subCols.length)
-  const chunk = (list: readonly (T | undefined)[]) => {
-    const rows: (T | undefined)[][] = []
-    for (let index = 0; index < list.length; index += columns) {
-      const slice = list.slice(index, index + columns)
-      if (slice.some((entry) => entry !== undefined)) rows.push(slice)
+  const subscriptions: (T | undefined)[][] = []
+  const apiCredits: (T | undefined)[][] = []
+  const alignedCount = subCols.length
+  for (let start = 0; start < alignedCount; start += columns) {
+    const end = Math.min(start + columns, alignedCount)
+    const subRow: (T | undefined)[] = []
+    const apiRow: (T | undefined)[] = []
+    let hasSub = false
+    let hasApi = false
+    for (let index = start; index < end; index += 1) {
+      const sub = subCols[index]
+      const api = apiCols[index]
+      subRow.push(sub)
+      apiRow.push(api)
+      if (sub !== undefined) hasSub = true
+      if (api !== undefined) hasApi = true
     }
-    return rows
+    if (hasSub) subscriptions.push(subRow)
+    if (hasApi) apiCredits.push(apiRow)
   }
-  return {
-    subscriptions: chunk(subCols),
-    apiCredits: chunk(apiCols),
-    columns,
-  }
+  return { subscriptions, apiCredits, columns }
 }
 
 /** Plan names worth keeping over the provider in a gauge label ("Claude Max" → "Max"). */
@@ -724,6 +961,10 @@ const GAUGE_WINDOWS: readonly [RegExp, string, string][] = [
   [/^(monthly|month|30[- ]?day)$/i, 'month', 'mo'],
 ]
 const GAUGE_LABEL_MAX = 10
+const GAUGE_LABEL_CACHE_LIMIT = 512
+const GAUGE_LABEL_CACHE_MAX_LENGTH = 256
+const gaugeLabels = new Map<string, string>()
+const fitsGaugeLabel = (text: string) => text.length <= GAUGE_LABEL_MAX
 
 /**
  * The short name under a usage gauge: the plan (or provider) plus its window,
@@ -732,20 +973,46 @@ const GAUGE_LABEL_MAX = 10
  * the label about nine characters; the full name stays in the tooltip.
  */
 export function homeGaugeLabel(label: string): string {
-  const [product = '', windowName = ''] = label.split('·').map((part) => part.trim())
+  const cached = gaugeLabels.get(label)
+  if (cached !== undefined) return cached
+  const [productPart = '', windowPart = ''] = label.split('·', 2)
+  const product = productPart.trim()
+  const windowName = windowPart.trim()
   const words = product.split(/\s+/).filter(Boolean)
   const last = words.at(-1) ?? ''
   const name = words.length > 1 && GAUGE_PLANS.has(last.toLowerCase()) ? last : (words[0] ?? '')
-  const match = GAUGE_WINDOWS.find(([pattern]) => pattern.test(windowName))
-  const fits = (text: string) => text.length <= GAUGE_LABEL_MAX
-  if (match) {
-    const [pattern, long, short] = match
-    for (const form of [long, short]) {
-      const candidate = `${name} ${windowName.replace(pattern, form)}`
-      if (fits(candidate)) return candidate
+  let match: (typeof GAUGE_WINDOWS)[number] | undefined
+  for (const entry of GAUGE_WINDOWS) {
+    if (entry[0].test(windowName)) {
+      match = entry
+      break
     }
   }
-  return fits(name) ? name : name.slice(0, GAUGE_LABEL_MAX)
+  let result: string
+  if (match) {
+    const [pattern, long, short] = match
+    const candidate = `${name} ${windowName.replace(pattern, long)}`
+    if (fitsGaugeLabel(candidate)) {
+      result = candidate
+    } else {
+      const shortened = short === long ? candidate : `${name} ${windowName.replace(pattern, short)}`
+      result = fitsGaugeLabel(shortened)
+        ? shortened
+        : fitsGaugeLabel(name)
+          ? name
+          : name.slice(0, GAUGE_LABEL_MAX)
+    }
+  } else {
+    result = fitsGaugeLabel(name) ? name : name.slice(0, GAUGE_LABEL_MAX)
+  }
+  if (label.length <= GAUGE_LABEL_CACHE_MAX_LENGTH) {
+    if (gaugeLabels.size >= GAUGE_LABEL_CACHE_LIMIT) {
+      const oldest = gaugeLabels.keys().next().value
+      if (oldest !== undefined) gaugeLabels.delete(oldest)
+    }
+    gaugeLabels.set(label, result)
+  }
+  return result
 }
 
 /**
@@ -760,8 +1027,8 @@ export function homeReminderDue(choice: 'today' | 'tomorrow', now: Date): string
   } else {
     due.setHours(17, 0, 0, 0)
     if (due.getTime() <= now.getTime()) {
-      const lastMinute = new Date(now).setHours(23, 59, 0, 0)
-      due.setTime(Math.min(now.getTime() + 60 * 60 * 1000, lastMinute))
+      due.setHours(23, 59, 0, 0)
+      due.setTime(Math.min(now.getTime() + 60 * 60 * 1000, due.getTime()))
     }
   }
   return due.toISOString()
@@ -786,11 +1053,11 @@ export function homeReminderAt(
   const base = current ? new Date(current) : undefined
   const valid = base && !Number.isNaN(base.getTime()) ? base : undefined
   const day = change.day ?? valid ?? now
-  const [hours, minutes] = (
-    change.time ?? (valid ? homeReminderTime(valid.toISOString()) : '09:00')
-  )
-    .split(':')
-    .map(Number)
+  const [hoursText, minutesText] = (
+    change.time ?? (valid ? localReminderTime(valid) : '09:00')
+  ).split(':')
+  const hours = Number(hoursText)
+  const minutes = minutesText === undefined ? undefined : Number(minutesText)
   const due = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours ?? 9, minutes ?? 0)
   // The hour that repeats when the clocks go back: the first pass is over, the second is still to come.
   const nextDay = new Date(due.getTime() + 86_400_000)
@@ -805,22 +1072,30 @@ export function homeReminderAt(
   return due.toISOString()
 }
 
+const twoDigits = (value: number) => (value < 10 ? `0${value}` : `${value}`)
+const localReminderTime = (date: Date) =>
+  `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
+
 /** A due's local time of day as `HH:MM`. */
 export function homeReminderTime(due: string): string {
   const date = new Date(due)
   if (Number.isNaN(date.getTime())) return '09:00'
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  return localReminderTime(date)
 }
 
-const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
+const startOfDay = (date: Date) =>
+  Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
 
 /** A reminder's time as Home's clock writes it; with the clock off, as the system does. */
 export function formatHomeReminderTime(date: Date, clock: HomeClock): string {
   return clock === 'off'
-    ? zonedDateFormat('home-reminder-time', undefined, {
-        hour: '2-digit',
-        minute: '2-digit',
-      }).format(date)
+    ? formatInstant(
+        zonedDateFormat('home-reminder-time', undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        date
+      )
     : formatHomeClock(date, clock)
 }
 
@@ -837,7 +1112,7 @@ export function homeReminderDueLabel(
 ): { label: string; short: string; overdue: boolean } | undefined {
   const date = new Date(due)
   if (Number.isNaN(date.getTime())) return undefined
-  const days = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86_400_000)
+  const days = Math.round(startOfDay(date) - startOfDay(now))
   const time = formatHomeReminderTime(date, clock)
   const day =
     days === 0
@@ -847,18 +1122,27 @@ export function homeReminderDueLabel(
         : days === -1
           ? 'Yesterday'
           : days > 1 && days < 7
-            ? zonedDateFormat('home-reminder-weekday', undefined, { weekday: 'short' }).format(date)
+            ? formatInstant(
+                zonedDateFormat('home-reminder-weekday', undefined, { weekday: 'short' }),
+                date
+              )
             : // Half a year away, a day and month alone read as the nearest such day.
               Math.abs(days) > 182
-              ? zonedDateFormat('home-reminder-date', undefined, {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                }).format(date)
-              : zonedDateFormat('home-reminder-month-day', undefined, {
-                  month: 'short',
-                  day: 'numeric',
-                }).format(date)
+              ? formatInstant(
+                  zonedDateFormat('home-reminder-date', undefined, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  }),
+                  date
+                )
+              : formatInstant(
+                  zonedDateFormat('home-reminder-month-day', undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                  }),
+                  date
+                )
   // One line per reminder: today shows its time, any other day its name.
   return {
     label: `${day} ${time}`,
