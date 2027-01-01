@@ -796,6 +796,83 @@ describe('snapshot metric delta protocol', () => {
     expect(reset.metricsEpoch).toBe(epoch)
   })
 
+  test.each(['pid-start', 'generation'] as const)(
+    'a delayed sample does not measure a replaced launch (%s)',
+    async (replacement) => {
+      const authority = stubAuthority()
+      let identity = LAUNCH_A
+      let generation = 1
+      const supervision = scriptedSupervision({ components: [], stopResults: [] })
+      registerResourcesRuntime({
+        authority: authority as never,
+        scope: SCOPE,
+        supervision: {
+          ...supervision.view,
+          snapshot: () =>
+            ({
+              components: [
+                snapshotComponent('comp-a', {
+                  generation,
+                  launch: { identity, processGroup: 'grp-a', startedAt: iso(1_000) },
+                }),
+              ],
+            }) as SupervisionSnapshot,
+        },
+        supervisionRecords: journal(launchedRecord('comp-a')),
+        sampleProcesses: async ([pid]) => {
+          // The same PID now belongs to a different launch when the observation arrives.
+          if (replacement === 'pid-start')
+            identity = { ...LAUNCH_A, pidStartIdentity: 'replacement-start' }
+          else generation += 1
+          return [{ pid: pid!, residentBytes: 1234 }]
+        },
+      })
+      const result = await authority.providers['dev.resources.snapshot']!(
+        command('dev.resources.snapshot', {})
+      )
+      expect(result).toMatchObject({
+        processes: [expect.objectContaining({ id: 'record-comp-a', state: 'unknown' })],
+        metrics: [],
+      })
+    }
+  )
+
+  test('a later machine observation does not shift the retained process sample time', async () => {
+    const clock = { value: 1_000 }
+    const metrics = metricHistoryAt(clock)
+    const authority = stubAuthority()
+    const supervision = scriptedSupervision({
+      components: [snapshotComponent('comp-a')],
+      stopResults: [],
+    })
+    registerResourcesRuntime({
+      authority: authority as never,
+      scope: SCOPE,
+      supervision: supervision.view,
+      supervisionRecords: journal(launchedRecord('comp-a')),
+      sampleProcesses: async ([pid]) => [{ pid: pid!, residentBytes: 1234 }],
+      metrics,
+      now: () => clock.value,
+      machine: {
+        observe: async () => {
+          clock.value = 5_000
+          return { foreign: [], machine: { observedAt: iso(clock.value) } }
+        },
+        lookup: () => undefined,
+        protection: () => {
+          throw new Error('unused')
+        },
+      },
+    })
+    const result = await authority.providers['dev.resources.snapshot']!(
+      command('dev.resources.snapshot', {})
+    )
+    expect(result).toMatchObject({
+      metrics: [expect.objectContaining({ observedAt: iso(1_000), residentBytes: '1234' })],
+      observedAt: iso(5_000),
+    })
+  })
+
   test('samples before reading and returns only new points in host order', async () => {
     const clock = { value: 1_000 }
     const metrics = metricHistoryAt(clock)
@@ -1087,7 +1164,10 @@ describe('resource scale seams (100 sessions / 1,000 processes)', () => {
       clock += 2_000
       return (await authority.providers['dev.resources.snapshot']!(
         command('dev.resources.snapshot', {})
-      )) as { processes: unknown[]; metrics: Array<{ ownerId: string; runtimeSessionId?: string }> }
+      )) as {
+        processes: unknown[]
+        metrics: Array<{ ownerId: string; runtimeSessionId?: string }>
+      }
     }
     return {
       registered,
