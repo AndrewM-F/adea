@@ -1,10 +1,13 @@
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { AgentSummary, ProjectSummary, TaskFollowUpCommand, TaskSummary } from '@adea-ai/types'
-import { taskOverviewItem, type TaskOverviewItem } from '@adea-ai/workspace-ui/task-overview-model'
+import {
+  taskOverviewItem,
+  type TaskOverviewItem,
+  type TaskTurnSignal,
+} from '@adea-ai/workspace-ui/task-overview-model'
 import { taskReopenTarget } from '@adea-ai/workspace-ui/task-reopen'
 import { readTaskSignals, type SettledTaskSignals } from '@adea-ai/workspace-ui/task-signals'
-import { taskWaitingNotes } from '@adea-ai/workspace-ui/task-waiting'
 import { createSignal, onSettled } from 'solid-js'
 
 import { refreshGap } from './data-use'
@@ -13,6 +16,7 @@ import { remoteClient } from './remote-client'
 import { refreshWhileVisible } from './remote-dev-watch'
 import { remoteNames } from './remote-names'
 import { RemoteSignedOutError } from './remote-machines'
+import { summarizeTaskItems } from './remote-task-summary'
 
 /** A workspace tasks can be added to: its agents and projects, for the pickers and the rows. */
 export type RemoteTaskWorkspace = Readonly<{
@@ -48,15 +52,79 @@ const signedOut = (error: unknown) => error instanceof ApiClientError && error.s
 /** The account lost the workspace: its tasks go, rather than staying from the last read. */
 const refused = (error: unknown) =>
   error instanceof ApiClientError && (error.status === 403 || error.status === 404)
+const turnOver = (state: string) =>
+  state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'timed_out'
 
 /** Agents and projects change rarely, so a poll reads them again only this often. */
 const DIRECTORY_MS = 5 * 60_000
+
+const EMPTY_ITEMS: readonly TaskOverviewItem[] = []
+const EMPTY_NOTES: ReadonlyMap<string, TaskNote> = new Map()
+const EMPTY_SIGNALS: Awaited<ReturnType<typeof readTaskSignals>> = new Map()
+const EMPTY_DIRECTORY: Directory = { at: 0, agents: [], projects: [], leadId: undefined }
+
+type TaskNote = NonNullable<TaskOverviewItem['note']>
 
 type Directory = Readonly<{
   at: number
   agents: RemoteTaskWorkspace['agents']
   projects: RemoteTaskWorkspace['projects']
+  leadId: string | undefined
 }>
+
+const STARTER_COPY = {
+  own_computer: 'Waiting for ADEA to be open on your computer.',
+  owner_or_admin: 'Waiting for an owner’s or admin’s computer.',
+} as const
+
+/**
+ * Why each queued task has not started, matching `taskWaitingNotes` while reading the list once
+ * and building the dependency lookup only when a queued task has dependencies.
+ */
+function waitingNotes(
+  tasks: readonly TaskSummary[],
+  leadId: string | undefined,
+  readOnly: boolean
+): ReadonlyMap<string, TaskNote> {
+  const fallback = STARTER_COPY[readOnly ? 'owner_or_admin' : 'own_computer']
+  const taskCount = tasks.length
+  let byId: Map<string, TaskSummary> | undefined
+  let notes: Map<string, TaskNote> | undefined
+  for (let index = 0; index < taskCount; index += 1) {
+    const task = tasks[index]!
+    if (task.lifecycleState !== 'queued' || task.job) continue
+    if (task.agentId && task.agentId !== leadId) continue
+    const dependencyIds = task.dependencyIds
+    const dependencyCount = dependencyIds.length
+    let text: string = fallback
+    if (dependencyCount > 0) {
+      if (!byId) {
+        byId = new Map()
+        for (let at = 0; at < taskCount; at += 1) {
+          const entry = tasks[at]!
+          byId.set(entry.id, entry)
+        }
+      }
+      let held: TaskSummary | undefined
+      let cancelled: TaskSummary | undefined
+      for (let at = 0; at < dependencyCount; at += 1) {
+        const entry = byId.get(dependencyIds[at]!)
+        if (!entry || entry.lifecycleState === 'completed' || entry.lifecycleState === 'archived')
+          continue
+        if (!held) held = entry
+        if (!cancelled && entry.lifecycleState === 'cancelled') cancelled = entry
+      }
+      if (cancelled) {
+        text = `“${cancelled.title}” was cancelled. Reopen it or remove the dependency.`
+      } else if (held) {
+        text = `Waiting on “${held.title}”.`
+      }
+    }
+    if (!notes) notes = new Map()
+    notes.set(task.id, { tone: 'waiting', text })
+  }
+  return notes ?? EMPTY_NOTES
+}
 
 const agentRow = ({ id, name, isWorkspaceLead }: AgentSummary) => ({
   id,
@@ -64,6 +132,61 @@ const agentRow = ({ id, name, isWorkspaceLead }: AgentSummary) => ({
   isLead: isWorkspaceLead === true,
 })
 const projectRow = ({ id, name }: ProjectSummary) => ({ id, name })
+
+type ProjectionEntry = {
+  task: TaskSummary
+  turn: TaskTurnSignal
+  note: TaskNote | undefined
+  timed: boolean
+  at: number
+  item: TaskOverviewItem
+  seen: number
+}
+
+type ProjectionCache = {
+  entries: Map<string, ProjectionEntry>
+  items: readonly TaskOverviewItem[]
+  run: number
+}
+
+const sameNote = (left: TaskNote | undefined, right: TaskNote | undefined) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.tone === right.tone &&
+    left.text === right.text &&
+    left.stopped === right.stopped)
+
+function sameValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null)
+    return false
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1)
+      if (!sameValue(left[index], right[index])) return false
+    return true
+  }
+  if (Array.isArray(right)) return false
+  let keys = 0
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue
+    keys += 1
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false
+    if (!sameValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]))
+      return false
+  }
+  let rightKeys = 0
+  for (const key in right) if (Object.prototype.hasOwnProperty.call(right, key)) rightKeys += 1
+  return keys === rightKeys
+}
+
+/** A task whose list row can be reused without changing what the row shows. */
+const sameTaskSummary = (previous: TaskSummary, next: TaskSummary): boolean =>
+  previous === next ||
+  (previous.version === next.version &&
+    previous.updatedAt === next.updatedAt &&
+    sameValue(previous, next))
 
 /**
  * Reads the account's tasks, each read building on the last: a workspace that fails keeps the
@@ -78,7 +201,11 @@ export function createRemoteTasksReader(
 ) {
   const directories = new Map<string, Directory>()
   const settled = new Map<string, SettledTaskSignals>()
+  const projections = new Map<string, ProjectionCache>()
   let lastItems = new Map<string, readonly TaskOverviewItem[]>()
+  let lastShownIds: string[] = []
+  let lastCombined: readonly TaskOverviewItem[] = EMPTY_ITEMS
+  let lastWorkspaces: readonly RemoteTaskWorkspace[] | undefined
 
   const directory = async (workspaceId: string): Promise<Directory> => {
     const kept = directories.get(workspaceId)
@@ -88,20 +215,26 @@ export function createRemoteTasksReader(
         client().listAgents(workspaceId),
         client().listProjects(workspaceId),
       ])
-      const read = { at: now(), agents: agents.map(agentRow), projects: projects.map(projectRow) }
+      const agentRows = agents.map(agentRow)
+      const read = {
+        at: now(),
+        agents: agentRows,
+        projects: projects.map(projectRow),
+        leadId: agentRows.find((agent) => agent.isLead)?.id,
+      }
       directories.set(workspaceId, read)
       return read
     } catch (error) {
       if (signedOut(error)) throw error
       // Names only: the tasks still show without them, and the next read asks again.
-      return kept ?? { at: 0, agents: [], projects: [] }
+      return kept ?? EMPTY_DIRECTORY
     }
   }
 
   const items = async (
     workspace: Parameters<typeof opened>[0],
     names: Promise<Directory>,
-    member: boolean
+    readOnly: boolean
   ) => {
     const workspaceId = workspace.id
     const tasks = await opened(workspace, () => client().listTasks(workspaceId))
@@ -111,23 +244,79 @@ export function createRemoteTasksReader(
     const signals = await readTaskSignals(client(), workspaceId, tasks, kept).catch(
       (error: unknown) => {
         if (signedOut(error)) throw error
-        return new Map() as Awaited<ReturnType<typeof readTaskSignals>>
+        return EMPTY_SIGNALS
       }
     )
-    const lead = (await names).agents.find((agent) => agent.isLead)
-    const waiting = taskWaitingNotes(tasks, lead?.id, member ? 'owner_or_admin' : 'own_computer')
-    return tasks
-      .filter((task) => task.lifecycleState !== 'archived')
-      .map((task) => {
-        const channelId = task.job ? undefined : task.conversation.channelId
-        const turn = channelId ? signals.get(channelId) : undefined
-        const note = waiting.get(task.id)
-        return taskOverviewItem(task, {
+    const directoryRead = await names
+    const waiting = waitingNotes(tasks, directoryRead.leadId, readOnly)
+    const at = now()
+    const cache = projections.get(workspaceId)
+    const entries = cache?.entries ?? new Map<string, ProjectionEntry>()
+    const previousItems = cache?.items
+    const run = (cache?.run ?? 0) + 1
+    let built: TaskOverviewItem[] | undefined
+    let position = 0
+    let active = 0
+    const taskCount = tasks.length
+    for (let index = 0; index < taskCount; index += 1) {
+      const task = tasks[index]!
+      if (task.lifecycleState === 'archived') continue
+      const channelId = task.job ? undefined : task.conversation.channelId
+      const turn = channelId ? signals.get(channelId) : undefined
+      const taskId = task.id
+      const note = waiting.get(taskId)
+      const existing = entries.get(taskId)
+      if (!existing || existing.seen !== run) active += 1
+      let item: TaskOverviewItem
+      if (
+        existing &&
+        sameTaskSummary(existing.task, task) &&
+        existing.turn === turn &&
+        sameNote(existing.note, note) &&
+        (!existing.timed || existing.at === at)
+      ) {
+        existing.seen = run
+        item = existing.item
+      } else {
+        item = taskOverviewItem(task, {
           ...(turn ? { turn } : {}),
           ...(note ? { note } : {}),
-          now: now(),
+          now: at,
         })
-      })
+        entries.set(taskId, {
+          task,
+          turn,
+          note,
+          timed: task.followUps != null,
+          at,
+          item,
+          seen: run,
+        })
+      }
+      if (!built) {
+        if (!previousItems || previousItems[position] !== item) {
+          built = previousItems ? previousItems.slice(0, position) : []
+          built.push(item)
+        }
+      } else built.push(item)
+      position += 1
+    }
+    if (entries.size !== active) {
+      for (const [id, entry] of entries) if (entry.seen !== run) entries.delete(id)
+    }
+    let result: readonly TaskOverviewItem[]
+    if (built) result = built
+    else if (previousItems && previousItems.length === position) result = previousItems
+    else if (position === 0) result = EMPTY_ITEMS
+    else if (previousItems) result = previousItems.slice(0, position)
+    else result = []
+    if (cache) {
+      cache.items = result
+      cache.run = run
+    } else {
+      projections.set(workspaceId, { entries, items: result, run })
+    }
+    return result
   }
 
   return async (): Promise<RemoteTasks> => {
@@ -147,7 +336,7 @@ export function createRemoteTasksReader(
               if (signedOut(error)) throw error
               if (refused(error)) return undefined
               failed.push({ id, name })
-              return lastItems.get(id) ?? []
+              return lastItems.get(id) ?? EMPTY_ITEMS
             }),
           ])
           if (!read) return undefined
@@ -162,12 +351,60 @@ export function createRemoteTasksReader(
           }
         })
       )
-      const shown = rows.filter((row) => row !== undefined)
+      const shown: RemoteTaskWorkspace[] = []
+      for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index]
+        if (row) shown.push(row)
+      }
       // Nothing answered at all: a failure to say so, not an empty list.
       if (shown.length > 0 && failed.length === shown.length && lastItems.size === 0)
         throw new Error('Tasks could not be read.')
+      for (const id of projections.keys()) if (!next.has(id)) projections.delete(id)
+      let sameItems = lastShownIds.length === shown.length
+      if (sameItems) {
+        for (let index = 0; index < shown.length; index += 1) {
+          const id = shown[index]!.id
+          if (lastShownIds[index] !== id || lastItems.get(id) !== next.get(id)) {
+            sameItems = false
+            break
+          }
+        }
+      }
+      let combined = lastCombined
+      if (!sameItems) {
+        const built: TaskOverviewItem[] = []
+        for (let index = 0; index < shown.length; index += 1) {
+          const read = next.get(shown[index]!.id)
+          if (!read) continue
+          for (let at = 0; at < read.length; at += 1) built.push(read[at]!)
+        }
+        combined = built
+        lastShownIds = shown.map(({ id }) => id)
+      }
+      let workspaceRows: readonly RemoteTaskWorkspace[] = shown
+      if (lastWorkspaces && lastWorkspaces.length === shown.length) {
+        let same = true
+        for (let index = 0; index < shown.length; index += 1) {
+          const before = lastWorkspaces[index]!
+          const after = shown[index]!
+          if (
+            before.id !== after.id ||
+            before.name !== after.name ||
+            before.isPersonal !== after.isPersonal ||
+            before.canDelete !== after.canDelete ||
+            before.agents !== after.agents ||
+            before.projects !== after.projects
+          ) {
+            same = false
+            break
+          }
+        }
+        if (same) workspaceRows = lastWorkspaces
+      }
       lastItems = next
-      return { items: shown.flatMap(({ id }) => next.get(id) ?? []), workspaces: shown, failed }
+      lastCombined = combined
+      lastWorkspaces = workspaceRows
+      return { items: combined, workspaces: workspaceRows, failed }
     } catch (error) {
       if (signedOut(error)) throw new RemoteSignedOutError('Signed out')
       throw error
@@ -213,17 +450,27 @@ function createRemoteTasksStore(read: () => Promise<RemoteTasks>) {
     setState((current) => {
       if (!current.data) return { ...current, loading: false }
       const { items } = current.data
-      const item = taskOverviewItem(task)
-      const known = items.some((entry) => entry.id === task.id)
+      let item: TaskOverviewItem | undefined
+      let found = false
+      let replaced = false
+      let nextItems: TaskOverviewItem[] | undefined
+      for (let index = 0; index < items.length; index += 1) {
+        const entry = items[index]!
+        if (entry.id !== task.id) continue
+        found = true
+        if (entry.task.version > task.version) continue
+        if (!nextItems) nextItems = items.slice()
+        item ??= taskOverviewItem(task)
+        nextItems[index] = item
+        replaced = true
+      }
+      if (!found) nextItems = [...items, (item ??= taskOverviewItem(task))]
+      else if (!replaced) nextItems = items.slice()
       return {
         loading: false,
         data: {
           ...current.data,
-          items: known
-            ? items.map((entry) =>
-                entry.id === task.id && entry.task.version <= task.version ? item : entry
-              )
-            : [...items, item],
+          items: nextItems!,
         },
       }
     })
@@ -280,16 +527,16 @@ export function useTasksWaiting(): () => boolean {
     store.glance()
   })
   refreshWhileVisible(store.glance, () => false, GLANCE_MS)
-  return () => (store.state().data?.items ?? []).some(({ status }) => status === 'needs_input')
+  return () => {
+    const items = store.state().data?.items
+    return items ? summarizeTaskItems(items).waiting : false
+  }
 }
 
 /** The working and waiting tasks as one value, so an effect runs only when a count changed. */
 export function taskCounts(): string | undefined {
   const items = store.state().data?.items
-  if (!items) return undefined
-  const count = (status: TaskOverviewItem['status']) =>
-    items.filter((item) => item.status === status).length
-  return `${count('working')} ${count('needs_input')}`
+  return items ? summarizeTaskItems(items).counts : undefined
 }
 
 /** Whether the last read of the tasks found the session over. Reads nothing itself. */
@@ -334,14 +581,35 @@ export function createRemoteTaskActions(
       requestId: id,
     }
   }
+  type CreateContent = Readonly<{
+    workspaceId: string
+    title: string
+    objective: string
+    projectId?: string
+    agentId?: string
+  }>
+  const sameCreateContent = (left: CreateContent, right: CreateContent) =>
+    left.workspaceId === right.workspaceId &&
+    left.title === right.title &&
+    left.objective === right.objective &&
+    left.projectId === right.projectId &&
+    left.agentId === right.agentId
+  const sameContent = (left: string | CreateContent, right: string | CreateContent): boolean =>
+    typeof left === 'string'
+      ? typeof right === 'string' && left === right
+      : typeof right !== 'string' && sameCreateContent(left, right)
   /**
    * Runs a write that adds something. One that got no answer may have arrived, so sending the same
    * thing again keeps its id and the server adds it once.
    */
-  const unanswered = new Map<string, Readonly<{ content: string; id: string }>>()
-  const once = async <T>(what: string, content: string, write: (id: string) => Promise<T>) => {
+  const unanswered = new Map<string, Readonly<{ content: string | CreateContent; id: string }>>()
+  const once = async <T>(
+    what: string,
+    content: string | CreateContent,
+    write: (id: string) => Promise<T>
+  ) => {
     const last = unanswered.get(what)
-    const id = last?.content === content ? last.id : newId()
+    const id = last && sameContent(last.content, content) ? last.id : newId()
     unanswered.set(what, { content, id })
     const answer = await write(id)
     unanswered.delete(what)
@@ -385,7 +653,14 @@ export function createRemoteTaskActions(
         ...(projectId ? { projectId } : {}),
         ...(agent ? { agentId: agent.id } : {}),
       }
-      const { task } = await once('create', JSON.stringify([workspaceId, input]), (id) =>
+      const content: CreateContent = {
+        workspaceId,
+        title: input.title,
+        objective: input.objective,
+        ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+        ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+      }
+      const { task } = await once('create', content, (id) =>
         named(workspaceId, () =>
           client().createTask(workspaceId, input, command('create', undefined, id))
         )
@@ -441,24 +716,58 @@ export function createRemoteTaskActions(
       )
       const channelId = task.conversation.channelId
       if (!channelId || task.lifecycleState !== 'in_progress') return { stopped: true }
-      const over = ['completed', 'failed', 'cancelled', 'timed_out']
-      const running = async () =>
-        (
-          await client().getChannelLeadTurns(task.workspaceId, channelId, { limit: 5 })
-        ).leadTurns.filter(({ state }) => !over.includes(state))
+      const runningTurns = async () =>
+        (await client().getChannelLeadTurns(task.workspaceId, channelId, { limit: 5 })).leadTurns
       try {
-        const turns = await running()
-        if (!turns.length) return { stopped: true }
-        const checks = new Set(task.followUps?.map(({ intentId }) => intentId))
-        const turn =
-          turns.length === 1 ? turns[0] : turns.find(({ intentId }) => checks.has(intentId))
+        const leadTurns = await runningTurns()
+        let count = 0
+        let first: (typeof leadTurns)[number] | undefined
+        let matched: (typeof leadTurns)[number] | undefined
+        let checks: Set<string> | undefined
+        const known = () => {
+          if (checks) return checks
+          checks = new Set()
+          const followUps = task.followUps
+          if (followUps) {
+            for (let index = 0; index < followUps.length; index += 1) {
+              const intentId = followUps[index]!.intentId
+              if (intentId !== undefined) checks.add(intentId)
+            }
+          }
+          return checks
+        }
+        for (let index = 0; index < leadTurns.length; index += 1) {
+          const candidate = leadTurns[index]!
+          if (turnOver(candidate.state)) continue
+          count += 1
+          if (count === 1) {
+            first = candidate
+            continue
+          }
+          if (count === 2) {
+            const followUps = known()
+            if (first && followUps.has(first.intentId)) matched = first
+          }
+          if (!matched && known().has(candidate.intentId)) matched = candidate
+        }
+        if (count === 0) return { stopped: true }
+        const turn = count === 1 ? first : matched
         // Several run and none is known to be the task's: none is stopped in its place.
         if (!turn) return { stopped: false }
         try {
           await client().cancelLeadTurn(task.workspaceId, turn.intentId)
         } catch {
           // An agent can take longer to stop than its answer may take: the turn says it is stopping.
-          const now = (await running()).find(({ intentId }) => intentId === turn.intentId)
+          const turns = await runningTurns()
+          let now: (typeof leadTurns)[number] | undefined
+          for (let index = 0; index < turns.length; index += 1) {
+            const candidate = turns[index]!
+            if (turnOver(candidate.state)) continue
+            if (candidate.intentId === turn.intentId) {
+              now = candidate
+              break
+            }
+          }
           return { stopped: !now || now.state === 'cancelling' }
         }
         return { stopped: true }
@@ -508,18 +817,54 @@ export function inRemoteTaskScope(item: TaskOverviewItem, scope: RemoteTaskScope
   )
 }
 
+const workspaceIndexes = new WeakMap<
+  readonly RemoteTaskWorkspace[],
+  Map<string, RemoteTaskWorkspace>
+>()
+const agentIndexes = new WeakMap<RemoteTaskWorkspace['agents'], Map<string, string>>()
+
+function workspaceIndex(workspaces: readonly RemoteTaskWorkspace[]) {
+  let index = workspaceIndexes.get(workspaces)
+  if (!index) {
+    index = new Map()
+    const count = workspaces.length
+    for (let at = 0; at < count; at += 1) {
+      const workspace = workspaces[at]!
+      const id = workspace.id
+      if (!index.has(id)) index.set(id, workspace)
+    }
+    workspaceIndexes.set(workspaces, index)
+  }
+  return index
+}
+
+function agentIndex(agents: RemoteTaskWorkspace['agents']) {
+  let index = agentIndexes.get(agents)
+  if (!index) {
+    index = new Map()
+    const count = agents.length
+    for (let at = 0; at < count; at += 1) {
+      const agent = agents[at]!
+      const id = agent.id
+      if (!index.has(id)) index.set(id, agent.name)
+    }
+    agentIndexes.set(agents, index)
+  }
+  return index
+}
+
 /** `Octy · Acme`: whose task it is, with its workspace when the account has more than one. */
 export function remoteTaskContext(
   item: TaskOverviewItem,
   workspaces: readonly RemoteTaskWorkspace[]
 ): string | undefined {
-  const workspace = workspaces.find(({ id }) => id === item.task.workspaceId)
-  const agent = workspace?.agents.find(({ id }) => id === item.task.agentId)
-  return (
-    [agent?.name, workspaces.length > 1 ? workspace?.name : undefined]
-      .filter(Boolean)
-      .join(' · ') || undefined
-  )
+  const workspace = workspaceIndex(workspaces).get(item.task.workspaceId)
+  const agent = workspace
+    ? agentIndex(workspace.agents).get(item.task.agentId as string)
+    : undefined
+  const workspaceName = workspaces.length > 1 ? workspace?.name : undefined
+  if (agent && workspaceName) return `${agent} · ${workspaceName}`
+  return agent || workspaceName || undefined
 }
 
 /** A task's page. */
