@@ -571,6 +571,36 @@ const pressDelete = async (on: Element) => {
   await promisesSettled()
 }
 
+test('wiping more items than one call may hold erases them all, in calls that fit', async () => {
+  const fake = fakeRoam({ 'canvas.erase': (input: { items: string[] }) => input.items })
+  const many = Array.from({ length: 501 }, (_, index) => item(`i${index}`, 'x'))
+  await openBoard(fake, ...many)
+  button('Eraser')!.click()
+  await promisesSettled()
+  // They lie on one another, so each move wipes the topmost one left.
+  const svg = document.querySelector<SVGSVGElement>('svg[role="group"]')!
+  svg.setPointerCapture = () => {}
+  const pointer = (type: 'down' | 'move' | 'up') =>
+    svg.dispatchEvent(
+      Object.assign(new Event(`pointer${type}`, { bubbles: true }), {
+        button: 0,
+        pointerId: 1,
+        clientX: 10,
+        clientY: 10,
+      })
+    )
+  pointer('down')
+  for (let wiped = 1; wiped < many.length; wiped += 1) pointer('move')
+  pointer('up')
+  await promisesSettled()
+
+  const calls = fake.made('canvas.erase') as { items: string[] }[]
+  expect(calls.map((call) => call.items.length)).toEqual([500, 1])
+  expect(calls.flatMap((call) => call.items).toSorted()).toEqual(
+    many.map(({ id }) => id).toSorted()
+  )
+})
+
 test('the keys work while the focus is on the region around the board, not on a control', async () => {
   const fake = fakeRoam({ 'canvas.erase': () => null })
   await openBoard(fake, item('a', 'First'))
