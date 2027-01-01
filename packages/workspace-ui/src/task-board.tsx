@@ -35,18 +35,29 @@ import type { PrivateContentResolver } from './platform'
 import { TaskObjective } from './private-task-objective'
 import { ProjectIcon } from './project-icon'
 import { cancelTaskBackgroundLease } from './task-background-lease'
-import { TASK_LANE_PAGE, taskSearchText, windowTaskLanes } from './task-board-window'
+import type { TaskLaneWindow } from './task-board-window'
+import { TASK_LANE_PAGE, taskSearchText } from './task-board-window'
 import type { TaskRunNote } from './task-run-notes'
 import type { TaskDraft, TaskPanel } from './task-detail'
 import { taskDrafts } from './task-drafts'
 import {
-  kindOption,
+  kindOptions,
   laneFor,
-  priorityOption,
+  priorityOptions,
   taskLanes,
   validTransitions,
   type TaskState,
 } from './task-presentation'
+import {
+  projectTaskLanes,
+  projectTaskList,
+  retainLaneCards,
+  sameLaneTotals,
+  sameTaskIdSet,
+  sameTaskSequence,
+  sameTaskSummary,
+  type TaskListProjection,
+} from './task-board-projection'
 import { editableTaskProjects } from './task-write-access'
 import { useViewActive } from './view-active'
 
@@ -113,8 +124,47 @@ const taskPanelModule = createLazyModule(() =>
 /** The lanes where Octy's runner holds a task, so its note on the card still says something true. */
 const RUN_NOTE_STATES = new Set<TaskSummary['lifecycleState']>(['queued', 'in_progress'])
 
+type PriorityOption = (typeof priorityOptions)[number]
+type KindOption = (typeof kindOptions)[number]
+const priorityOptionByValue = {} as Record<TaskSummary['priority'], PriorityOption>
+for (const option of priorityOptions) priorityOptionByValue[option.value] = option
+const kindOptionByValue = {} as Record<TaskSummary['kind'], KindOption>
+for (const option of kindOptions) kindOptionByValue[option.value] = option
+const taskPriorityOption = (priority: TaskSummary['priority']): PriorityOption =>
+  priorityOptionByValue[priority] ?? priorityOptions[2]!
+const taskKindOption = (kind: TaskSummary['kind'] | undefined): KindOption =>
+  kindOptionByValue[kind ?? 'feature'] ?? kindOptions[0]!
+
+type RunNoteSummary = Readonly<{ title: string; text: string }>
+const EMPTY_RUN_NOTES: ReadonlyMap<string, RunNoteSummary> = new Map()
+const sameRunNotes = (
+  previous: ReadonlyMap<string, RunNoteSummary>,
+  next: ReadonlyMap<string, RunNoteSummary>
+) => {
+  if (previous === next) return true
+  if (previous.size !== next.size) return false
+  for (const [id, note] of previous) {
+    const other = next.get(id)
+    if (!other || other.title !== note.title || other.text !== note.text) return false
+  }
+  return true
+}
+
 const cardTrigger = (card: HTMLElement | undefined) =>
   card?.querySelector<HTMLElement>('[data-slot="board-card-trigger"]') ?? undefined
+
+const taskMatches = (
+  task: TaskSummary,
+  filter: string,
+  agents: ReadonlyMap<string, string>,
+  projects: ReadonlyMap<string, string>
+) => {
+  if (taskSearchText(task).includes(filter)) return true
+  const agent = task.agentId ? agents.get(task.agentId) : undefined
+  if (agent?.includes(filter)) return true
+  const project = task.projectId ? projects.get(task.projectId) : undefined
+  return project?.includes(filter) ?? false
+}
 
 export function TaskBoard(props: Props) {
   // The board releases any post-close background repair when it unmounts.
@@ -150,9 +200,21 @@ export function TaskBoard(props: Props) {
   const [boardError, setBoardError] = createSignal<string | null>(null)
   // A failed load, start or move is a toast; the board keeps its place.
   createNoticeToast(boardError, { key: 'task-board-error' })
-  const selected = createMemo(() =>
-    showing() ? props.tasks.find(({ id }) => id === props.selectedTaskId) : undefined
+  // One pass over the task list keeps active rows, id lookup and active order; an
+  // unchanged refresh keeps the previous projection and all its derived work.
+  const taskProjection = createMemo<TaskListProjection>((previous) =>
+    projectTaskList(previous, props.tasks)
   )
+  const taskOrder = createMemo(() => taskProjection().orderById)
+  const boardTasks = createMemo(() => taskProjection().tasks)
+  const selected = createMemo(() => {
+    if (!showing()) return undefined
+    const taskId = props.selectedTaskId
+    if (!taskId) return undefined
+    const order = taskOrder().get(taskId)
+    if (order !== undefined) return boardTasks()[order]
+    return taskProjection().source.find((task) => task.id === taskId)
+  })
   // The task a failed save brings back, which may have left the list since.
   const [returning, setReturning] = createSignal<TaskSummary>()
   // A task can leave the list under an open panel, which then finds out why.
@@ -214,10 +276,6 @@ export function TaskBoard(props: Props) {
       setBoardError('Couldn’t load task details. Reload.')
     },
   })
-  const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
-  const projectById = createMemo(
-    () => new Map(props.projects.map((project) => [project.id, project]))
-  )
   const dropActions: Partial<Record<TaskState, (task: TaskSummary) => Promise<void>>> = {
     cancelled: props.onCancel,
     completed: props.onComplete,
@@ -226,35 +284,56 @@ export function TaskBoard(props: Props) {
     queued: props.onQueue,
   }
 
-  // Agent and project names are matched lower-cased; the maps are rebuilt only when the lists change.
-  const agentNames = createMemo(
-    () => new Map(props.agents.map((agent) => [agent.id, agent.name.toLowerCase()]))
-  )
-  const projectNames = createMemo(
-    () => new Map(props.projects.map((project) => [project.id, project.name.toLowerCase()]))
-  )
-  const matches = (task: TaskSummary, needle: string) => {
-    if (taskSearchText(task).includes(needle)) return true
-    const agent = task.agentId ? agentNames().get(task.agentId) : undefined
-    if (agent?.includes(needle)) return true
-    const project = task.projectId ? projectNames().get(task.projectId) : undefined
-    return project?.includes(needle) ?? false
+  // Lookup and lower-cased search maps are separate so a board with no filter never formats names.
+  const agentById = createMemo(() => {
+    const byId = new Map<string, AgentSummary>()
+    for (const agent of props.agents) byId.set(agent.id, agent)
+    return byId
+  })
+  const projectById = createMemo(() => {
+    const byId = new Map<string, ProjectSummary>()
+    for (const project of props.projects) byId.set(project.id, project)
+    return byId
+  })
+  // Search names are only lower-cased when a filter is active, and once per list change.
+  let agentSearch:
+    | Readonly<{ list: readonly AgentSummary[]; names: ReadonlyMap<string, string> }>
+    | undefined
+  const agentNames = () => {
+    if (agentSearch?.list !== props.agents) {
+      const names = new Map<string, string>()
+      for (const agent of props.agents) names.set(agent.id, agent.name.toLowerCase())
+      agentSearch = { list: props.agents, names }
+    }
+    return agentSearch.names
   }
-  // A task just archived stays in the list until it is next read, but no lane holds it.
-  const boardTasks = createMemo(() =>
-    props.tasks.filter((task) => task.lifecycleState !== 'archived')
-  )
+  let projectSearch:
+    | Readonly<{ list: readonly ProjectSummary[]; names: ReadonlyMap<string, string> }>
+    | undefined
+  const projectNames = () => {
+    if (projectSearch?.list !== props.projects) {
+      const names = new Map<string, string>()
+      for (const project of props.projects) names.set(project.id, project.name.toLowerCase())
+      projectSearch = { list: props.projects, names }
+    }
+    return projectSearch.names
+  }
+  const needle = createMemo(() => query().trim().toLowerCase())
   const visibleTasks = createMemo(() => {
-    const needle = query().trim().toLowerCase()
-    return needle ? boardTasks().filter((task) => matches(task, needle)) : boardTasks()
+    const filter = needle()
+    if (!filter) return boardTasks()
+    const agents = agentNames()
+    const projects = projectNames()
+    return boardTasks().filter((task) => taskMatches(task, filter, agents, projects))
   })
   // A filter that would hide the task just made is cleared, so the person sees it land.
   const createTask: Props['onCreate'] = async (input, requestKey) => {
     const before = new Set(props.tasks.map(({ id }) => id))
     await props.onCreate(input, requestKey)
-    const needle = query().trim().toLowerCase()
+    const filter = needle()
     const created = props.tasks.find(({ id, title }) => !before.has(id) && title === input.title)
-    if (needle && created && !matches(created, needle)) setQuery('')
+    if (filter && created && !taskMatches(created, filter, agentNames(), projectNames()))
+      setQuery('')
   }
   // Each lane mounts a page of cards and the next page when its last card nears view. A card the
   // person is acting on (the open task, one just moved) stays mounted wherever it lands.
@@ -269,35 +348,68 @@ export function TaskBoard(props: Props) {
       if (taskId) pin(taskId)
     }
   )
-  const lanes = createMemo(() => {
-    const keep = pinned()
-    const selectedId = props.selectedTaskId
+  const baseLanes = createMemo(() => {
     const limits = laneLimits()
-    return windowTaskLanes(
-      visibleTasks(),
-      (lane) => limits[lane] ?? TASK_LANE_PAGE,
-      (id) => id === selectedId || keep.has(id)
-    )
+    return projectTaskLanes(visibleTasks(), (lane) => limits[lane] ?? TASK_LANE_PAGE)
   })
+  const isTaskVisible = (task: TaskSummary) => {
+    const filter = needle()
+    if (!filter) return task.lifecycleState !== 'archived'
+    return taskMatches(task, filter, agentNames(), projectNames())
+  }
+  const lanes = createMemo<TaskLaneWindow<TaskSummary>>((previous) =>
+    retainLaneCards(
+      baseLanes(),
+      pinned(),
+      props.selectedTaskId,
+      {
+        tasks: () => boardTasks(),
+        orderById: () => taskOrder(),
+        isVisible: isTaskVisible,
+      },
+      previous
+    )
+  )
+  const laneTotals = createMemo(() => lanes().laneTotals, { equals: sameLaneTotals })
+  const laneEnds = createMemo(() => lanes().laneEnds, { equals: sameTaskIdSet })
+  const shownTasks = createMemo(() => lanes().tasks, { equals: sameTaskSequence })
   const showMore = (lane: string) =>
     setLaneLimits((current) => ({
       ...current,
       [lane]: (current[lane] ?? TASK_LANE_PAGE) + TASK_LANE_PAGE,
     }))
   // Board's <For> sees stable wrappers even when the server returns fresh task
-  // objects, so card DOM and focus survive a refetch. Every new object is still
-  // pushed through: an optimistic move changes the lane without changing the
-  // version, and a version-keyed comparison would hide it until the server
-  // answered. An unchanged object (structural sharing keeps it) updates nothing.
+  // objects, so card DOM and focus survive a refetch. A field-level comparison
+  // still pushes every real change through, including an optimistic lane move
+  // that carries no version bump, while an equal refetch updates no card.
   const taskRows = keyedRows(
-    () => lanes().tasks,
+    () => shownTasks(),
     (task) => task.id,
-    (previous, next) => previous === next
+    (previous, next) => sameTaskSummary(previous, next)
   )
   // The app (most recently installed) that redraws the cards, if any.
   const cardTree = createMemo(() => slotContribution('kanban.card'))
-  const boardColumns = createMemo<BoardColumn[]>(() => {
-    const totals = lanes().laneTotals
+  const boardColumns = createMemo<BoardColumn[]>((previous) => {
+    const totals = laneTotals()
+    if (previous && previous.length === taskLanes.length) {
+      let changed = false
+      for (let index = 0; index < taskLanes.length; index += 1) {
+        const lane = taskLanes[index]!
+        if (previous[index]!.count !== (totals.get(lane.id) ?? 0)) {
+          changed = true
+          break
+        }
+      }
+      if (!changed) return previous
+      const next: BoardColumn[] = []
+      for (let index = 0; index < taskLanes.length; index += 1) {
+        const lane = taskLanes[index]!
+        const count = totals.get(lane.id) ?? 0
+        const before = previous[index]!
+        next.push(before.count === count ? before : { ...lane, count })
+      }
+      return next
+    }
     return taskLanes.map((lane) => ({ ...lane, count: totals.get(lane.id) ?? 0 }))
   })
 
@@ -325,7 +437,7 @@ export function TaskBoard(props: Props) {
     })
   }
   createEffect(
-    () => lanes().tasks,
+    () => shownTasks(),
     () => {
       if (!focused || focused.card.isConnected || document.activeElement !== document.body) return
       const card = cardElement(focused.taskId)
@@ -340,19 +452,33 @@ export function TaskBoard(props: Props) {
   )
 
   // A card's own note names no task and arrives with its text, so the board says each new one here.
-  const runNotes = createMemo(() => {
-    const said = new Map<string, Readonly<{ title: string; text: string }>>()
+  const runNotes = createMemo<ReadonlyMap<string, RunNoteSummary>>((previous) => {
+    const noteFor = props.runNote
+    if (!noteFor) return EMPTY_RUN_NOTES
+    let said: Map<string, RunNoteSummary> | undefined
     for (const { id, lifecycleState, title } of boardTasks()) {
-      const note = RUN_NOTE_STATES.has(lifecycleState) ? props.runNote?.(id) : undefined
-      if (note) said.set(id, { title, text: note.text })
+      if (!RUN_NOTE_STATES.has(lifecycleState)) continue
+      const note = noteFor(id)
+      if (!note) continue
+      const prior = previous?.get(id)
+      const entry =
+        prior && prior.title === title && prior.text === note.text
+          ? prior
+          : { title, text: note.text }
+      said ??= new Map()
+      said.set(id, entry)
     }
-    return said
+    const next = said ?? EMPTY_RUN_NOTES
+    return previous && sameRunNotes(previous, next) ? previous : next
   })
   const [runNews, setRunNews] = createSignal('')
   createEffect(runNotes, (now, before) => {
     if (!before) return
-    const news = [...now].filter(([id, { text }]) => before.get(id)?.text !== text)
-    if (news.length > 0) setRunNews(news.map(([, note]) => `${note.title}: ${note.text}`).join(' '))
+    const news: string[] = []
+    for (const [id, note] of now) {
+      if (before.get(id)?.text !== note.text) news.push(`${note.title}: ${note.text}`)
+    }
+    if (news.length > 0) setRunNews(news.join(' '))
     else if (now.size === 0) setRunNews('')
   })
 
@@ -383,7 +509,9 @@ export function TaskBoard(props: Props) {
     starting.delete(task.id)
   }
 
-  const canCreate = () => editableTaskProjects(props.tasksReadOnly, props.projects)?.length !== 0
+  const canCreate = createMemo(
+    () => editableTaskProjects(props.tasksReadOnly, props.projects)?.length !== 0
+  )
 
   const canMoveTask = (entry: KeyedRow<TaskSummary>, from: string, to: string) => {
     const task = entry.item()
@@ -396,7 +524,8 @@ export function TaskBoard(props: Props) {
   }
 
   const moveTask = async ({ itemId, from, to }: BoardMove) => {
-    const task = props.tasks.find(({ id }) => id === itemId)
+    const order = taskOrder().get(itemId)
+    const task = order === undefined ? undefined : boardTasks()[order]
     if (!task) return
     const action = dropActions[to as TaskState]
     // The server owns transition validity; this check prevents stale board
@@ -513,8 +642,8 @@ export function TaskBoard(props: Props) {
       >
         {(entry) => {
           const task = entry.item
-          const priority = () => priorityOption(task().priority)
-          const kind = () => kindOption(task().kind)
+          const priority = () => taskPriorityOption(task().priority)
+          const kind = () => taskKindOption(task().kind)
           const project = () =>
             task().projectId ? projectById().get(task().projectId!) : undefined
           const agentName = () =>
@@ -523,7 +652,7 @@ export function TaskBoard(props: Props) {
           // and the board's own actions only: kanban-card-tree.tsx).
           const customCard = (custom: () => NonNullable<ReturnType<typeof cardTree>>) => (
             <BoardCardBody class="grid-cols-1">
-              <Show when={lanes().laneEnds.has(entry.key)}>
+              <Show when={laneEnds().has(entry.key)}>
                 <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
               </Show>
               <KanbanCardTree
@@ -567,7 +696,7 @@ export function TaskBoard(props: Props) {
           // line and pushed the priority badge and Start past the card's edge.
           const ownCard = () => (
             <BoardCardBody class="grid-cols-1">
-              <Show when={lanes().laneEnds.has(entry.key)}>
+              <Show when={laneEnds().has(entry.key)}>
                 <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
               </Show>
               {/* The title has the line to itself, on one line; its priority leads the tags. */}
