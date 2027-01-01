@@ -50,6 +50,8 @@ const runWithDefaultsEffect = (argv: readonly string[]) =>
         env: process.env,
       })
     )
+    // A killed command has no exit code and prints nothing itself (the kernel's out-of-memory kill).
+    if (child.signalCode) console.error(`${command[0]} was killed by ${child.signalCode}`)
     return child.exitCode ?? 1
   })
 

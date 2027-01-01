@@ -558,6 +558,12 @@ describe('manager device keyring on disk', () => {
     }
   }
 
+  /** Waits for a read to reach Adea, so `replies` keeps the order in which the reads were started. */
+  async function requested(replies: readonly unknown[], count: number) {
+    for (let wait = 0; replies.length < count && wait < 1000; wait += 1) await Bun.sleep(1)
+    expect(replies).toHaveLength(count)
+  }
+
   async function writeAccepted(statePath: string, keyring: unknown) {
     const text = `${JSON.stringify(keyring)}\n`
     writeFileSync(statePath, text)
@@ -577,9 +583,9 @@ describe('manager device keyring on disk', () => {
       const replies: Array<(response: Response) => void> = []
       const input = overlapInput(statePath, replies)
       const newer = verifiedRelayKeyring(input)
+      await requested(replies, 1)
       const older = verifiedRelayKeyring(input)
-      for (let wait = 0; replies.length < 2 && wait < 1000; wait += 1) await Bun.sleep(1)
-      expect(replies).toHaveLength(2)
+      await requested(replies, 2)
       replies[0]!(Response.json({ keyring: r5 }))
       expect((await newer).revision).toBe(5)
       replies[1]!(Response.json({ keyring: r4 }))
@@ -605,9 +611,9 @@ describe('manager device keyring on disk', () => {
       const replies: Array<(response: Response) => void> = []
       const input = overlapInput(statePath, replies)
       const newer = managedKeyring(input)
+      await requested(replies, 1)
       const older = managedKeyring(input)
-      for (let wait = 0; replies.length < 2 && wait < 1000; wait += 1) await Bun.sleep(1)
-      expect(replies).toHaveLength(2)
+      await requested(replies, 2)
       replies[0]!(Response.json({ keyring: r5 }))
       expect(await newer).toMatchObject({ keyring: { revision: 5 } })
       replies[1]!(Response.json({ keyring: r4 }))
