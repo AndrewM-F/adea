@@ -131,17 +131,12 @@ function error(code: DevErrorCode, message: string): never {
 const SEEN_IDS_MAX = 256
 const OPERATIONS_MAX = 1024
 /**
- * Makes room for one more used message id and one more receipt, oldest first; an id still in the
- * queue stays. Forgetting a receipt cannot run its request twice: the request names the queue
- * version it was made for, and the version only rises, so its replay is refused as stale.
+ * Receipts and message IDs have independent retention windows. Once a receipt is forgotten,
+ * the request's old expectedVersion still prevents replay.
  */
-function forgetOldest(state: State): void {
-  if (state.operations.length >= OPERATIONS_MAX)
-    state.operations = state.operations.slice(1 - OPERATIONS_MAX)
-  while (state.seenIds.length >= SEEN_IDS_MAX) {
-    const oldest = state.seenIds.findIndex((id) => !state.items.some((item) => item.id === id))
-    state.seenIds.splice(oldest, 1)
-  }
+function recordOperation(state: State, key: string, digest: string): void {
+  if (state.operations.length >= OPERATIONS_MAX) state.operations.shift()
+  state.operations.push({ key, digest })
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -395,7 +390,10 @@ export function createFollowUpQueue(input: {
         error('stale_version', 'follow-up queue version changed')
       if (request.action === 'enqueue') {
         if (!live.runId) error('invalid_state', 'follow-ups require a live harness run')
-        if (state.seenIds.includes(request.messageId))
+        if (
+          state.seenIds.includes(request.messageId) ||
+          state.items.some((item) => item.id === request.messageId)
+        )
           error('idempotency_conflict', 'follow-up message identity was already used')
         const bytes = new TextEncoder().encode(request.text).byteLength
         if (
@@ -430,7 +428,9 @@ export function createFollowUpQueue(input: {
           state: 'queued',
           ...(ids ? { attachmentIds: [...ids] } : {}),
         })
-        forgetOldest(state)
+        // Keep the newest used IDs by enqueue order. The separate pending-item check above also
+        // reserves older IDs that are still queued or claimed.
+        if (state.seenIds.length >= SEEN_IDS_MAX) state.seenIds.shift()
         state.seenIds.push(request.messageId)
       } else if (request.action === 'remove') {
         const removed = state.items.find((item) => item.id === request.messageId)
@@ -482,8 +482,7 @@ export function createFollowUpQueue(input: {
         liveFor(request)
         state.items[0] = { ...item, state: 'dispatching' }
         state.lastWindow = { runId: live.runId, version: live.runVersion }
-        forgetOldest(state)
-        state.operations.push({ key, digest })
+        recordOperation(state, key, digest)
         // Persist the claim before handing text to any transport. A crash here
         // is intentionally ambiguous and never causes a blind retry.
         publish(state, 'delivery_started')
@@ -491,8 +490,7 @@ export function createFollowUpQueue(input: {
       }
       fence()
       liveFor(request)
-      forgetOldest(state)
-      state.operations.push({ key, digest })
+      recordOperation(state, key, digest)
       publish(state, request.action)
       return view(state, live)
     })

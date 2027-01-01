@@ -717,7 +717,10 @@ describe('authorized follow-up queue', () => {
       const outcome = await s.execute(request, 'send')
       expect(outcome.items[0]?.state).toBe('ambiguous')
       const peer = createFollowUpQueue(s.options)
-      const replay = await peer.execute(request, { idempotencyKey: 'send', authorize: s.authorize })
+      const replay = await peer.execute(request, {
+        idempotencyKey: 'send',
+        authorize: s.authorize,
+      })
       expect(replay.items[0]?.state).toBe('ambiguous')
       expect(readFileSync(s.queue.storageFile, 'utf8')).not.toContain(text)
       expect(JSON.stringify(s.events)).not.toContain(text)
@@ -803,6 +806,17 @@ describe('authorized follow-up queue', () => {
             `remove-${i}`
           )
         ).version
+        // Including 'waiting' and 'first', exactly 256 distinct ids have been used.
+        if (i === 253) {
+          const reopened = createFollowUpQueue(s.options)
+          await expect(
+            reopened.execute(enqueue('first', version), {
+              idempotencyKey: 'fresh-boundary-retry',
+              authorize: s.authorize,
+            })
+          ).rejects.toMatchObject({ code: 'idempotency_conflict' })
+          expect((await s.read()).version).toBe(version)
+        }
       }
 
       // Forgotten receipts: the exact requests again change nothing and send nothing.
@@ -818,7 +832,7 @@ describe('authorized follow-up queue', () => {
       // Recent receipts still replay, recent ids and waiting ones are still taken.
       const last = enqueue('m-519', version - 2)
       expect((await s.execute(last, 'add-519')).version).toBe(version)
-      for (const id of ['m-519', 'm-300', 'waiting'])
+      for (const id of ['m-519', 'm-300', 'm-264', 'waiting'])
         await expect(s.execute(enqueue(id, version))).rejects.toMatchObject({
           code: 'idempotency_conflict',
         })
@@ -853,7 +867,9 @@ describe('authorized follow-up queue', () => {
     const bytes = setup()
     try {
       for (let i = 0; i < 4; i++) await bytes.enqueue(`m-${i}`, 'x'.repeat(16_384))
-      await expect(bytes.enqueue('overflow', 'a')).rejects.toMatchObject({ code: 'limit_exceeded' })
+      await expect(bytes.enqueue('overflow', 'a')).rejects.toMatchObject({
+        code: 'limit_exceeded',
+      })
     } finally {
       bytes.cleanup()
     }
