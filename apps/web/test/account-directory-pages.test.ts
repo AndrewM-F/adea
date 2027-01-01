@@ -1012,6 +1012,94 @@ if (isServer) {
       mounted.queryClient.clear()
     }
   })
+
+  test('unchanged refresh keeps the rows projection and never serializes page inputs', async () => {
+    const seed = [[agent('a1'), agent('a2')], [agent('a3')]]
+    const { client, calls } = pagedDirectoryClient(seed)
+    let baseInputCalls = 0
+    const mounted = mountPages(client, () => {
+      baseInputCalls += 1
+      return { limit: 25 }
+    })
+    const originalStringify = JSON.stringify
+    const pageInputKeys = new Set(['after', 'q', 'includeArchived', 'limit'])
+    let pageInputSerializations = 0
+    JSON.stringify = ((value: unknown, ...args: unknown[]) => {
+      if (
+        value !== null &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        Object.keys(value).every((key) => pageInputKeys.has(key))
+      )
+        pageInputSerializations += 1
+      return originalStringify(value, ...(args as [never, never]))
+    }) as typeof JSON.stringify
+    try {
+      await tick()
+      await tick()
+      mounted.pages.loadMore()
+      await settleUntil(() => mounted.pages.rows().length === 3 && !mounted.pages.isFetching())
+      expect(calls).toEqual([{ limit: 25 }, { limit: 25, after: '1' }])
+      expect(baseInputCalls).toBe(1)
+
+      pageInputSerializations = 0
+      const rowsBefore = mounted.pages.rows()
+      mounted.pages.refresh()
+      await settleUntil(() => calls.length === 4 && !mounted.pages.isFetching())
+      await tick()
+      expect(mounted.pages.rows()).toBe(rowsBefore)
+      expect(mounted.pages.rows().map(({ id }) => id)).toEqual(['a1', 'a2', 'a3'])
+      expect(pageInputSerializations).toBe(0)
+      expect(baseInputCalls).toBe(1)
+    } finally {
+      JSON.stringify = originalStringify
+      mounted.dispose()
+      mounted.queryClient.clear()
+    }
+  })
+
+  test('row projection appends new pages incrementally and rebuilds on edits', async () => {
+    const firstPage = [agent('a1'), agent('a2')]
+    const secondPage = [agent('a2'), agent('a3')]
+    const seed = [firstPage, secondPage]
+    const { client, calls } = pagedDirectoryClient(seed)
+    const mounted = mountPages(client)
+    try {
+      await tick()
+      await tick()
+      const firstRows = mounted.pages.rows()
+      expect(firstRows.map(({ id }) => id)).toEqual(['a1', 'a2'])
+
+      mounted.pages.loadMore()
+      await settleUntil(() => mounted.pages.rows().length === 3 && !mounted.pages.isFetching())
+      const fullRows = mounted.pages.rows()
+      expect(fullRows).not.toBe(firstRows)
+      expect(fullRows.map(({ id }) => id)).toEqual(['a1', 'a2', 'a3'])
+
+      // Unchanged refresh reuses the projected array instead of rebuilding it.
+      mounted.pages.refresh()
+      await settleUntil(() => calls.length === 4 && !mounted.pages.isFetching())
+      await tick()
+      expect(mounted.pages.rows()).toBe(fullRows)
+
+      // Editing a loaded page changes the unique-id set, so the projection
+      // rebuilds from the edited pages in page order.
+      seed[0] = [agent('a2')]
+      mounted.pages.refresh()
+      await settleUntil(() => calls.length === 6 && !mounted.pages.isFetching())
+      await tick()
+      expect(mounted.pages.rows().map(({ id }) => id)).toEqual(['a2', 'a3'])
+
+      seed[1] = [agent('a1'), agent('a3')]
+      mounted.pages.refresh()
+      await settleUntil(() => calls.length === 8 && !mounted.pages.isFetching())
+      await tick()
+      expect(mounted.pages.rows().map(({ id }) => id)).toEqual(['a2', 'a1', 'a3'])
+    } finally {
+      mounted.dispose()
+      mounted.queryClient.clear()
+    }
+  })
 }
 
 test('an empty supplemental list claims no results only after every page was read', () => {

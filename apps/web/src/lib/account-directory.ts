@@ -50,7 +50,31 @@ export function accountWorkspaceLabel(
   workspaces: readonly WorkspaceSummary[],
   workspaceId: string
 ): string {
-  return workspaces.find(({ id }) => id === workspaceId)?.name ?? 'Unavailable workspace'
+  for (const workspace of workspaces) {
+    if (workspace.id === workspaceId) return workspace.name
+  }
+  return 'Unavailable workspace'
+}
+
+/** A workspace-id to visible-label lookup built once for a list of rows. */
+export type AccountWorkspaceLabelLookup = (workspaceId: string) => string
+
+/**
+ * Builds the row label lookup from the currently visible workspaces. The map
+ * is intentionally caller-scoped and never cached across calls: authorization
+ * can shrink the visible workspace list, and a stale lookup would keep
+ * resolving a revoked name. Build a new lookup whenever `workspaces` changes.
+ * The first entry wins for a duplicate id, matching `accountWorkspaceLabel`.
+ */
+export function createAccountWorkspaceLabelLookup(
+  workspaces: readonly WorkspaceSummary[]
+): AccountWorkspaceLabelLookup {
+  const labels = new Map<string, string>()
+  for (const workspace of workspaces) {
+    const id = workspace.id
+    if (!labels.has(id)) labels.set(id, workspace.name)
+  }
+  return (workspaceId) => labels.get(workspaceId) ?? 'Unavailable workspace'
 }
 
 /**
@@ -108,13 +132,13 @@ export function inboxEntryLabel(
   entry: AccountConversationInboxEntry,
   workspaceName: string
 ): string {
-  const unread = inboxUnreadModel(entry)
+  const unreadCount = entry.topLevelUnreadCount + entry.threadUnreadCount
+  const mentions = entry.unreadMentions
   const parts = [entry.title]
   if (entry.lifecycleState !== 'active') parts.push('archived')
-  if (unread.mentions > 0)
-    parts.push(`${unread.mentions} ${unread.mentions === 1 ? 'mention' : 'mentions'}`)
-  if (unread.count > 0) parts.push(`${unread.count} unread`)
-  else if (unread.unread) parts.push('unread')
+  if (mentions > 0) parts.push(`${mentions} ${mentions === 1 ? 'mention' : 'mentions'}`)
+  if (unreadCount > 0) parts.push(`${unreadCount} unread`)
+  else if (entry.unread) parts.push('unread')
   parts.push(`in ${workspaceName}`)
   return parts.join(', ')
 }
@@ -125,10 +149,43 @@ export type DirectoryAgentStatus = Readonly<{
   detail: string
 }>
 
-function agentProfileNotice(state: AccountDirectoryAgent['profile']['state']): string {
-  if (state === 'available') return 'The selected profile version is configured.'
-  if (state === 'unavailable') return 'Couldn’t check your profile. Refresh to retry.'
-  return `This profile version is ${state}. Choose an approved, compatible version in the Agent's workspace.`
+const DIRECTORY_STATUS_ARCHIVED: DirectoryAgentStatus = {
+  label: 'Archived',
+  tone: 'neutral',
+  detail: 'Archived Agent.',
+}
+const DIRECTORY_STATUS_CONFIGURATION_ERROR: DirectoryAgentStatus = {
+  label: 'Needs configuration',
+  tone: 'warning',
+  detail: 'Review configuration.',
+}
+const PROFILE_VERSION_DETAIL_SUFFIX =
+  " Choose an approved, compatible version in the Agent's workspace."
+function profileVersionStatus(state: string): DirectoryAgentStatus {
+  return {
+    label: 'Needs configuration',
+    tone: 'warning',
+    detail: `This profile version is ${state}.${PROFILE_VERSION_DETAIL_SUFFIX}`,
+  }
+}
+const DIRECTORY_STATUS_BY_PROFILE_STATE: Readonly<
+  Record<AccountDirectoryAgent['profile']['state'], DirectoryAgentStatus>
+> = {
+  available: {
+    label: 'Configured',
+    tone: 'success',
+    detail: 'The selected profile version is configured.',
+  },
+  unavailable: {
+    label: 'Needs configuration',
+    tone: 'warning',
+    detail: 'Couldn’t check your profile. Refresh to retry.',
+  },
+  deprecated: profileVersionStatus('deprecated'),
+  missing: profileVersionStatus('missing'),
+  revoked: profileVersionStatus('revoked'),
+  incompatible: profileVersionStatus('incompatible'),
+  unapproved: profileVersionStatus('unapproved'),
 }
 
 /**
@@ -137,21 +194,10 @@ function agentProfileNotice(state: AccountDirectoryAgent['profile']['state']): s
  * Runtime availability is never inferred.
  */
 export function directoryAgentStatus(agent: AccountDirectoryAgent): DirectoryAgentStatus {
-  if (agent.lifecycleState === 'archived')
-    return { label: 'Archived', tone: 'neutral', detail: 'Archived Agent.' }
-  if (agent.lifecycleState === 'configuration_error')
-    return { label: 'Needs configuration', tone: 'warning', detail: 'Review configuration.' }
-  if (agent.profile.state === 'available')
-    return {
-      label: 'Configured',
-      tone: 'success',
-      detail: agentProfileNotice(agent.profile.state),
-    }
-  return {
-    label: 'Needs configuration',
-    tone: 'warning',
-    detail: agentProfileNotice(agent.profile.state),
-  }
+  if (agent.lifecycleState === 'archived') return DIRECTORY_STATUS_ARCHIVED
+  if (agent.lifecycleState === 'configuration_error') return DIRECTORY_STATUS_CONFIGURATION_ERROR
+  const status = DIRECTORY_STATUS_BY_PROFILE_STATE[agent.profile.state]
+  return status ?? profileVersionStatus(agent.profile.state)
 }
 
 /** Non-leaking copy for a failed account-wide page request. */
@@ -165,6 +211,23 @@ export function directoryErrorCopy(error: unknown): string {
   if (typeof navigator !== 'undefined' && !navigator.onLine)
     return 'Offline. Retry when you’re back online.'
   return 'Couldn’t load this. Nothing changed.'
+}
+
+/** Equality for the walk's constant fields, ignoring the per-page cursor. */
+function samePageInputFields(
+  left: AccountDirectoryPageInput,
+  right: AccountDirectoryPageInput
+): boolean {
+  return (
+    left.q === right.q &&
+    left.includeArchived === right.includeArchived &&
+    left.limit === right.limit
+  )
+}
+
+/** Value equality for the full page input; never serializes to JSON. */
+function samePageInput(left: AccountDirectoryPageInput, right: AccountDirectoryPageInput): boolean {
+  return left.after === right.after && samePageInputFields(left, right)
 }
 
 type PageOptions<Page> = {
@@ -209,7 +272,8 @@ export type AccountListPages<Row> = Readonly<{
  * are scoped to the search that produced them; changing it starts a NEW walk
  * from the first page, so rows from the previous term can never sit under the
  * new one, and load-more can never continue a cursor minted under another
- * term. The comparison is by value (serialized), not by object identity.
+ * term. The comparison is by the documented field values, not object identity
+ * or JSON key order.
  */
 function createAccountPages<
   Row extends Readonly<{ id: string }>,
@@ -221,9 +285,10 @@ function createAccountPages<
   rowsOf: (page: Page) => readonly Row[],
   queryClient: QueryClient
 ): AccountListPages<Row> {
-  const [pageInputs, setPageInputs] = createSignal<readonly AccountDirectoryPageInput[]>([
-    baseInput(),
-  ])
+  // The base input, changing only when its content does (a search term retyped to the same
+  // value is no new walk). Compared by known field values, not JSON serialization.
+  const base = createMemo(baseInput, { equals: samePageInput })
+  const [pageInputs, setPageInputs] = createSignal<readonly AccountDirectoryPageInput[]>([base()])
   // An account change (or any cache clear) removes the account-scoped page
   // entries while this surface still observes them. A removed query keeps
   // feeding its observer the pre-clear rows, and a refresh — which
@@ -236,15 +301,10 @@ function createAccountPages<
   const unsubscribeCache = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== 'removed') return
     if (event.query.queryKey[0] === keyPrefix[0] && event.query.queryKey[1] === keyPrefix[1]) {
-      setPageInputs([baseInput()])
+      setPageInputs([base()])
     }
   })
   onCleanup(unsubscribeCache)
-  // The base input, changing only when its content does (a search term retyped to the same
-  // value is no new walk).
-  const base = createMemo(baseInput, {
-    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
-  })
   // `defer` alone skips the mount run — Solid passes `previous === undefined`
   // on the FIRST change too, so guarding on it would swallow the very first
   // restart (the search term's initial typing) instead of only the mount.
@@ -269,13 +329,20 @@ function createAccountPages<
   // a replacement page is loading, then continue the walk from its refreshed
   // cursor. If a refreshed predecessor has no next cursor, the walk is truly
   // exhausted and its now-unreachable suffix is removed.
+  //
+  // Only changed successor objects are allocated: an unchanged refresh reads
+  // the settled boundaries and returns nothing, so the page-input walk keeps
+  // its existing object graph instead of copying every input.
   createEffect(
     (): AccountDirectoryPageInput[] | undefined => {
       const inputs = pageInputs()
-      if (inputs.length < 2 || JSON.stringify(inputs[0]) !== JSON.stringify(baseInput()))
-        return undefined
+      if (inputs.length < 2) return undefined
+      const currentBase = base()
+      if (inputs[0] !== currentBase && !samePageInput(inputs[0]!, currentBase)) return undefined
+      const baseQ = currentBase.q
+      const baseIncludeArchived = currentBase.includeArchived
+      const baseLimit = currentBase.limit
 
-      const nextInputs: AccountDirectoryPageInput[] = [inputs[0]!]
       for (let pageIndex = 0; pageIndex < inputs.length - 1; pageIndex += 1) {
         const predecessor = queries[pageIndex]
         // A pending, refetching, or failed page has no authoritative refreshed
@@ -283,46 +350,103 @@ function createAccountPages<
         // including an old exhausted cursor, so retain loaded depth until the
         // fresh response settles and rebuild from that result.
         if (!predecessor || predecessor.isFetching || !predecessor.isSuccess || !predecessor.data) {
-          nextInputs.push(...inputs.slice(pageIndex + 1))
-          break
+          return undefined
         }
 
         const cursor = predecessor.data.nextCursor
-        if (!cursor) break
+        if (!cursor) return inputs.slice(0, pageIndex + 1)
 
-        const successor = { ...baseInput(), after: cursor }
-        nextInputs.push(successor)
-        if (JSON.stringify(successor) !== JSON.stringify(inputs[pageIndex + 1])) {
-          // This page is now keyed to the refreshed boundary. Keep the later
-          // inputs mounted at their current depth; each will be rebuilt after its
-          // newly keyed predecessor returns.
-          nextInputs.push(...inputs.slice(pageIndex + 2))
-          break
-        }
+        const current = inputs[pageIndex + 1]!
+        if (
+          current.after === cursor &&
+          current.q === baseQ &&
+          current.includeArchived === baseIncludeArchived &&
+          current.limit === baseLimit
+        )
+          continue
+
+        // This page is now keyed to the refreshed boundary. Keep the later
+        // inputs mounted at their current depth; each will be rebuilt after its
+        // newly keyed predecessor returns.
+        return [
+          ...inputs.slice(0, pageIndex + 1),
+          { ...currentBase, after: cursor },
+          ...inputs.slice(pageIndex + 2),
+        ]
       }
-
-      if (
-        nextInputs.length !== inputs.length ||
-        nextInputs.some((input, index) => JSON.stringify(input) !== JSON.stringify(inputs[index]))
-      )
-        return nextInputs
       return undefined
     },
     (nextInputs) => {
       if (nextInputs) setPageInputs(nextInputs)
     }
   )
+  // Rows are projected incrementally across the loaded pages: unchanged
+  // refreshes keep the previous array and its id set, while appending a page
+  // only visits that page's rows instead of re-deduplicating the whole walk.
+  let rowsSnapshot:
+    | {
+        entries: readonly (readonly Row[] | null)[]
+        rows: readonly Row[]
+        seen: Set<string>
+      }
+    | undefined
   const rows = createMemo<readonly Row[]>(() => {
+    const entries: (readonly Row[] | null)[] = []
+    for (const query of queries) {
+      entries.push(query && query.isSuccess && query.data ? rowsOf(query.data) : null)
+    }
+    const previous = rowsSnapshot
+    if (previous) {
+      const commonLength = Math.min(previous.entries.length, entries.length)
+      let firstDifference = 0
+      while (
+        firstDifference < commonLength &&
+        previous.entries[firstDifference] === entries[firstDifference]
+      ) {
+        firstDifference += 1
+      }
+      if (firstDifference === previous.entries.length && firstDifference === entries.length) {
+        return previous.rows
+      }
+      // A page appended (or filled in after pending) only adds rows after an
+      // unchanged prefix. Reuse the previous rows and id set when every
+      // dropped/replaced previous slot was pending and therefore held no rows.
+      let prefixOnlyAdds = true
+      for (let index = firstDifference; index < previous.entries.length; index += 1) {
+        if (previous.entries[index] !== null) {
+          prefixOnlyAdds = false
+          break
+        }
+      }
+      if (prefixOnlyAdds) {
+        const seen = previous.seen
+        let additions: Row[] | undefined
+        for (let index = firstDifference; index < entries.length; index += 1) {
+          const pageRows = entries[index]
+          if (!pageRows) continue
+          for (const row of pageRows) {
+            if (seen.has(row.id)) continue
+            seen.add(row.id)
+            if (!additions) additions = []
+            additions.push(row)
+          }
+        }
+        const nextRows = additions ? [...previous.rows, ...additions] : previous.rows
+        rowsSnapshot = { entries, rows: nextRows, seen }
+        return nextRows
+      }
+    }
     const seen = new Set<string>()
     const collected: Row[] = []
-    for (const query of queries) {
-      if (!query.isSuccess || !query.data) continue
-      for (const row of rowsOf(query.data)) {
+    for (const pageRows of entries) {
+      if (!pageRows) continue
+      for (const row of pageRows) {
         if (seen.has(row.id)) continue
         seen.add(row.id)
         collected.push(row)
       }
     }
+    rowsSnapshot = { entries, rows: collected, seen }
     return collected
   })
   const lastQuery = createMemo(() => queries[queries.length - 1])
@@ -357,7 +481,7 @@ function createAccountPages<
       setPageInputs((inputs) =>
         inputs.some((input) => input.after === cursor)
           ? inputs
-          : [...inputs, { ...baseInput(), after: cursor }]
+          : [...inputs, { ...base(), after: cursor }]
       )
     },
     refresh: () => {
@@ -443,6 +567,8 @@ export function clearAccountScopedCache(queryClient: QueryClient): void {
  * exactly the QueryClient's lifetime: a fresh client starts unowned.
  */
 const PRINCIPAL_IDENTITY_OWNER_KEY = ['principal-identity', 'owner', 2] as const
+/** Clients whose immortally-owned marker defaults are already installed. */
+const identityOwnerDefaultsInstalled = new WeakSet<QueryClient>()
 
 type PrincipalIdentityOwner =
   | Readonly<{ kind: 'anonymous' }>
@@ -476,8 +602,9 @@ function reconcilePrincipalCacheOwner(
   onIdentityChanged?: () => void
 ): void {
   const owner = queryClient.getQueryData<PrincipalIdentityOwner>(PRINCIPAL_IDENTITY_OWNER_KEY)
+  if (owner !== undefined && samePrincipalIdentity(owner, identity)) return
   queryClient.setQueryData(PRINCIPAL_IDENTITY_OWNER_KEY, identity)
-  if (owner !== undefined && !samePrincipalIdentity(owner, identity)) {
+  if (owner !== undefined) {
     clearPrincipalScopedQueryData(queryClient)
     onIdentityChanged?.()
   }
@@ -508,7 +635,10 @@ export function watchAccountIdentity(
   // QueryClient-lifetime ownership: the marker must outlive every entry-GC
   // sweep for as long as the client itself lives. Installed (idempotently)
   // on every mount so clients built before this guard ever ran are covered.
-  queryClient.setQueryDefaults(PRINCIPAL_IDENTITY_OWNER_KEY, { gcTime: Infinity })
+  if (!identityOwnerDefaultsInstalled.has(queryClient)) {
+    queryClient.setQueryDefaults(PRINCIPAL_IDENTITY_OWNER_KEY, { gcTime: Infinity })
+    identityOwnerDefaultsInstalled.add(queryClient)
+  }
   // The mount's own reading, reconciled at once; the effect below follows every later change.
   let previous = principalIdentityOwner(untrack(principalId))
   reconcilePrincipalCacheOwner(queryClient, previous)

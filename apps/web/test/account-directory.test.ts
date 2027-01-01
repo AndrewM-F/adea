@@ -22,6 +22,8 @@ import {
   accountWorkspaceLabel,
   clearAccountScopedCache,
   conversationOpenPatch,
+  createAccountWorkspaceLabelLookup,
+  type DirectoryAgentStatus,
   directoryAgentStatus,
   directoryErrorCopy,
   inboxEntryLabel,
@@ -96,12 +98,59 @@ if (isServer) {
 } else {
   describe('row models', () => {
     test('workspace labels stay neutral for unknown or revoked ids', () => {
-      const workspaces = [{ id: 'workspace-1', name: 'Studio' }] as readonly WorkspaceSummary[]
+      const workspaces = [
+        { id: 'workspace-1', name: 'Studio' },
+      ] as unknown as readonly WorkspaceSummary[]
       expect(accountWorkspaceLabel(workspaces, 'workspace-1')).toBe('Studio')
       expect(accountWorkspaceLabel([], 'workspace-revoked')).toBe('Unavailable workspace')
       // A deleted workspace among still-visible ones never resolves to another
       // workspace's name: the lookup is by id and falls back to the placeholder.
       expect(accountWorkspaceLabel(workspaces, 'workspace-deleted')).toBe('Unavailable workspace')
+    })
+
+    test('workspace lookup scans once, keeps first duplicate, and rebuilds on revocation', () => {
+      let idReads = 0
+      const workspaces = [
+        {
+          get id() {
+            idReads += 1
+            return 'workspace-1'
+          },
+          name: 'Studio',
+        },
+        {
+          get id() {
+            idReads += 1
+            return 'workspace-1'
+          },
+          name: 'Duplicate',
+        },
+        {
+          get id() {
+            idReads += 1
+            return 'workspace-2'
+          },
+          name: '',
+        },
+      ] as unknown as readonly WorkspaceSummary[]
+      const lookup = createAccountWorkspaceLabelLookup(workspaces)
+      expect(idReads).toBe(3)
+      idReads = 0
+      expect(lookup('workspace-1')).toBe('Studio')
+      expect(lookup('workspace-2')).toBe('')
+      expect(lookup('workspace-revoked')).toBe('Unavailable workspace')
+      // Repeated row lookups never scan the workspace list or rebuild the map.
+      expect(idReads).toBe(0)
+      for (const id of ['workspace-1', 'workspace-2', 'workspace-revoked'])
+        expect(lookup(id)).toBe(accountWorkspaceLabel(workspaces, id))
+
+      // A shrunk visible list gets a fresh lookup: revoked ids keep the neutral
+      // placeholder instead of leaking the name from a stale map.
+      const afterRevocation = createAccountWorkspaceLabelLookup(
+        workspaces.filter((workspace) => workspace.id !== 'workspace-1')
+      )
+      expect(afterRevocation('workspace-1')).toBe('Unavailable workspace')
+      expect(afterRevocation('workspace-2')).toBe('')
     })
 
     test('unread models sum top-level and thread counts without inventing unread', () => {
@@ -134,6 +183,79 @@ if (isServer) {
       expect(
         inboxEntryLabel(entry({ title: 'Standup', topLevelUnreadCount: 2, unread: true }), 'Studio')
       ).toBe('Standup, 2 unread, in Studio')
+      expect(
+        inboxEntryLabel(
+          entry({
+            title: 'Standup',
+            lifecycleState: 'archived',
+            threadUnreadCount: 1,
+            topLevelUnreadCount: 2,
+            unread: true,
+            unreadMentions: 2,
+          }),
+          'Studio'
+        )
+      ).toBe('Standup, archived, 2 mentions, 3 unread, in Studio')
+      expect(
+        inboxEntryLabel(entry({ title: 'Standup', unread: true, unreadMentions: 2 }), 'Studio')
+      ).toBe('Standup, 2 mentions, unread, in Studio')
+      expect(inboxEntryLabel(entry({ lifecycleState: 'archived' }), 'Studio')).toBe(
+        'Planner, archived, in Studio'
+      )
+    })
+
+    test('directory Agent status projections reuse constant statuses across all states', () => {
+      const lifecycleStates = ['active', 'archived', 'configuration_error', 'draft'] as const
+      const profileStates = [
+        'available',
+        'deprecated',
+        'missing',
+        'revoked',
+        'incompatible',
+        'unapproved',
+        'unavailable',
+      ] as const
+      const statuses = new Set<object>()
+      for (const lifecycleState of lifecycleStates) {
+        for (const profileState of profileStates) {
+          const status = directoryAgentStatus(
+            agent({
+              lifecycleState,
+              profile: { id: 'prf_1', state: profileState, version: '1', revision: 2 },
+            })
+          )
+          statuses.add(status)
+          const expected: DirectoryAgentStatus =
+            lifecycleState === 'archived'
+              ? { label: 'Archived', tone: 'neutral', detail: 'Archived Agent.' }
+              : lifecycleState === 'configuration_error'
+                ? {
+                    label: 'Needs configuration',
+                    tone: 'warning',
+                    detail: 'Review configuration.',
+                  }
+                : profileState === 'available'
+                  ? {
+                      label: 'Configured',
+                      tone: 'success',
+                      detail: 'The selected profile version is configured.',
+                    }
+                  : profileState === 'unavailable'
+                    ? {
+                        label: 'Needs configuration',
+                        tone: 'warning',
+                        detail: 'Couldn’t check your profile. Refresh to retry.',
+                      }
+                    : {
+                        label: 'Needs configuration',
+                        tone: 'warning',
+                        detail: `This profile version is ${profileState}. Choose an approved, compatible version in the Agent's workspace.`,
+                      }
+          expect(status).toEqual(expected)
+        }
+      }
+      // Two lifecycle constants plus one per profile state, not one object per row.
+      expect(statuses.size).toBe(2 + profileStates.length)
     })
 
     test('directory Agent status never infers runtime from existence', () => {
