@@ -364,6 +364,65 @@ describe('file-bytes-v1 bulk stream', () => {
     expect(readdirSync(fixtureRoot()).filter((name) => name.startsWith('.adea-tmp-'))).toEqual([])
   })
 
+  test('writeStream commits an empty replacement without an input frame', async () => {
+    const h = harness()
+    const target = join(fixtureRoot(), 'empty-save.bin')
+    writeFileSync(target, 'previous contents')
+    const reply = await h.execute(
+      h.makeCommand('dev.files.writeStream', {
+        worktreeId: WORKTREE_ID,
+        path: wsPath('empty-save.bin'),
+        expectedIdentity: await h.statIdentity('empty-save.bin'),
+        byteLength: '0',
+        contentSha256: createHash('sha256').digest('hex'),
+        eolPolicy: 'preserve',
+        direction: 'write',
+      })
+    )
+    const session = h.attach(expectGrantReply(reply, 'write'))
+    expect(readFileSync(target).length).toBe(0)
+    expect(session.closed?.code).toBe('normal')
+    expect(readdirSync(fixtureRoot()).filter((name) => name.startsWith('.adea-tmp-'))).toEqual([])
+  })
+
+  test('writeStream creates an empty file and its missing parent without an input frame', async () => {
+    const h = harness()
+    const target = join(fixtureRoot(), 'empty-new/empty.bin')
+    const reply = await h.execute(
+      h.makeCommand('dev.files.writeStream', {
+        worktreeId: WORKTREE_ID,
+        path: wsPath('empty-new/empty.bin'),
+        expectedIdentity: { mtimeNs: '0', size: '0' },
+        byteLength: '0',
+        contentSha256: createHash('sha256').digest('hex'),
+        eolPolicy: 'preserve',
+        direction: 'write',
+      })
+    )
+    const session = h.attach(expectGrantReply(reply, 'write'))
+    expect(readFileSync(target).length).toBe(0)
+    expect(session.closed?.code).toBe('normal')
+    expect(readdirSync(join(fixtureRoot(), 'empty-new'))).toEqual(['empty.bin'])
+  })
+
+  test('writeStream refuses an invalid empty digest without creating a destination folder', async () => {
+    const h = harness()
+    const reply = await h.execute(
+      h.makeCommand('dev.files.writeStream', {
+        worktreeId: WORKTREE_ID,
+        path: wsPath('empty-invalid/empty.bin'),
+        expectedIdentity: { mtimeNs: '0', size: '0' },
+        byteLength: '0',
+        contentSha256: '0'.repeat(64),
+        eolPolicy: 'preserve',
+        direction: 'write',
+      })
+    )
+    const session = h.attach(expectGrantReply(reply, 'write'))
+    expect(session.sent.find((frame) => frame.type === 'error')?.error.code).toBe('file_changed')
+    expect(existsSync(join(fixtureRoot(), 'empty-invalid'))).toBe(false)
+  })
+
   test('writeStream create-new replaces nothing and pins absence', async () => {
     const h = harness()
     const payload = new TextEncoder().encode('fresh bulk bytes\n')

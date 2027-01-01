@@ -2255,6 +2255,15 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
           )
         requireAttachableWorktree(record, grant.resource.generation)
         assertExpectedIdentity(record.absolute, record.expectedIdentity)
+        // A zero-byte transfer has no input frame to create the temporary file.
+        // Only materialize it after the digest, live scope and pinned identity checks.
+        if (record.declaredByteLength === 0n) {
+          mkdirSync(dirname(record.absolute), { recursive: true, mode: 0o755 })
+          fd = openSync(temp, 'wx', 0o600)
+          fsyncSync(fd)
+          closeSync(fd)
+          fd = undefined
+        }
         const existing = bigintLstat(record.absolute)
         const mode = existing ? Number(existing.mode & 0o777n) || 0o644 : 0o644
         chmodSync(temp, mode)
