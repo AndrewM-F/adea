@@ -158,9 +158,11 @@ describe('test suite boundaries', () => {
 
   test('exposes Code Foundry entry points for every test category', () => {
     expect(packageJson.scripts.test).toBe('bun run test:unit')
-    // CI caps how many suites run at once to the unit container's CPUs (ADEA_TEST_CONCURRENCY).
+    // CI caps how many suites run at once to the unit container's CPUs (ADEA_TEST_CONCURRENCY). The
+    // web bundle goes first, on its own, and orch:unit replays it: bundling beside the workspace-ui
+    // suite took more than the container's 4 GB and the suite was killed (adea job 19455858048).
     expect(packageJson.scripts['test:unit']).toBe(
-      'bun scripts/orchestration/run-with-defaults.ts ADEA_TEST_CONCURRENCY=4 -- vp run --concurrency-limit {ADEA_TEST_CONCURRENCY} orch:unit'
+      'vp run orch:web:build && bun scripts/orchestration/run-with-defaults.ts ADEA_TEST_CONCURRENCY=4 -- vp run --concurrency-limit {ADEA_TEST_CONCURRENCY} orch:unit'
     )
     expect(packageJson.scripts['test:integration']).toBe(
       'bun scripts/ci/integration-shard-entry.ts'
