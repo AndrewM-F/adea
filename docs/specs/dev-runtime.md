@@ -87,8 +87,6 @@ presented as terminal output.
 
 - `packages/types/src/dev-runtime.ts`: IDs, enums, request/response/event DTOs,
   versioned decoders; no UI or host imports.
-- `packages/data/src/dev-runtime.ts`: query keys, provider context, cache and
-  invalidation; no desktop imports.
 - `packages/dev-view/src/**`: Solid UI only, through `WorkspacePlatformServices`.
 - `apps/web/src/lib/desktop-dev-runtime.ts`: desktop provider adapter only.
 - `apps/desktop/shell/src/dev-runtime/**`: privileged host adapters behind M10.

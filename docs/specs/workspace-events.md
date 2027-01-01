@@ -533,7 +533,7 @@ cross-workspace status").
   touch `updated_at`. In-workspace read state (`listReadStateForUser`) reads
   it as `latestTopLevelSequence` and counts top-level unread messages only
   when it is past the read frontier, so both surfaces share one frontier.
-- **Client.** `accountSummary()` in `/api-client`; `useAccountSummaryQuery`
+- **Client.** `accountSummary()` in `/api-client`; `accountQueryOptions.summary`
   in `/data` polls every 60 seconds and on window focus, under
   `['account', 'summary']`, which a workspace switch keeps. The active stream's
   new and deleted messages, `channel` events, the reader's own read marks and

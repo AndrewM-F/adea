@@ -2,7 +2,6 @@ import type {
   AgentHqModelConnectionsClient,
   ApiModelDefaultsSetInput,
   ApiModelFundingBinding,
-  ApiModelFundingView,
 } from '@adea-ai/api-client/model-connections'
 import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
 import { onAttentionChange, pageIdle } from '@adea-ai/state/visible-interval'
@@ -162,22 +161,4 @@ export function useSetWorkspaceModelDefaultsMutation(
   return useMutation(() =>
     modelConnectionsMutationOptions.setDefaults(client, queryClient, workspaceId())
   )
-}
-
-/** Expired ready disclosures are never displayed as current payer authority. */
-export function currentModelFundingView(
-  value: ApiModelFundingView,
-  now = Date.now()
-): ApiModelFundingView {
-  if (value.state === 'blocked' || Date.parse(value.expiresAt) > now) return value
-  return {
-    schemaVersion: value.schemaVersion,
-    workspaceId: value.workspaceId,
-    executionId: value.executionId,
-    attemptId: value.attemptId,
-    selectionRef: value.selectionRef,
-    selectionRevision: value.selectionRevision,
-    state: 'blocked',
-    reasonCode: 'READINESS_UNAVAILABLE',
-  }
 }

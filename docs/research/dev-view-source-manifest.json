@@ -120,7 +120,6 @@
       "issue": 395,
       "destinations": [
         "packages/types/src/dev-runtime.ts",
-        "packages/data/src/dev-runtime.ts",
         "packages/state/src/index.ts",
         "packages/dev-view/package.json",
         "packages/dev-view/src/index.ts",

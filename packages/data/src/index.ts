@@ -68,7 +68,6 @@ export {
   workspaceEventStreamStatus,
   type WorkspaceEventStreamStatus,
 } from './event-stream-status'
-export * from './dev-runtime'
 export { keptData, settledConversationPage } from './conversation-audience'
 export * from './sharing'
 
@@ -2310,14 +2309,6 @@ export function useBoundMessageSend(
     return (input: Parameters<AgentHqApiClient['createMessage']>[2]) =>
       new MutationObserver(queryClient, options).mutate(input)
   }
-}
-/**
- * Unread counts for every workspace the user belongs to, for the sidebar's
- * collapsed-workspace chips. Only the active workspace has an event stream;
- * the others are kept current by polling and window focus.
- */
-export function useAccountSummaryQuery(client: AgentHqApiClient) {
-  return useQuery(() => accountQueryOptions.summary(client))
 }
 
 export function useReadStateQuery(

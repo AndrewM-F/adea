@@ -17,7 +17,6 @@ import {
   foldAddressedTurns,
   foldTurnIntoReplay,
   isLiveAddressedTurn,
-  isUnstartedAddressedTurn,
   replayAddressedTurns,
   type AddressedTurnReplay,
 } from '../../src/addressed-turns'
@@ -448,14 +447,11 @@ describe('turn predicates', () => {
     expect(statesOf(cancelled, responded)).toEqual(['cancelled'])
   })
 
-  test('live means claimed or dispatching; unstarted means claimed and never admitted', () => {
+  test('live means claimed or dispatching', () => {
     expect(isLiveAddressedTurn(turn({ state: 'claimed' }))).toBe(true)
     expect(isLiveAddressedTurn(turn({ state: 'dispatching' }))).toBe(true)
     for (const state of ['responded', 'superseded', 'cancelled'] as const)
       expect(isLiveAddressedTurn(turn({ state }))).toBe(false)
-    expect(isUnstartedAddressedTurn(turn({ state: 'claimed', dispatched: false }))).toBe(true)
-    expect(isUnstartedAddressedTurn(turn({ state: 'claimed', dispatched: true }))).toBe(false)
-    expect(isUnstartedAddressedTurn(turn({ state: 'dispatching', dispatched: true }))).toBe(false)
   })
 })
 
