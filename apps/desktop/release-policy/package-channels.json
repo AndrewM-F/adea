@@ -100,11 +100,7 @@
         "network": true,
         "sockets": ["x11", "wayland", "pulseaudio"],
         "devices": ["dri"],
-        "sessionTalkNames": [
-          "org.freedesktop.Notifications",
-          "org.freedesktop.secrets",
-          "org.kde.StatusNotifierWatcher"
-        ],
+        "sessionTalkNames": ["org.freedesktop.Notifications", "org.freedesktop.secrets"],
         "hostAccess": true
       }
     },

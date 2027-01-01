@@ -145,19 +145,19 @@
       "name": "Flatpak",
       "platform": "linux-x64",
       "track": "stable",
-      "state": "deferred",
+      "state": "staged",
       "asset": "Adea-{tag}-linux-x64.tar.zst",
-      "generator": "none",
-      "repository": "https://flathub.org/apps/dev.adea.desktop",
-      "keyFingerprint": null,
+      "generator": "linux-package-feeds",
+      "repository": "https://adea.dev/releases/flatpak/",
+      "keyFingerprint": "DCB961F7A39F5F13706C17E4ECDD460AC398F332",
       "setup": [],
-      "install": "flatpak install flathub dev.adea.desktop",
-      "upgrade": "flatpak update dev.adea.desktop",
-      "uninstall": "flatpak uninstall dev.adea.desktop",
+      "install": "flatpak install --user https://adea.dev/releases/flatpak/dev.adea.desktop.flatpakref",
+      "upgrade": "flatpak update --user dev.adea.desktop",
+      "uninstall": "flatpak uninstall --user dev.adea.desktop",
       "updates": "manager",
       "waitingOn": [
-        "qualification of the built package on supported desktop environments",
-        "Flathub submission and verified app id"
+        "the package checked on a real Linux desktop under Wayland",
+        "Fedora or Ubuntu install, update and removal from two Stable releases in the repository (scripts/release/flatpak-repository.sh)"
       ]
     },
     {

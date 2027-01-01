@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { MIRROR, pickArtifact } from './mirror-artifact.ts'
 import { hasPlanner, stage } from './package-channels.ts'
 import {
   extractStandalonePayload,
@@ -29,9 +30,7 @@ import {
   ARTIFACT_PREFIX,
   assetOf,
   main,
-  MIRROR,
   type Observed,
-  pickArtifact,
   previousTags,
   scoopReceipt,
   smokePassed,
@@ -151,7 +150,14 @@ test('only the newest unexpired artifact for exactly this tag on the mirror is f
       { ...row(7, ARTIFACT_PREFIX + tag, '2026-12-26T01:00:00Z'), workflow_run: undefined },
     ],
   }
-  expect(pickArtifact(listing, tag)).toEqual({ id: 2, url: url(2) })
+  expect(pickArtifact(listing, ARTIFACT_PREFIX + tag)).toEqual({ id: 2, url: url(2) })
+  const named = url(8).replace(MIRROR, 'AndrewM-F/adea')
+  expect(
+    pickArtifact(
+      { artifacts: [{ ...row(8, 'any', '2026-12-20T01:00:00Z'), archive_download_url: named }] },
+      'any'
+    )
+  ).toEqual({ id: 8, url: named })
   expect(pickArtifact({ artifacts: [] }, tag)).toBeUndefined()
   expect(pickArtifact(null, tag)).toBeUndefined()
 })

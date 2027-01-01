@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds Adea's Flatpak from a published release, to prove the recipe (adea#501). It publishes,
-# signs and uploads nothing: the Flatpak channel stays deferred in channel-rollout.json.
+# Builds Adea's Flatpak from a published release (adea#501). It publishes, signs and uploads nothing:
+# flatpak-repository.sh checks and signs the package on GitLab.
 #
 #   flatpak-package.sh <new-output-dir> [--feed <https base>] [--tag <tag>]
 #
@@ -8,11 +8,10 @@
 # against its release.json. The recipe is staged by the same code that stages it for a release.
 # flatpak-builder needs user namespaces, so .github/workflows/flatpak-package.yml runs it.
 #
-# It writes Adea-<tag>-linux-x64.flatpak, its .sha256, the staged recipe/ and build.log.
+# It writes Adea-<tag>-linux-x64.flatpak, its .sha256, tag.txt, the staged recipe/ and build.log.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-recipe="$root/apps/desktop/release-policy/flatpak"
 app=dev.adea.desktop
 say() { printf '%s\n' "$*"; }
 usage() { say 'usage: flatpak-package.sh <new-output-dir> [--feed <base>] [--tag <tag>]' >&2; exit 2; }
@@ -52,24 +51,17 @@ fi
 fetch "$tag/release.json" "$work/release.json"
 
 # The recipe names the archive by its public address, size and digest. flatpak-builder checks those.
-(cd "$root/apps/desktop" && bun -e '
-  import { stageFlatpakRecipe } from "@adea-ai/app-framework-release-tools"
-  const [manifest, target, recipe, base, tag, app] = process.argv.slice(1)
-  const release = await Bun.file(manifest).json()
-  if (release.tag !== tag) throw new Error("release.json does not describe " + tag)
-  const rows = release.assets.filter((asset) => asset.name === `Adea-${tag}-linux-x64.tar.zst`)
-  if (rows.length !== 1) throw new Error("the release has no linux-x64 archive")
-  const { name, size, sha256 } = rows[0]
-  await stageFlatpakRecipe(target, recipe, base, tag, { name, size, sha256 }, {}, app)
-' "$work/release.json" "$out/recipe" "$recipe" "$feed/" "$tag" "$app")
+bun "$root/scripts/release/flatpak-recipe.ts" stage "$work/release.json" "$out/recipe" "$feed/" "$tag"
 
 say "building the Flatpak of $tag"
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
+  --default-branch=stable \
   --repo="$work/repo" --state-dir="$work/state" "$work/build" "$out/recipe/$app.json" \
   > "$out/build.log" 2>&1 || { tail -n 40 "$out/build.log"; say 'refusing: flatpak-builder failed'; exit 1; }
 
 bundle="Adea-$tag-linux-x64.flatpak"
-flatpak build-bundle "$work/repo" "$out/$bundle" "$app"
-(cd "$out" && sha256sum "$bundle" > "$bundle.sha256")
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+  "$work/repo" "$out/$bundle" "$app" stable
+(cd "$out" && sha256sum "$bundle" > "$bundle.sha256" && printf '%s\n' "$tag" > tag.txt)
 say "built $bundle ($(stat -c %s "$out/$bundle") bytes); nothing was published"

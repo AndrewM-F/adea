@@ -321,7 +321,7 @@ test('stage generates the cask from the exact Stable release and reports every o
     pacman: 'skipped',
     aur: 'skipped',
     rpm: 'skipped',
-    flatpak: 'deferred',
+    flatpak: 'skipped',
     scoop: 'skipped',
   })
   expect(summary.channels.find((row) => row.id === 'scoop')?.reason).toBe(

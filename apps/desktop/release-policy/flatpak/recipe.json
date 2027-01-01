@@ -19,7 +19,6 @@
     "--talk-name=org.freedesktop.Flatpak",
     "--talk-name=org.freedesktop.Notifications",
     "--talk-name=org.freedesktop.secrets",
-    "--talk-name=org.kde.StatusNotifierWatcher",
     "--env=ADEA_LINUX_PACKAGE_FORMAT=flatpak"
   ],
   "buildCommands": [
@@ -33,7 +32,7 @@
     "install -Dm644 Adea/Resources/app/app-icons/violet.png /app/share/icons/hicolor/512x512/apps/{appId}.png"
   ],
   "appFiles": ["adea-flatpak", "adea-host-spawn.c", "dev.adea.desktop.desktop"],
-  "dependencyFiles": ["install-ayatana-libraries"],
+  "dependencyFiles": [],
   "dependencyModules": "modules.json",
   "metainfo": {
     "summary": "Desktop workspace for local coding agents",
