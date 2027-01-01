@@ -393,7 +393,7 @@ describe('session event journal', () => {
     expect(readFileSync(journalOf(dir), 'utf8')).toBe(upgraded.join('\n'))
   })
 
-  test('successive durable appends reuse one write handle across refreshes and reopen after a rewrite', async () => {
+  test('successive durable appends follow the platform handle policy across refreshes and rewrites', async () => {
     const dir = dataDir()
     const a = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
     const b = createSessionEventLog({
@@ -414,10 +414,11 @@ describe('session event journal', () => {
     let afterTail
     try {
       afterTail = a.append(input({ sourceEventId: 'a-3' }))!
-      // The tail refresh opened the file once to read b's line; the append itself reused the
-      // handle without another open or close.
-      expect(tailOpens).toHaveBeenCalledTimes(1)
-      expect(tailCloses).toHaveBeenCalledTimes(1)
+      // Reading b's line takes one open/close pair. Only Windows also opens and closes
+      // the durable append handle, so compaction by another journal can replace the file.
+      const filePairs = process.platform === 'win32' ? 2 : 1
+      expect(tailOpens).toHaveBeenCalledTimes(filePairs)
+      expect(tailCloses).toHaveBeenCalledTimes(filePairs)
       expect(tailSyncs).toHaveBeenCalledTimes(1)
     } finally {
       tailOpens.mockRestore()
@@ -522,8 +523,12 @@ describe('session event journal', () => {
         log.append(input())
         log.append(input())
       }
-      expect(opened.size).toBeGreaterThan(0)
-      for (let waited = 0; opened.size > 0 && waited < 4_000; waited += 50) await Bun.sleep(50)
+      if (process.platform === 'win32') {
+        expect(opened.size).toBe(0)
+      } else {
+        expect(opened.size).toBeGreaterThan(0)
+        for (let waited = 0; opened.size > 0 && waited < 4_000; waited += 50) await Bun.sleep(50)
+      }
       expect(opened.size).toBe(0)
     } finally {
       opens.mockRestore()
@@ -560,7 +565,7 @@ describe('session event journal', () => {
     expect(read.kind === 'reload' && read.lines.map(({ n }) => n)).toEqual([0, 1, 2])
   })
 
-  test('a durable append reuses its handle and compaction fsyncs and renames only after it returns', async () => {
+  test('durable appends follow the platform handle policy and compaction fsyncs and renames afterward', async () => {
     const dir = dataDir()
     const options = { dataDir: dir, scope: SCOPE_A, maxPerSession: 2, compactMinBytes: 0 }
     const log = createSessionEventLog(options)
@@ -573,8 +578,9 @@ describe('session event journal', () => {
     try {
       for (let index = 0; index < 6; index += 1)
         log.append(input({ sourceEventId: `event-${index}` }))
-      expect(opens).toHaveBeenCalledTimes(1)
-      expect(closes).not.toHaveBeenCalled()
+      const windows = process.platform === 'win32'
+      expect(opens).toHaveBeenCalledTimes(windows ? 6 : 1)
+      expect(closes).toHaveBeenCalledTimes(windows ? 6 : 0)
       expect(syncs).toHaveBeenCalledTimes(6)
       expect(fsyncs).not.toHaveBeenCalled()
       expect(renames).not.toHaveBeenCalled()
