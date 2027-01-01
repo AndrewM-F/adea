@@ -1425,149 +1425,29 @@ const RUNNER_VALUE_FLAGS: ReadonlySet<string> = new Set([
 /** Interpreters whose `-m <module>` names the program (`python -m visidata`). */
 const MODULE_RUNNERS: ReadonlySet<string> = new Set(['python', 'python3', 'py', 'pypy', 'pypy3'])
 
-/** JS `.` excludes these four line terminators. */
-function isLineTerminator(code: number): boolean {
-  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029
-}
-
-/** Lower case only when ASCII already has no upper-case and the text is ASCII. */
-function lowerProgramText(value: string): string {
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index)
-    if ((code >= 65 && code <= 90) || code >= 128) return value.toLowerCase()
-  }
-  return value
-}
-
-/** Whether the dot at `dot` starts a `.exe`, `.cmd`, `.bat`, `.ps1`, `.com`, `.sh`, `.py`, `.js` or `.mjs` suffix. */
-function hasProgramExtension(name: string, dot: number): boolean {
-  const size = name.length - dot - 1
-  if (size === 2) {
-    const a = name.charCodeAt(dot + 1)
-    const b = name.charCodeAt(dot + 2)
-    return (a === 115 && b === 104) || (a === 112 && b === 121) || (a === 106 && b === 115)
-  }
-  if (size === 3) {
-    const a = name.charCodeAt(dot + 1)
-    const b = name.charCodeAt(dot + 2)
-    const c = name.charCodeAt(dot + 3)
-    return (
-      (a === 101 && b === 120 && c === 101) ||
-      (a === 99 && b === 109 && c === 100) ||
-      (a === 98 && b === 97 && c === 116) ||
-      (a === 112 && b === 115 && c === 49) ||
-      (a === 99 && b === 111 && c === 109) ||
-      (a === 109 && b === 106 && c === 115)
-    )
-  }
-  return false
-}
-
-/** Strip the `[\d.]+` version tail of `python3.12`, `node22`; other names stay unchanged. */
-function stripInterpreterVersion(name: string): string {
-  let prefixLength = 0
-  switch (name.charCodeAt(0)) {
-    case 112:
-      if (name.startsWith('python')) prefixLength = 6
-      else if (name.startsWith('pypy')) prefixLength = 4
-      else if (name.startsWith('php')) prefixLength = 3
-      else if (name.startsWith('perl')) prefixLength = 4
-      break
-    case 110:
-      if (name.startsWith('node')) prefixLength = 4
-      break
-    case 114:
-      if (name.startsWith('ruby')) prefixLength = 4
-      break
-    case 108:
-      if (name.startsWith('lua')) prefixLength = 3
-      break
-  }
-  if (prefixLength === 0 || name.length === prefixLength) return name
-  for (let index = prefixLength; index < name.length; index++) {
-    const code = name.charCodeAt(index)
-    if (!((code >= 48 && code <= 57) || code === 46)) return name
-  }
-  return name.slice(0, prefixLength)
-}
-
 /** The bare name a word stands for: no folder, extension, version or registry prefix. */
 function programName(word: string): string {
-  let start = 0
-  for (let index = word.length - 1; index >= 0; index--) {
-    const code = word.charCodeAt(index)
-    if (code === 47 || code === 92) {
-      start = index + 1
-      break
-    }
-  }
-  const base = start > 0 ? word.slice(start) : word
-  let plain = base.length > 0
-  if (plain) {
-    for (let index = 0; index < base.length; index++) {
-      const code = base.charCodeAt(index)
-      if (
-        (code >= 97 && code <= 122) ||
-        (code >= 48 && code <= 57) ||
-        code === 95 ||
-        code === 45 ||
-        code === 43
-      )
-        continue
-      plain = false
-      break
-    }
-  }
-  if (plain) return stripInterpreterVersion(base)
-
-  let name = lowerProgramText(base)
-  const dot = name.lastIndexOf('.')
-  if (dot >= 0 && hasProgramExtension(name, dot)) name = name.slice(0, dot)
+  let name = word.split(/[\\/]/).pop() ?? ''
+  name = name.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1|com|sh|py|js|mjs)$/, '')
   // `npm:lazygit`, `jsr:@x/y`, `nixpkgs#btop`, `github:owner/repo#btop`
   const hash = name.lastIndexOf('#')
   if (hash >= 0) name = name.slice(hash + 1)
-  if (name.startsWith('npm:') || name.startsWith('jsr:')) name = name.slice(4)
-  else if (name.startsWith('pypi:')) name = name.slice(5)
+  name = name.replace(/^(?:npm|jsr|pypi):/, '')
   // `lazygit@0.44`, `posting==2.0`
-  const at = name.lastIndexOf('@')
-  if (at > 0 && !isLineTerminator(name.charCodeAt(at - 1))) name = name.slice(0, at)
-  let searchFrom = 0
-  for (let index = name.length - 1; index >= 0; index--) {
-    if (isLineTerminator(name.charCodeAt(index))) {
-      searchFrom = index + 1
-      break
-    }
-  }
-  for (let index = searchFrom; index < name.length - 1; index++) {
-    const code = name.charCodeAt(index)
-    if (
-      (code === 61 || code === 60 || code === 62 || code === 126 || code === 33) &&
-      name.charCodeAt(index + 1) === 61
-    ) {
-      name = name.slice(0, index)
-      break
-    }
-  }
+  name = name.replace(/(.)@[^@]*$/, '$1').replace(/[=<>~!]=.*$/, '')
   // `python3.12`, `node22` stay the interpreter.
-  return stripInterpreterVersion(name)
+  name = name.replace(/^(python|pypy|node|ruby|php|lua|perl)[\d.]+$/, '$1')
+  return name
 }
 
 /** A package spec (`@charmland/crush@latest`, `org.gnome.App`) to the app it installs. */
 function packageProgram(word: string): CliAgent | undefined {
-  const lowered = lowerProgramText(word)
-  const at = lowered.lastIndexOf('@')
-  const bare =
-    at > 0 && lowered.indexOf('/', at + 1) < 0 && !isLineTerminator(lowered.charCodeAt(at - 1))
-      ? lowered.slice(0, at)
-      : lowered
+  const bare = word.toLowerCase().replace(/(.)@[^/@]*$/, '$1')
   const scoped = bare.startsWith('@') ? bare.slice(bare.indexOf('/') + 1) : undefined
-  if (bare) {
-    if (Object.hasOwn(PACKAGES, bare)) return PACKAGES[bare]
-    if (Object.hasOwn(PROGRAMS, bare)) return PROGRAMS[bare]
-  }
-  if (scoped) {
-    if (Object.hasOwn(PACKAGES, scoped)) return PACKAGES[scoped]
-    if (Object.hasOwn(PROGRAMS, scoped)) return PROGRAMS[scoped]
+  for (const candidate of [bare, scoped]) {
+    if (!candidate) continue
+    if (Object.hasOwn(PACKAGES, candidate)) return PACKAGES[candidate]
+    if (Object.hasOwn(PROGRAMS, candidate)) return PROGRAMS[candidate]
   }
   return undefined
 }
@@ -1579,26 +1459,6 @@ export function programByName(name: string | undefined): CliAgent | undefined {
   return Object.hasOwn(PROGRAMS, bare) ? PROGRAMS[bare] : packageProgram(bare)
 }
 
-/** `VAR=value` words the shell accepts before a command. */
-function isEnvAssignment(word: string): boolean {
-  const first = word.charCodeAt(0)
-  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first === 95)) return false
-  for (let index = 1; index < word.length; index++) {
-    const code = word.charCodeAt(index)
-    if (code === 61) return true
-    if (
-      !(
-        (code >= 65 && code <= 90) ||
-        (code >= 97 && code <= 122) ||
-        (code >= 48 && code <= 57) ||
-        code === 95
-      )
-    )
-      return false
-  }
-  return false
-}
-
 /**
  * The TUI or CLI app a command line runs, for session tab tiles, pane titles and labels: through
  * wrappers (`sudo`, `env`, `timeout 5m`, `watch -n 1`), package runners (`npx`, `bunx`, `uvx`,
@@ -1608,39 +1468,20 @@ function isEnvAssignment(word: string): boolean {
  */
 export function detectTerminalProgram(line: string | undefined): CliAgent | undefined {
   if (!line) return undefined
-  return resolveCommandLine(line).program ?? undefined
-}
-
-interface CommandLineResolution {
-  readonly agent: CliAgent | null
-  readonly program: CliAgent | null
-}
-
-/** Bounded so a stream of distinct commands cannot grow memory without limit. */
-const COMMAND_LINE_CACHE_LIMIT = 512
-const commandLineCache = new Map<string, CommandLineResolution>()
-
-/** A command line's agent and catalog program, parsed once across pane updates. */
-function resolveCommandLine(line: string): CommandLineResolution {
-  const cached = commandLineCache.get(line)
-  if (cached !== undefined) return cached
-  const agent = detectCliAgent(line) ?? null
-  const program = agent ?? detectCommandProgram(line) ?? null
-  const resolution: CommandLineResolution = { agent, program }
-  if (commandLineCache.size >= COMMAND_LINE_CACHE_LIMIT) commandLineCache.clear()
-  commandLineCache.set(line, resolution)
-  return resolution
-}
-
-/** The catalog program of a command line once no CLI agent names it. */
-function detectCommandProgram(line: string): CliAgent | undefined {
+  const agent = detectCliAgent(line)
+  if (agent) return agent
   const words = commandWords(line.trim())
   // A runner whose program the catalog does not know (`deno run main.ts`) shows as itself.
   let runner: CliAgent | undefined
   let index = 0
   while (index < words.length) {
     const word = words[index]!
-    if (word === '' || word.charCodeAt(0) === 45 || isEnvAssignment(word)) {
+    if (
+      word === '' ||
+      word === '--' ||
+      /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) ||
+      word.startsWith('-')
+    ) {
       index++
       continue
     }
@@ -1651,17 +1492,13 @@ function detectCommandProgram(line: string): CliAgent | undefined {
     }
     if (MODULE_RUNNERS.has(name) && words[index + 1] === '-m' && words[index + 2])
       return programByName(words[index + 2]) ?? PROGRAMS[name]
+    const subcommand = words[index + 1]?.toLowerCase()
     const subcommands = Object.hasOwn(SUBCOMMAND_PROGRAMS, name)
       ? SUBCOMMAND_PROGRAMS[name]
       : undefined
+    if (subcommands && subcommand && Object.hasOwn(subcommands, subcommand))
+      return subcommands[subcommand]
     const runs = Object.hasOwn(RUNNER_SUBCOMMANDS, name) ? RUNNER_SUBCOMMANDS[name] : undefined
-    const nextWord = words[index + 1]
-    const subcommand =
-      (subcommands || runs) && nextWord !== undefined ? nextWord.toLowerCase() : undefined
-    if (subcommands && subcommand && Object.hasOwn(subcommands, subcommand)) {
-      const named = subcommands[subcommand]
-      if (named) return named
-    }
     if (runs && subcommand && runs.includes(subcommand)) {
       const next = afterRunner(words, index + 2, name, subcommand)
       if (next === undefined) return programByName(name)
@@ -1669,8 +1506,7 @@ function detectCommandProgram(line: string): CliAgent | undefined {
       index = next
       continue
     }
-    const known = Object.hasOwn(PROGRAMS, name) ? PROGRAMS[name] : packageProgram(name)
-    return known ?? (name === word ? undefined : packageProgram(word)) ?? runner
+    return programByName(word) ?? packageProgram(word) ?? runner
   }
   return runner
 }
@@ -1683,11 +1519,11 @@ function afterWrapper(words: readonly string[], at: number, wrapper: string): nu
   while (index < words.length) {
     const word = words[index]!
     if (word === '--') return index + 1
-    if (word.charCodeAt(0) === 45) {
+    if (word.startsWith('-')) {
       index += values?.has(word) ? 2 : 1
       continue
     }
-    if (isEnvAssignment(word)) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
       index++
       continue
     }
@@ -1722,7 +1558,7 @@ function afterRunner(
   while (index < words.length) {
     const word = words[index]!
     if (word === '--') return index + 1
-    if (word.charCodeAt(0) === 45) {
+    if (word.startsWith('-')) {
       index += RUNNER_VALUE_FLAGS.has(word) && !word.includes('=') ? 2 : 1
       continue
     }
@@ -1796,15 +1632,15 @@ export function terminalProgram(input: {
   command?: string | undefined
   foreground?: string | undefined
 }): CliAgent | undefined {
-  const command = input.command
-  const resolution = command ? resolveCommandLine(command) : undefined
-  const fromCommand = resolution?.program ?? undefined
+  const fromCommand = detectTerminalProgram(input.command)
   const foreground = input.foreground ? programName(input.foreground) : undefined
   if (!foreground) return fromCommand
   // A host with no command line of its own (a Sandbox pane at its guest prompt) shows as itself.
-  if (HOSTS.has(foreground)) return fromCommand ?? (command ? undefined : programByName(foreground))
+  if (HOSTS.has(foreground))
+    return fromCommand ?? (input.command ? undefined : programByName(foreground))
   // An agent the command line named stays named for its toolbar's sake.
-  if (resolution?.agent) return resolution.agent
+  const commandAgent = input.command ? detectCliAgent(input.command) : undefined
+  if (commandAgent) return commandAgent
   // An agent in the foreground the command line did not name (an alias, a launcher's own process).
   const fromForeground = programByName(foreground) ?? cliAgentOfProcess(foreground)
   return fromForeground ?? fromCommand

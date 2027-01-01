@@ -22,7 +22,6 @@ import {
   accountWorkspaceLabel,
   clearAccountScopedCache,
   conversationOpenPatch,
-  createAccountWorkspaceLabelLookup,
   type DirectoryAgentStatus,
   directoryAgentStatus,
   directoryErrorCopy,
@@ -108,49 +107,17 @@ if (isServer) {
       expect(accountWorkspaceLabel(workspaces, 'workspace-deleted')).toBe('Unavailable workspace')
     })
 
-    test('workspace lookup scans once, keeps first duplicate, and rebuilds on revocation', () => {
-      let idReads = 0
+    test('a workspace label takes the first of a repeated id, and a revoked one names nothing', () => {
       const workspaces = [
-        {
-          get id() {
-            idReads += 1
-            return 'workspace-1'
-          },
-          name: 'Studio',
-        },
-        {
-          get id() {
-            idReads += 1
-            return 'workspace-1'
-          },
-          name: 'Duplicate',
-        },
-        {
-          get id() {
-            idReads += 1
-            return 'workspace-2'
-          },
-          name: '',
-        },
+        { id: 'workspace-1', name: 'Studio' },
+        { id: 'workspace-1', name: 'Duplicate' },
+        { id: 'workspace-2', name: '' },
       ] as unknown as readonly WorkspaceSummary[]
-      const lookup = createAccountWorkspaceLabelLookup(workspaces)
-      expect(idReads).toBe(3)
-      idReads = 0
-      expect(lookup('workspace-1')).toBe('Studio')
-      expect(lookup('workspace-2')).toBe('')
-      expect(lookup('workspace-revoked')).toBe('Unavailable workspace')
-      // Repeated row lookups never scan the workspace list or rebuild the map.
-      expect(idReads).toBe(0)
-      for (const id of ['workspace-1', 'workspace-2', 'workspace-revoked'])
-        expect(lookup(id)).toBe(accountWorkspaceLabel(workspaces, id))
-
-      // A shrunk visible list gets a fresh lookup: revoked ids keep the neutral
-      // placeholder instead of leaking the name from a stale map.
-      const afterRevocation = createAccountWorkspaceLabelLookup(
-        workspaces.filter((workspace) => workspace.id !== 'workspace-1')
+      expect(accountWorkspaceLabel(workspaces, 'workspace-1')).toBe('Studio')
+      expect(accountWorkspaceLabel(workspaces, 'workspace-2')).toBe('')
+      expect(accountWorkspaceLabel(workspaces.slice(2), 'workspace-1')).toBe(
+        'Unavailable workspace'
       )
-      expect(afterRevocation('workspace-1')).toBe('Unavailable workspace')
-      expect(afterRevocation('workspace-2')).toBe('')
     })
 
     test('unread models sum top-level and thread counts without inventing unread', () => {

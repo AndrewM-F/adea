@@ -35,24 +35,6 @@ const LIST_PAGES = 20
 /** A read older than this is labelled stale. */
 export const STALE_AFTER_MS = 60_000
 
-// The retryable module loaders share one import per module across peer requests and reads.
-function lazyModule<T>(load: () => Promise<T>): () => Promise<T> {
-  let loaded: Promise<T> | undefined
-  return () => {
-    if (!loaded) {
-      const pending = load()
-      loaded = pending
-      pending.catch(() => {
-        if (loaded === pending) loaded = undefined
-      })
-    }
-    return loaded
-  }
-}
-
-const peerDevAnswerModule = lazyModule(() => import('@adea-ai/types/peer-dev-answer'))
-const peerDevModule = lazyModule(() => import('@adea-ai/types/peer-dev'))
-
 /** What a session needs from the person: its harness asked the machine, or its terminal program said so. */
 type RemoteDevNeed = 'permission' | 'question' | 'auth' | 'blocked'
 
@@ -99,33 +81,6 @@ export type RemoteDevWorkspace = Readonly<{
   machines: readonly RemoteDevMachine[]
 }>
 
-// The input fields remoteDevSessions reads, kept so an unchanged refresh reuses its rows.
-type SessionProjectionInput = Readonly<{
-  id: string
-  archived: LocalRuntimeSession['archived']
-  terminalId: LocalRuntimeSession['terminalId']
-  worktreeId: LocalRuntimeSession['worktreeId']
-  branch: LocalRuntimeSession['branch']
-  displayName: LocalRuntimeSession['displayName']
-  projectId: LocalRuntimeSession['projectId']
-  repoId: LocalRuntimeSession['repoId']
-  generation: LocalRuntimeSession['generation']
-  lifecycle: LocalRuntimeSession['lifecycle']
-}>
-
-type WaitingProjectionInput = Readonly<{
-  runtimeSessionId: string
-  hasApproval: boolean
-  approvalPrompt: string | undefined
-  hasQuestion: boolean
-  questionPrompt: string | undefined
-}>
-
-type ProjectionInputs = Readonly<{
-  sessions: readonly SessionProjectionInput[]
-  waiting: readonly WaitingProjectionInput[]
-}>
-
 /** The last sessions each machine answered with, so an offline machine still shows what it had. */
 const lastRead = new Map<
   string,
@@ -134,129 +89,8 @@ const lastRead = new Map<
     sessions: readonly RemoteDevSession[]
     terminals: readonly TerminalRecord[]
     worktrees: readonly Worktree[]
-    inputs: ProjectionInputs
   }>
 >()
-
-function projectionInputs(
-  sessions: readonly LocalRuntimeSession[],
-  waiting: readonly WaitingRun[]
-): ProjectionInputs {
-  const sessionInputs: SessionProjectionInput[] = []
-  const sessionCount = sessions.length
-  for (let index = 0; index < sessionCount; index += 1) {
-    const session = sessions[index]!
-    sessionInputs.push({
-      id: session.id,
-      archived: session.archived,
-      terminalId: session.terminalId,
-      worktreeId: session.worktreeId,
-      branch: session.branch,
-      displayName: session.displayName,
-      projectId: session.projectId,
-      repoId: session.repoId,
-      generation: session.generation,
-      lifecycle: session.lifecycle,
-    })
-  }
-  const waitingInputs: WaitingProjectionInput[] = []
-  const waitingCount = waiting.length
-  for (let index = 0; index < waitingCount; index += 1) {
-    const { runtimeSessionId, pendingApprovals, pendingQuestion } = waiting[index]!
-    const approval = pendingApprovals?.[0]
-    const question = pendingQuestion
-    waitingInputs.push({
-      runtimeSessionId,
-      hasApproval: Boolean(approval),
-      approvalPrompt: approval?.prompt,
-      hasQuestion: Boolean(question),
-      questionPrompt: question?.prompt,
-    })
-  }
-  return { sessions: sessionInputs, waiting: waitingInputs }
-}
-
-function sameProjectionInputs(
-  cached: Readonly<{
-    terminals: readonly TerminalRecord[]
-    worktrees: readonly Worktree[]
-    inputs: ProjectionInputs
-  }>,
-  sessions: readonly LocalRuntimeSession[],
-  terminals: readonly TerminalRecord[],
-  worktrees: readonly Worktree[],
-  waiting: readonly WaitingRun[]
-): boolean {
-  const terminalCount = terminals.length
-  const worktreeCount = worktrees.length
-  const sessionCount = sessions.length
-  const waitingCount = waiting.length
-  if (
-    cached.terminals.length !== terminalCount ||
-    cached.worktrees.length !== worktreeCount ||
-    cached.inputs.sessions.length !== sessionCount ||
-    cached.inputs.waiting.length !== waitingCount
-  )
-    return false
-  for (let index = 0; index < terminalCount; index += 1) {
-    const before = cached.terminals[index]!
-    const after = terminals[index]!
-    if (
-      before.id !== after.id ||
-      before.runtimeSessionId !== after.runtimeSessionId ||
-      before.state !== after.state ||
-      before.generation !== after.generation ||
-      before.lastSeq !== after.lastSeq ||
-      before.agentStatus?.app !== after.agentStatus?.app ||
-      before.agentStatus?.state !== after.agentStatus?.state ||
-      before.agentStatus?.kind !== after.agentStatus?.kind ||
-      before.agentStatus?.message !== after.agentStatus?.message
-    )
-      return false
-  }
-  for (let index = 0; index < worktreeCount; index += 1) {
-    const before = cached.worktrees[index]!
-    const after = worktrees[index]!
-    if (
-      before.id !== after.id ||
-      before.title !== after.title ||
-      before.branchRef !== after.branchRef ||
-      before.headRef !== after.headRef
-    )
-      return false
-  }
-  for (let index = 0; index < sessionCount; index += 1) {
-    const before = cached.inputs.sessions[index]!
-    const after = sessions[index]!
-    if (
-      before.id !== after.id ||
-      before.archived !== after.archived ||
-      before.terminalId !== after.terminalId ||
-      before.worktreeId !== after.worktreeId ||
-      before.branch !== after.branch ||
-      before.displayName !== after.displayName ||
-      before.projectId !== after.projectId ||
-      before.repoId !== after.repoId ||
-      before.generation !== after.generation ||
-      before.lifecycle !== after.lifecycle
-    )
-      return false
-  }
-  for (let index = 0; index < waitingCount; index += 1) {
-    const before = cached.inputs.waiting[index]!
-    const { runtimeSessionId, pendingApprovals, pendingQuestion } = waiting[index]!
-    const approval = pendingApprovals?.[0]
-    if (
-      before.runtimeSessionId !== runtimeSessionId ||
-      before.hasApproval !== Boolean(approval) ||
-      before.approvalPrompt !== approval?.prompt ||
-      before.hasQuestion !== Boolean(pendingQuestion) ||
-      before.questionPrompt !== pendingQuestion?.prompt
-    )
-      return false
-  }
-  return true
-}
 
 /** The machines each workspace last listed, so a list that fails once does not empty the page. */
 const lastListed = new Map<string, readonly AccountPeerMachine[]>()
@@ -284,7 +118,7 @@ export async function askRemote<T>(
   request: PeerDevRequest
 ): Promise<T> {
   const answer: PeerDevAnswer = await link.send(machine.machineId, request)
-  const { unwrapPeerAnswer } = await peerDevAnswerModule()
+  const { unwrapPeerAnswer } = await import('@adea-ai/types/peer-dev-answer')
   try {
     return unwrapPeerAnswer(answer, request.operation, machine.name) as T
   } catch (error) {
@@ -292,7 +126,7 @@ export async function askRemote<T>(
       error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
         ? error.message
         : `${machine.name} refused the request`
-    const { isPeerSessionReview } = await peerDevModule()
+    const { isPeerSessionReview } = await import('@adea-ai/types/peer-dev')
     // An ADEA from before these operations refuses the whole request as malformed.
     if (isPeerSessionReview(request.operation) && message.includes('PEER_DEV_INVALID'))
       throw new RemoteDevError(`Update ADEA on ${machine.name} to do this from here.`, {
@@ -316,9 +150,7 @@ export async function askAll<T>(
       operation,
       body: { archived: false, limit: LIST_LIMIT, ...(cursor ? { cursor } : {}) },
     })
-    const pageItems = read.items
-    const pageCount = pageItems.length
-    for (let index = 0; index < pageCount; index += 1) items.push(pageItems[index]!)
+    for (const item of read.items) items.push(item)
     cursor = read.nextCursor
     if (!cursor) break
   }
@@ -341,21 +173,6 @@ export class RemoteDevError extends Error {
 
 type WaitingRun = Pick<HarnessRun, 'runtimeSessionId' | 'pendingApprovals' | 'pendingQuestion'>
 
-const SESSION_ORDER: Record<RemoteDevSession['lifecycle'], number> = {
-  active: 0,
-  preparing: 1,
-  ready: 2,
-  disconnected: 3,
-  failed: 4,
-  completed: 5,
-  cancelled: 6,
-}
-
-const compareSessions = (left: RemoteDevSession, right: RemoteDevSession) =>
-  Number(Boolean(right.need)) - Number(Boolean(left.need)) ||
-  SESSION_ORDER[left.lifecycle] - SESSION_ORDER[right.lifecycle] ||
-  left.title.localeCompare(right.title)
-
 /** One session as the page shows it, from the machine's own records. */
 export function remoteDevSessions(
   sessions: readonly LocalRuntimeSession[],
@@ -363,80 +180,75 @@ export function remoteDevSessions(
   worktrees: readonly Pick<Worktree, 'id' | 'title' | 'branchRef' | 'headRef'>[] = [],
   waiting: readonly WaitingRun[] = []
 ): RemoteDevSession[] {
-  const byId = new Map<string, TerminalRecord>()
+  const byId = new Map(terminals.map((terminal) => [terminal.id, terminal]))
   const bySession = new Map<string, TerminalRecord>()
-  const terminalCount = terminals.length
-  for (let index = 0; index < terminalCount; index += 1) {
-    const terminal = terminals[index]!
-    byId.set(terminal.id, terminal)
-    const runtimeSessionId = terminal.runtimeSessionId
-    if (terminal.state !== 'exited' && !bySession.has(runtimeSessionId))
-      bySession.set(runtimeSessionId, terminal)
-  }
-  const trees = new Map<string, Pick<Worktree, 'id' | 'title' | 'branchRef' | 'headRef'>>()
-  const worktreeCount = worktrees.length
-  for (let index = 0; index < worktreeCount; index += 1) {
-    const tree = worktrees[index]!
-    trees.set(tree.id, tree)
-  }
+  for (const terminal of terminals)
+    if (terminal.state !== 'exited' && !bySession.has(terminal.runtimeSessionId))
+      bySession.set(terminal.runtimeSessionId, terminal)
+  const trees = new Map(worktrees.map((tree) => [tree.id, tree]))
   // What a session's harness asked the machine itself; its terminal may say nothing about it.
   const asks = new Map<string, Readonly<{ need: RemoteDevNeed; message: string }>>()
-  const waitingCount = waiting.length
-  for (let index = 0; index < waitingCount; index += 1) {
-    const { runtimeSessionId, pendingApprovals, pendingQuestion } = waiting[index]!
+  for (const { runtimeSessionId, pendingApprovals, pendingQuestion } of waiting) {
     const approval = pendingApprovals?.[0]
     if (approval) asks.set(runtimeSessionId, { need: 'permission', message: approval.prompt })
     else if (pendingQuestion && !asks.has(runtimeSessionId))
       asks.set(runtimeSessionId, { need: 'question', message: pendingQuestion.prompt })
   }
-  const rows: RemoteDevSession[] = []
-  const sessionCount = sessions.length
-  for (let index = 0; index < sessionCount; index += 1) {
-    const session = sessions[index]!
-    if (session.archived) continue
-    const sessionId = session.id
-    const terminalId = session.terminalId
-    const terminal = (terminalId ? byId.get(terminalId) : undefined) ?? bySession.get(sessionId)
-    const tree = trees.get(session.worktreeId)
-    const status = terminal?.agentStatus
-    const statusState = status?.state
-    const branch = session.branch ?? shortRef(tree?.branchRef ?? tree?.headRef)
-    const asked = asks.get(sessionId)
-    const need: RemoteDevNeed | undefined =
-      asked?.need ?? (statusState === 'blocked' ? (status?.kind ?? 'blocked') : undefined)
-    const needMessage = asked?.message ?? status?.message
-    rows.push({
-      id: sessionId,
-      title: session.displayName || tree?.title || branch || 'Session',
-      projectId: session.projectId,
-      repoId: session.repoId,
-      worktreeId: session.worktreeId,
-      ...(status?.app ? { app: status.app } : {}),
-      generation: session.generation,
-      lifecycle: session.lifecycle,
-      ...(branch ? { branch } : {}),
-      ...(terminal
-        ? {
-            terminal: {
-              id: terminal.id,
-              generation: terminal.generation,
-              lastSeq: terminal.lastSeq,
-              running: terminal.state === 'running' || terminal.state === 'detached',
-            },
-          }
-        : {}),
-      working: statusState === 'working',
-      ...(need ? { need } : {}),
-      ...(need && needMessage ? { needMessage } : {}),
-    })
+  const order: Record<RemoteDevSession['lifecycle'], number> = {
+    active: 0,
+    preparing: 1,
+    ready: 2,
+    disconnected: 3,
+    failed: 4,
+    completed: 5,
+    cancelled: 6,
   }
-  rows.sort(compareSessions)
-  return rows
+  return sessions
+    .filter((session) => !session.archived)
+    .map((session): RemoteDevSession => {
+      const terminal =
+        (session.terminalId ? byId.get(session.terminalId) : undefined) ?? bySession.get(session.id)
+      const tree = trees.get(session.worktreeId)
+      const status = terminal?.agentStatus
+      const branch = session.branch ?? shortRef(tree?.branchRef ?? tree?.headRef)
+      const asked = asks.get(session.id)
+      const need: RemoteDevNeed | undefined =
+        asked?.need ?? (status?.state === 'blocked' ? (status.kind ?? 'blocked') : undefined)
+      const needMessage = asked?.message ?? status?.message
+      return {
+        id: session.id,
+        title: session.displayName || tree?.title || branch || 'Session',
+        projectId: session.projectId,
+        repoId: session.repoId,
+        worktreeId: session.worktreeId,
+        ...(status?.app ? { app: status.app } : {}),
+        generation: session.generation,
+        lifecycle: session.lifecycle,
+        ...(branch ? { branch } : {}),
+        ...(terminal
+          ? {
+              terminal: {
+                id: terminal.id,
+                generation: terminal.generation,
+                lastSeq: terminal.lastSeq,
+                running: terminal.state === 'running' || terminal.state === 'detached',
+              },
+            }
+          : {}),
+        working: status?.state === 'working',
+        ...(need ? { need } : {}),
+        ...(need && needMessage ? { needMessage } : {}),
+      }
+    })
+    .toSorted(
+      (left, right) =>
+        Number(Boolean(right.need)) - Number(Boolean(left.need)) ||
+        order[left.lifecycle] - order[right.lifecycle] ||
+        left.title.localeCompare(right.title)
+    )
 }
 
-const SHORT_REF_PREFIX = 'refs/heads/'
-const shortRef = (ref?: string) =>
-  ref?.startsWith(SHORT_REF_PREFIX) ? ref.slice(SHORT_REF_PREFIX.length) : ref
+const shortRef = (ref?: string) => ref?.replace(/^refs\/heads\//, '')
 
 /** A machine that could not be asked, with the sessions it last answered with. */
 function unread(workspaceId: string, machine: AccountPeerMachine): RemoteDevMachine {
@@ -464,7 +276,7 @@ async function readMachine(
   if (machine.state === 'offline')
     return { ...base, ...stale, unavailable: `Open ADEA on ${machine.name}` }
   try {
-    const { parsePeerHello } = await peerDevModule()
+    const { parsePeerHello } = await import('@adea-ai/types/peer-dev')
     const hello = parsePeerHello(
       await askRemote(link, machine, { v: 1, operation: 'peer.hello', body: {} })
     )
@@ -495,19 +307,9 @@ async function readMachine(
         (): readonly HarnessRun[] => []
       ),
     ])
-    const reusable =
-      cached !== undefined && sameProjectionInputs(cached, sessions, terminals, worktrees, waiting)
-    const rows = reusable
-      ? cached.sessions
-      : remoteDevSessions(sessions, terminals, worktrees, waiting)
+    const rows = remoteDevSessions(sessions, terminals, worktrees, waiting)
     const at = now()
-    lastRead.set(key, {
-      at,
-      sessions: rows,
-      terminals,
-      worktrees,
-      inputs: reusable ? cached.inputs : projectionInputs(sessions, waiting),
-    })
+    lastRead.set(key, { at, sessions: rows, terminals, worktrees })
     return {
       ...base,
       ...(hello
@@ -570,58 +372,52 @@ export async function loadRemoteDev(now: () => number = Date.now): Promise<{
 }> {
   const client = remoteClient()
   try {
+    const workspaces = (await client.listWorkspaces()).filter(
+      (workspace) => !workspace.deletionPending
+    )
     const failures: unknown[] = []
-    const reads: Promise<RemoteDevWorkspace>[] = []
-    const listedWorkspaces = await client.listWorkspaces()
-    const workspaceCount = listedWorkspaces.length
-    for (let index = 0; index < workspaceCount; index += 1) {
-      const workspace = listedWorkspaces[index]!
-      if (workspace.deletionPending) continue
-      reads.push(
-        (async (): Promise<RemoteDevWorkspace> => {
-          const access = await connectRemoteWorkspace(workspace).catch(
-            (error: unknown): RemoteWorkspaceAccess => {
-              if (!(error instanceof ApiClientError && [403, 404].includes(error.status)))
-                failures.push(error)
-              return 'no_machine'
-            }
+    const read = await Promise.all(
+      workspaces.map(async (workspace): Promise<RemoteDevWorkspace> => {
+        const access = await connectRemoteWorkspace(workspace).catch(
+          (error: unknown): RemoteWorkspaceAccess => {
+            if (!(error instanceof ApiClientError && [403, 404].includes(error.status)))
+              failures.push(error)
+            return 'no_machine'
+          }
+        )
+        let machines: RemoteDevMachine[] = []
+        if (access === 'connected') {
+          const link = await peerLink(workspace.id)
+          const listed = await link.machines().catch(() => undefined)
+          if (listed) lastListed.set(workspace.id, listed)
+          machines = await Promise.all(
+            listed
+              ? listed.map((machine) => readMachine(link, workspace.id, machine, now))
+              : (lastListed.get(workspace.id) ?? []).map((machine) => unread(workspace.id, machine))
           )
-          let machines: RemoteDevMachine[] = []
-          if (access === 'connected') {
-            const link = await peerLink(workspace.id)
-            const listed = await link.machines().catch(() => undefined)
-            if (listed) lastListed.set(workspace.id, listed)
-            machines = await Promise.all(
-              listed
-                ? listed.map((machine) => readMachine(link, workspace.id, machine, now))
-                : (lastListed.get(workspace.id) ?? []).map((machine) =>
-                    unread(workspace.id, machine)
-                  )
-            )
-          }
-          return {
-            workspaceId: workspace.id,
-            workspaceName: workspace.name,
-            isPersonal: workspace.isPersonal === true,
-            access,
-            machines,
-          }
-        })()
-      )
-    }
-    const read = await Promise.all(reads)
+        }
+        return {
+          workspaceId: workspace.id,
+          workspaceName: workspace.name,
+          isPersonal: workspace.isPersonal === true,
+          access,
+          machines,
+        }
+      })
+    )
     // No machine was found and not every workspace answered: that is not "none".
     if (
       failures.length > 0 &&
       read.every(({ access, machines }) => access !== 'needs_approval' && machines.length === 0)
     )
       throw failures[0]
-    read.sort(
-      (left, right) =>
-        Number(right.isPersonal) - Number(left.isPersonal) ||
-        left.workspaceName.localeCompare(right.workspaceName)
-    )
-    return { workspaces: read }
+    return {
+      workspaces: read.toSorted(
+        (left, right) =>
+          Number(right.isPersonal) - Number(left.isPersonal) ||
+          left.workspaceName.localeCompare(right.workspaceName)
+      ),
+    }
   } catch (error) {
     if (error instanceof ApiClientError && error.status === 401)
       throw new RemoteSignedOutError('Signed out')
@@ -670,27 +466,19 @@ export function remoteDevApprovals(
   runs: readonly Pick<HarnessRun, 'id' | 'runtimeSessionId' | 'pendingApprovals'>[],
   runtimeSessionId: string
 ): RemoteDevApproval[] {
-  const approvals: RemoteDevApproval[] = []
-  const runCount = runs.length
-  for (let index = 0; index < runCount; index += 1) {
-    const run = runs[index]!
-    if (run.runtimeSessionId !== runtimeSessionId) continue
-    const pendingApprovals = run.pendingApprovals ?? []
-    const pendingCount = pendingApprovals.length
-    for (let pendingIndex = 0; pendingIndex < pendingCount; pendingIndex += 1) {
-      const pending = pendingApprovals[pendingIndex]!
-      approvals.push({
+  return runs
+    .filter((run) => run.runtimeSessionId === runtimeSessionId)
+    .flatMap((run) =>
+      (run.pendingApprovals ?? []).map((pending) => ({
         harnessRunId: run.id,
         requestId: pending.requestId,
         generation: pending.generation,
         prompt: pending.prompt,
         effectDigest: pending.effectDigest,
         requestedAt: pending.requestedAt,
-      })
-    }
-  }
-  approvals.sort((left, right) => left.requestedAt.localeCompare(right.requestedAt))
-  return approvals
+      }))
+    )
+    .toSorted((left, right) => left.requestedAt.localeCompare(right.requestedAt))
 }
 
 /** Reads the permission prompts the session's harness waits on there. */
@@ -886,24 +674,6 @@ export type RemoteDevCheckout = Readonly<{
 
 const START_LIFECYCLES: ReadonlySet<Worktree['lifecycle']> = new Set(['ready', 'conflicted'])
 
-/** The last path component, without splitting and filtering the whole path. */
-function lastPathSegment(path: string): string | undefined {
-  let end = path.length
-  while (end > 0) {
-    const code = path.charCodeAt(end - 1)
-    if (code !== 47 && code !== 92) break
-    end -= 1
-  }
-  if (end === 0) return undefined
-  let start = end - 1
-  while (start > 0) {
-    const code = path.charCodeAt(start - 1)
-    if (code === 47 || code === 92) break
-    start -= 1
-  }
-  return path.slice(start, end)
-}
-
 /** The checkouts a session can start in, by the name the machine shows them with. */
 export function remoteDevCheckouts(
   worktrees: readonly Pick<
@@ -921,28 +691,25 @@ export function remoteDevCheckouts(
     | 'lifecycle'
   >[]
 ): RemoteDevCheckout[] {
-  const checkouts: RemoteDevCheckout[] = []
-  const worktreeCount = worktrees.length
-  for (let index = 0; index < worktreeCount; index += 1) {
-    const tree = worktrees[index]!
-    if (tree.archived || !START_LIFECYCLES.has(tree.lifecycle)) continue
-    const branch = shortRef(tree.branchRef ?? tree.headRef)
-    const folder = lastPathSegment(tree.canonicalRoot)
-    checkouts.push({
-      worktreeId: tree.id,
-      projectId: tree.projectId,
-      repoId: tree.repoId,
-      label: tree.title || folder || branch || 'Checkout',
-      ...(branch ? { branch } : {}),
-      ...(tree.headSha ? { headSha: tree.headSha } : {}),
-      primary: tree.kind === 'primary',
+  return worktrees
+    .filter((tree) => !tree.archived && START_LIFECYCLES.has(tree.lifecycle))
+    .map((tree) => {
+      const branch = shortRef(tree.branchRef ?? tree.headRef)
+      const folder = tree.canonicalRoot.split(/[\\/]/).filter(Boolean).at(-1)
+      return {
+        worktreeId: tree.id,
+        projectId: tree.projectId,
+        repoId: tree.repoId,
+        label: tree.title || folder || branch || 'Checkout',
+        ...(branch ? { branch } : {}),
+        ...(tree.headSha ? { headSha: tree.headSha } : {}),
+        primary: tree.kind === 'primary',
+      }
     })
-  }
-  checkouts.sort(
-    (left, right) =>
-      Number(right.primary) - Number(left.primary) || left.label.localeCompare(right.label)
-  )
-  return checkouts
+    .toSorted(
+      (left, right) =>
+        Number(right.primary) - Number(left.primary) || left.label.localeCompare(right.label)
+    )
 }
 
 /** Reads the checkouts a new session can start in on one machine. */
@@ -1155,31 +922,28 @@ export function remoteDevAgents(
     'id' | 'family' | 'displayName' | 'version' | 'health' | 'eligibility'
   >[]
 ): RemoteDevAgent[] {
-  const agents: RemoteDevAgent[] = []
-  const itemCount = items.length
-  for (let index = 0; index < itemCount; index += 1) {
-    const item = items[index]!
-    // A machine checks an agent it has only found on disk when it starts it, so that one is offered.
-    const startable =
-      item.eligibility.eligible ||
-      (item.health !== 'unhealthy' &&
-        item.eligibility.blockers.length > 0 &&
-        item.eligibility.blockers.every((blocker) => blocker.code === 'unavailable'))
-    const blocked = startable
-      ? undefined
-      : (item.eligibility.blockers[0]?.message ?? 'Not ready on this machine')
-    agents.push({
-      installationId: item.id,
-      family: item.family,
-      name: item.displayName,
-      ...(item.version ? { version: item.version } : {}),
-      ...(blocked ? { blocked } : {}),
+  return items
+    .map((item) => {
+      // A machine checks an agent it has only found on disk when it starts it, so that one is offered.
+      const startable =
+        item.eligibility.eligible ||
+        (item.health !== 'unhealthy' &&
+          item.eligibility.blockers.length > 0 &&
+          item.eligibility.blockers.every((blocker) => blocker.code === 'unavailable'))
+      const blocked = startable
+        ? undefined
+        : (item.eligibility.blockers[0]?.message ?? 'Not ready on this machine')
+      return {
+        installationId: item.id,
+        family: item.family,
+        name: item.displayName,
+        ...(item.version ? { version: item.version } : {}),
+        ...(blocked ? { blocked } : {}),
+      }
     })
-  }
-  agents.sort(
-    (left, right) =>
-      Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
-      left.name.localeCompare(right.name)
-  )
-  return agents
+    .toSorted(
+      (left, right) =>
+        Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
+        left.name.localeCompare(right.name)
+    )
 }

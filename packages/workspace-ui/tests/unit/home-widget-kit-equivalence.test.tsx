@@ -9,7 +9,6 @@ const { createSignal, flush } = await import('solid-js')
 const { RowList, Rows, ToneBar, UsageBarRow, UsageGauge, toneSummary } =
   await import('../../src/home-widget-kit')
 const { homeGaugeLabel } = await import('../../src/home-settings')
-const { sameWidgetItem } = await import('../../src/home-widget-row-equality')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -20,39 +19,6 @@ afterEach(() => {
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
-
-const jsonEqual = (left: unknown, right: unknown): boolean | 'throws' => {
-  try {
-    return JSON.stringify(left) === JSON.stringify(right)
-  } catch {
-    return 'throws'
-  }
-}
-
-const freshClone = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    const copy: unknown[] = []
-    for (let index = 0; index < value.length; index += 1) copy.push(freshClone(value[index]))
-    return copy
-  }
-  if (
-    value !== null &&
-    typeof value === 'object' &&
-    Object.getPrototypeOf(value) === Object.prototype
-  ) {
-    const copy: Record<string, unknown> = {}
-    for (const key of Object.keys(value))
-      copy[key] = freshClone((value as Record<string, unknown>)[key])
-    return copy
-  }
-  return value
-}
-
-const sparseArray = (length: number): unknown[] => {
-  const items: unknown[] = []
-  items.length = length
-  return items
-}
 
 const referenceToneSummary = (rows: readonly HomeRow[]) => {
   const counts = new Map<string, number>()
@@ -74,122 +40,6 @@ const toneBarElement = () => document.querySelector<HTMLElement>('[role="img"]')
 const homeList = () => document.querySelector<HTMLElement>('[data-home-list]')!
 const rowButtons = () => [...document.querySelectorAll<HTMLButtonElement>('[data-home-row] button')]
 const usageButton = () => document.querySelector<HTMLButtonElement>('button')!
-
-const randomSource = (seed = 0x7a11ce) => {
-  let state = seed
-  const next = () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x100000000
-  }
-  const pick = <T,>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!
-  return { next, pick }
-}
-
-type Source = ReturnType<typeof randomSource>
-
-function randomValue(source: Source, depth = 0): unknown {
-  const leaf = Math.floor(source.next() * 12)
-  if (depth >= 3 || leaf < 9) {
-    return source.pick([
-      null,
-      undefined,
-      0,
-      -0,
-      1,
-      -1,
-      1.5,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      Number.NEGATIVE_INFINITY,
-      '',
-      'a',
-      'b',
-      '0',
-      'null',
-      true,
-      false,
-      () => 1,
-      Symbol.for('x'),
-      Symbol('x'),
-    ])
-  }
-  if (leaf === 9)
-    return Array.from({ length: Math.floor(source.next() * 5) }, () =>
-      randomValue(source, depth + 1)
-    )
-  if (leaf === 10) {
-    const items: unknown[] = []
-    items.length = Math.floor(source.next() * 5)
-    for (let index = 0; index < items.length; index += 1)
-      items[index] = source.next() < 0.2 ? undefined : randomValue(source, depth + 1)
-    return items
-  }
-  const record: Record<string, unknown> = {}
-  const keys = ['a', 'b', '2', '1', 'c']
-  const count = Math.floor(source.next() * 4)
-  for (let index = 0; index < count; index += 1) {
-    const key = source.pick(keys)
-    if (key in record && source.next() < 0.5) continue
-    record[key] = source.next() < 0.2 ? undefined : randomValue(source, depth + 1)
-  }
-  return record
-}
-
-test('sameWidgetItem matches JSON.stringify equality on edge values and random data', () => {
-  const cases: [unknown, unknown][] = [
-    [0, -0],
-    [0, '0'],
-    [Number.NaN, null],
-    [Number.POSITIVE_INFINITY, null],
-    [Number.NaN, Number.POSITIVE_INFINITY],
-    [undefined, () => 1],
-    [undefined, null],
-    [Symbol('a'), Symbol('b')],
-    [{ a: 1, b: undefined }, { a: 1 }],
-    [
-      { a: 1, b: 2 },
-      { b: 2, a: 1 },
-    ],
-    [
-      ['a', undefined, () => 1],
-      ['a', null, null],
-    ],
-    [sparseArray(2), [undefined, undefined]],
-    [[1, 2], Object.assign([1, 2], { extra: true })],
-    [new Date(0), new Date(0)],
-    [new Date(0), new Date(1)],
-    [{ toJSON: () => ({ a: 1 }) }, { a: 1 }],
-    [new Number(1), 1],
-    [new Map([['a', 1]]), {}],
-    [{ a: { b: [1, { c: 'd' }] } }, { a: { b: [1, { c: 'd' }] } }],
-    [{ a: { b: [1, { c: 'e' }] } }, { a: { b: [1, { c: 'd' }] } }],
-  ]
-  for (const [left, right] of cases) {
-    const expected = jsonEqual(left, right)
-    if (expected === 'throws') expect(() => sameWidgetItem(left, right)).toThrow()
-    else expect(sameWidgetItem(left, right)).toBe(expected)
-  }
-  expect(() => sameWidgetItem(1n, 1n)).toThrow()
-  expect(() => sameWidgetItem({ a: 1n }, { a: 1n })).toThrow()
-
-  const source = randomSource()
-  for (let iteration = 0; iteration < 2500; iteration += 1) {
-    const left = randomValue(source)
-    const right =
-      source.next() < 0.35
-        ? left
-        : source.next() < 0.5 && left !== null && typeof left === 'object'
-          ? freshClone(left)
-          : randomValue(source)
-    const expected = jsonEqual(left, right)
-    if (expected === 'throws') expect(() => sameWidgetItem(left, right)).toThrow()
-    else expect(sameWidgetItem(left, right)).toBe(expected)
-  }
-
-  const cyclic: Record<string, unknown> = {}
-  cyclic.self = cyclic
-  expect(() => sameWidgetItem(cyclic, cyclic)).toThrow()
-})
 
 test('toneSummary keeps each status last segment and insertion order', () => {
   const rows: HomeRow[] = [
@@ -216,7 +66,7 @@ const referenceTones = (rows: readonly HomeRow[], maxSegments = 40): HomeTone[] 
   })
 }
 
-test('ToneBar draws the same segments from one scan and keeps them across an equal refresh', () => {
+test('ToneBar draws the same segments and keeps them across an equal refresh', () => {
   const [rows, setRows] = createSignal<readonly HomeRow[]>([])
   dispose = render(() => <ToneBar rows={rows()} label="status" />, document.body)
   flush()
@@ -446,7 +296,7 @@ test('Rows keeps status, review, action and focus across updates and shows its e
   expect(document.body.textContent).toContain('No open rows')
 })
 
-test('UsageGauge and UsageBarRow update fields without re-parsing unchanged labels', () => {
+test('UsageGauge and UsageBarRow update their fields in place', () => {
   const [usage, setUsage] = createSignal<HomeUsage>({
     id: 'usage-1',
     label: 'Claude Max · 5-hour',
@@ -524,4 +374,62 @@ test('UsageGauge and UsageBarRow update fields without re-parsing unchanged labe
   expect(document.body.textContent).toContain('$12.50')
   expect(document.body.textContent).toContain('in 3 days')
   expect(document.querySelector('[aria-valuetext]')).toBeNull()
+})
+
+const makeLongRows = (): HomeRow[] =>
+  makeToneRows(480).map((row, index) => ({
+    ...row,
+    status: index % 2 ? 'Checks passed · Running' : 'Checks passed · Checks failing',
+  }))
+const makeLongUsage = (): HomeUsage[] =>
+  Array.from({ length: 60 }, (_, index) => ({
+    id: `usage-${index}`,
+    label: 'Claude Max · weekly',
+    percentLeft: 10 + index,
+  }))
+const rowNodes = () => [...document.querySelectorAll<HTMLElement>('[data-home-row]')]
+
+test('long lists keep their row nodes and focus through refreshes, updates and a selection', () => {
+  const [rows, setRows] = createSignal<readonly HomeRow[]>(makeLongRows())
+  const [usage, setUsage] = createSignal<readonly HomeUsage[]>(makeLongUsage())
+  const opened: string[] = []
+  dispose = render(
+    () => (
+      <div>
+        <ToneBar rows={rows()} label={toneSummary(rows())} />
+        <Rows rows={rows()} visible={4} empty="No tasks" onOpen={(id) => opened.push(id)} />
+        <RowList items={usage()} visible={4} rowKey={(item) => item.id}>
+          {(item) => <UsageGauge usage={item()} />}
+        </RowList>
+      </div>
+    ),
+    document.body
+  )
+  flush()
+  const before = rowNodes()
+  const focused = rowButtons()[0]!
+  expect(before).toHaveLength(2 * 24)
+  focused.focus()
+  const expectSameNodes = () => {
+    expect(rowNodes().every((node, index) => node === before[index])).toBe(true)
+    expect(document.activeElement).toBe(focused)
+  }
+
+  setRows(makeLongRows())
+  setUsage(makeLongUsage())
+  flush()
+  expectSameNodes()
+  expect(toneBarElement().getAttribute('aria-label')).toBe('240 Checks failing, 240 Running')
+
+  setRows(makeLongRows().map((row, index) => (index ? row : { ...row, title: 'Row 0 updated' })))
+  setUsage(makeLongUsage().map((item, index) => (index ? item : { ...item, percentLeft: 42 })))
+  flush()
+  expectSameNodes()
+  expect(focused.textContent).toContain('Row 0 updated')
+  expect(before[24]!.textContent).toContain('42%')
+
+  focused.click()
+  flush()
+  expectSameNodes()
+  expect(opened).toEqual(['row-0'])
 })

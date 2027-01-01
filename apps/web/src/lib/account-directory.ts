@@ -50,31 +50,7 @@ export function accountWorkspaceLabel(
   workspaces: readonly WorkspaceSummary[],
   workspaceId: string
 ): string {
-  for (const workspace of workspaces) {
-    if (workspace.id === workspaceId) return workspace.name
-  }
-  return 'Unavailable workspace'
-}
-
-/** A workspace-id to visible-label lookup built once for a list of rows. */
-export type AccountWorkspaceLabelLookup = (workspaceId: string) => string
-
-/**
- * Builds the row label lookup from the currently visible workspaces. The map
- * is intentionally caller-scoped and never cached across calls: authorization
- * can shrink the visible workspace list, and a stale lookup would keep
- * resolving a revoked name. Build a new lookup whenever `workspaces` changes.
- * The first entry wins for a duplicate id, matching `accountWorkspaceLabel`.
- */
-export function createAccountWorkspaceLabelLookup(
-  workspaces: readonly WorkspaceSummary[]
-): AccountWorkspaceLabelLookup {
-  const labels = new Map<string, string>()
-  for (const workspace of workspaces) {
-    const id = workspace.id
-    if (!labels.has(id)) labels.set(id, workspace.name)
-  }
-  return (workspaceId) => labels.get(workspaceId) ?? 'Unavailable workspace'
+  return workspaces.find(({ id }) => id === workspaceId)?.name ?? 'Unavailable workspace'
 }
 
 /**
@@ -380,73 +356,17 @@ function createAccountPages<
       if (nextInputs) setPageInputs(nextInputs)
     }
   )
-  // Rows are projected incrementally across the loaded pages: unchanged
-  // refreshes keep the previous array and its id set, while appending a page
-  // only visits that page's rows instead of re-deduplicating the whole walk.
-  let rowsSnapshot:
-    | {
-        entries: readonly (readonly Row[] | null)[]
-        rows: readonly Row[]
-        seen: Set<string>
-      }
-    | undefined
   const rows = createMemo<readonly Row[]>(() => {
-    const entries: (readonly Row[] | null)[] = []
-    for (const query of queries) {
-      entries.push(query && query.isSuccess && query.data ? rowsOf(query.data) : null)
-    }
-    const previous = rowsSnapshot
-    if (previous) {
-      const commonLength = Math.min(previous.entries.length, entries.length)
-      let firstDifference = 0
-      while (
-        firstDifference < commonLength &&
-        previous.entries[firstDifference] === entries[firstDifference]
-      ) {
-        firstDifference += 1
-      }
-      if (firstDifference === previous.entries.length && firstDifference === entries.length) {
-        return previous.rows
-      }
-      // A page appended (or filled in after pending) only adds rows after an
-      // unchanged prefix. Reuse the previous rows and id set when every
-      // dropped/replaced previous slot was pending and therefore held no rows.
-      let prefixOnlyAdds = true
-      for (let index = firstDifference; index < previous.entries.length; index += 1) {
-        if (previous.entries[index] !== null) {
-          prefixOnlyAdds = false
-          break
-        }
-      }
-      if (prefixOnlyAdds) {
-        const seen = previous.seen
-        let additions: Row[] | undefined
-        for (let index = firstDifference; index < entries.length; index += 1) {
-          const pageRows = entries[index]
-          if (!pageRows) continue
-          for (const row of pageRows) {
-            if (seen.has(row.id)) continue
-            seen.add(row.id)
-            if (!additions) additions = []
-            additions.push(row)
-          }
-        }
-        const nextRows = additions ? [...previous.rows, ...additions] : previous.rows
-        rowsSnapshot = { entries, rows: nextRows, seen }
-        return nextRows
-      }
-    }
     const seen = new Set<string>()
     const collected: Row[] = []
-    for (const pageRows of entries) {
-      if (!pageRows) continue
-      for (const row of pageRows) {
+    for (const query of queries) {
+      if (!query?.isSuccess || !query.data) continue
+      for (const row of rowsOf(query.data)) {
         if (seen.has(row.id)) continue
         seen.add(row.id)
         collected.push(row)
       }
     }
-    rowsSnapshot = { entries, rows: collected, seen }
     return collected
   })
   const lastQuery = createMemo(() => queries[queries.length - 1])
@@ -567,8 +487,6 @@ export function clearAccountScopedCache(queryClient: QueryClient): void {
  * exactly the QueryClient's lifetime: a fresh client starts unowned.
  */
 const PRINCIPAL_IDENTITY_OWNER_KEY = ['principal-identity', 'owner', 2] as const
-/** Clients whose immortally-owned marker defaults are already installed. */
-const identityOwnerDefaultsInstalled = new WeakSet<QueryClient>()
 
 type PrincipalIdentityOwner =
   | Readonly<{ kind: 'anonymous' }>
@@ -635,10 +553,7 @@ export function watchAccountIdentity(
   // QueryClient-lifetime ownership: the marker must outlive every entry-GC
   // sweep for as long as the client itself lives. Installed (idempotently)
   // on every mount so clients built before this guard ever ran are covered.
-  if (!identityOwnerDefaultsInstalled.has(queryClient)) {
-    queryClient.setQueryDefaults(PRINCIPAL_IDENTITY_OWNER_KEY, { gcTime: Infinity })
-    identityOwnerDefaultsInstalled.add(queryClient)
-  }
+  queryClient.setQueryDefaults(PRINCIPAL_IDENTITY_OWNER_KEY, { gcTime: Infinity })
   // The mount's own reading, reconciled at once; the effect below follows every later change.
   let previous = principalIdentityOwner(untrack(principalId))
   reconcilePrincipalCacheOwner(queryClient, previous)

@@ -8,16 +8,21 @@ import {
   balanceHomeLayout,
   defaultHomeLayout,
   defaultHomeLayout3,
+  defaultHomeSettings,
   homeDisplayColumns,
   homeGaugeLabel,
   homeLayoutFor,
   homeReminderAt,
   homeUsageSections,
+  mergeHomeSettings,
   moveHomeWidget,
   normalizeHomeSettings,
   placeHomeWidgets,
+  readHomeSettings,
   stepHomeWidget,
+  writeHomeSettings,
   type HomeColumns,
+  type HomeLayout,
   type HomeLayout3,
   type HomeWidgetId,
   type HomeWidgetPlacement,
@@ -363,23 +368,114 @@ test('normalization keeps prototype-named widget keys as own frozen data and cap
   expect(settings.layout3).toEqual(defaultHomeLayout3)
 })
 
-test('reminder picker does not round-trip the current due through ISO text', () => {
+test('reminder picker keeps the current time of day when its day moves', () => {
   const now = new Date(2026, 11, 5, 14, 12)
   const current = new Date(2026, 11, 6, 17, 30).toISOString()
-  const original = Date.prototype.toISOString
-  let calls = 0
-  // oxlint-disable-next-line no-extend-native
-  Date.prototype.toISOString = function countedToISOString(this: Date) {
-    calls += 1
-    return original.call(this)
+  const moved = new Date(homeReminderAt(current, now, { day: new Date(2026, 11, 9) }))
+  expect([moved.getFullYear(), moved.getMonth(), moved.getDate()]).toEqual([2026, 11, 9])
+  expect([moved.getHours(), moved.getMinutes()]).toEqual([17, 30])
+})
+
+const WIDGET_IDS = [
+  ...defaultHomeLayout.flat(),
+  ...Array.from(
+    { length: 64 - defaultHomeLayout.flat().length },
+    (_, index) => `app-widget-${index}`
+  ),
+]
+const splitColumns = <L extends HomeColumns>(columns: number): L => {
+  const result: string[][] = Array.from({ length: columns }, () => [])
+  WIDGET_IDS.forEach((id, index) => result[index % columns]!.push(id))
+  return result as unknown as L
+}
+/** A record with the most widgets Home keeps, in three columns. */
+const fullRecord = () => ({
+  version: 1,
+  background: 'catalog',
+  backgroundChosen: true,
+  imageMode: 'catalog',
+  catalog: { dark: 'moonlit-harbor', light: 'seaside-balcony' },
+  color: 'theme',
+  rotation: 'daily',
+  dim: 35,
+  widgets: Object.fromEntries(WIDGET_IDS.map((id, index) => [id, index % 3 !== 0])),
+  layout: splitColumns<HomeLayout>(2),
+  layout3: splitColumns<HomeLayout3>(3),
+  layout3Arranged: true,
+  usageView: 'gauges',
+  clock: '24h',
+  greeting: true,
+  focus: true,
+  openOnLaunch: false,
+})
+
+const SETTINGS_KEY = 'adea:home-settings:v1'
+const QUARANTINE_KEY = `${SETTINGS_KEY}:quarantine:v1`
+function memoryStorage(initial: string) {
+  const values = new Map([[SETTINGS_KEY, initial]])
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
   }
-  try {
-    const moved = new Date(homeReminderAt(current, now, { day: new Date(2026, 11, 9) }))
-    expect([moved.getFullYear(), moved.getMonth(), moved.getDate()]).toEqual([2026, 11, 9])
-    expect([moved.getHours(), moved.getMinutes()]).toEqual([17, 30])
-  } finally {
-    // oxlint-disable-next-line no-extend-native
-    Date.prototype.toISOString = original
-  }
-  expect(calls).toBe(1)
+  return { values, read: () => readHomeSettings(() => storage), storage: () => storage }
+}
+
+test('a full record keeps every widget, and an oversized one stops at the cap', () => {
+  const record = fullRecord()
+  const loaded = normalizeHomeSettings(record)
+  expect(loaded.layout).toEqual(record.layout)
+  expect(loaded.layout3).toEqual(record.layout3)
+  expect(loaded.widgets).toEqual(record.widgets)
+
+  const ids = Array.from({ length: 500 }, (_, index) => `app-widget-${index}`)
+  const capped = normalizeHomeSettings({
+    ...record,
+    widgets: Object.fromEntries(ids.map((id, index) => [id, index % 2 === 0])),
+    layout: [ids, [...ids]],
+    layout3: [ids, [...ids], [...ids]],
+  })
+  expect(Object.keys(capped.widgets)).toHaveLength(64)
+  expect(capped.layout[0].slice(0, 64)).toEqual(ids.slice(0, 64))
+})
+
+test('each read shows what is stored now, and an unusable record is set aside', () => {
+  const store = memoryStorage(JSON.stringify(fullRecord()))
+  const first = store.read()
+  expect(first).toEqual(normalizeHomeSettings(fullRecord()))
+  expect(Object.isFrozen(first)).toBe(true)
+  store.values.set(SETTINGS_KEY, JSON.stringify({ ...fullRecord(), dim: 40 }))
+  expect(store.read().dim).toBe(40)
+  store.values.set(SETTINGS_KEY, '{not json')
+  expect(store.read()).toBe(defaultHomeSettings)
+  expect(store.read()).toBe(defaultHomeSettings)
+  expect(store.values.get(QUARANTINE_KEY)).toBe('{not json')
+})
+
+test('a save keeps another window’s fields, and a damaged record beside the new one', () => {
+  const settings = normalizeHomeSettings(fullRecord())
+  const serialized = JSON.stringify(settings)
+  const store = memoryStorage(serialized)
+  expect(writeHomeSettings(store.storage, settings)).toBe(true)
+  expect(store.values.get(SETTINGS_KEY)).toBe(serialized)
+  const merged = mergeHomeSettings(store.read(), settings, { ...settings, dim: 40 })
+  expect(writeHomeSettings(store.storage, merged)).toBe(true)
+  expect(store.read()).toEqual({ ...settings, dim: 40 })
+  expect(store.values.has(QUARANTINE_KEY)).toBe(false)
+
+  const broken = memoryStorage('{not json')
+  expect(writeHomeSettings(broken.storage, settings)).toBe(true)
+  expect(broken.values.get(QUARANTINE_KEY)).toBe('{not json')
+  expect(broken.values.get(SETTINGS_KEY)).toBe(serialized)
+})
+
+const shownExceptFirst = (id: string) => !id.endsWith('-0')
+
+test('balancing a full Home fills an empty third column and leaves an even one alone', () => {
+  const layout3 = splitColumns<HomeLayout3>(3)
+  expect(balanceHomeLayout(layout3, shownExceptFirst)).toEqual(layout3)
+  const sparse: HomeLayout3 = [layout3[0], layout3[1], []]
+  const balanced = balanceHomeLayout(sparse, shownExceptFirst)
+  expect(balanced.flat()).toHaveLength(sparse.flat().length)
+  expect(balanced[2]).toHaveLength(14)
+  expect(defaultHomeSettings.layout3).toBe(defaultHomeLayout3)
 })
