@@ -98,44 +98,6 @@ This is not a migration of expired cloud-scoped data: existing membership expiry
 and paired-cloud binding rules remain enforced. A paired cloud scope stays on its
 existing flow. Hosted-only services are not made local by this startup change.
 
-The unactivated Roam read-only pilot composition reuses this same desktop
-scope authority. Only the verified local launch owner's exact scope passes
-`assertCommandScope` and `assertLocalNodeEligible`; a paired cloud binding
-is refused rather than falling through to a cloud request. The profile-isolated
-native sign-in slot binds the actual native person's sign-in to that scope and
-instance, with a launch-generation and identity-transition fence around
-in-flight reads and handoffs. The verified host-owner composition additionally
-re-observes the selected instance at eligibility boundaries before native reads
-and after native replies or durable handoff writes, failing closed when the
-owner is unavailable or the observation no longer matches the launch. This
-does not start a Roam host, expose a renderer sign-in command or grant Control
-Plane execution authority. The profile's owner-private `roam-identity/handoff-v1.json`
-contains only a non-secret attempt identifier and its pending/committed/cleared
-state. The pending marker precedes an OS slot write, and the committed marker
-follows live ownership, scope and durable credential readback checks. An
-unmarked, mismatched or pending credential is refused, even on a new process;
-clearing the marker precedes local credential removal. Marker loss or corruption
-requires explicit fresh sign-in. No credential, person, scope or host is stored
-in the file, and a committed marker never replaces same-link identity proof.
-The marker is a restart admission fence, not a transaction spanning the OS
-store and filesystem. Real OS keychain interruption/recovery qualification and
-Windows owner-ACL support remain separate gates; no production activation.
-
-The opt-in desktop read-pilot composer validates the packaged companion and
-refreshes the exact selected host before opening the profile's native sign-in
-slot. A trusted backend handoff and explicit workspace association each
-present the same selected-host snapshot observed when the operation began.
-The association is volatile and tests the released SDK's same-link native
-role discovery through a visible session row; an empty list cannot establish
-workspace access. Routes stay unavailable until this proof succeeds. The
-mapping cannot move to a different product scope, instance, launch generation
-or port; observed eligibility/owner changes retire it. A reconnect to the same
-launch re-verifies native identity and live read authority. A restart requires
-explicit re-association. A single in-flight slot spans
-mapping transitions; refused or stale reads cannot reach legacy or cloud
-routes. No renderer handoff, automatic workspace association or ordinary
-desktop startup registration is provided by this composition.
-
 The signed-out desktop's project metadata routes are served locally by
 `local-agent/projects.ts`. Names, icons, source kind, ordering and lifecycle are
 stored in workspace-keyed SQLite rows. Existing Core-only bindings seed missing
@@ -252,31 +214,10 @@ until a later retry confirms it has exited. On shell signals, the process waits 
 for owned processes to drain before exiting. Abrupt shell loss still relies on the host's parent
 guard.
 
-The desktop shell selects one agent owner before creating a legacy Pi manager (which may inspect
-or reap a holder even if disabled). Ordinary full mode selects legacy; ordinary client-only mode
-selects disabled. The nonshipping, receipt-anchored Roam qualification build is the only build
-that can request Roam. It refuses a client-only conflict, missing verified packaged payload,
-unnamed/nonfresh or noncanonical user-private qualification data root, default directory alias,
-missing native browser partition, or development-client override. It never falls back to legacy,
-cloud local-Agent handling, the legacy messaging/automation workers, Herdr or personal app sidecars.
-The accountless qualification deliberately never contacts the OS credential store, keeps Dev Runtime
-vault access refused, disables real cloud verification, session refresh and auth/prompt callback
-receipt, and admits only its fixed guest bootstrap/status and exclusive local Agent command allowlist.
-All other bridge commands, Dev Runtime dispatch and App Library HTTP endpoints fail closed.
-The installed-app acceptance build remains separate: its reviewed source transform rejects the
-Roam packaging trust anchor and retains the existing in-memory credential and native browser
-guard contracts.
-
-The canonical signal drain path is installed before the one Roam start; a failed start is unavailable
-rather than a handoff to another owner. After the verified host starts, the qualification shell opens
-the read pilot with the verified packaged companion and the same accountless no-write credential
-port. The stopping fence prevents later registration or dispatch; when a read opening is pending,
-the canonical bounded shutdown settles that opening before disposing it and draining the owned host. No renderer may bind a native credential or choose
-a native workspace; no trusted handoff or mapping exists in this qualification. Local Agent requests
-fail closed (including unrelated or mutating requests) instead of using legacy or cloud fallback.
-The native SDK partition acknowledgement and signal drain do not qualify the underlying OS
-browser store, native menu quit, OS credential custody, or production identity/workspace cutover.
-Ordinary production full-mode and Dev View routing are unchanged.
+The shell settles whether it is client-only before it creates a Pi manager, which may inspect or
+reap a holder even if disabled. Full mode creates the manager and the Roam owner; client-only mode
+creates neither. The installed-app acceptance build stays separate: its reviewed source transform
+(`shell/scripts/acceptance-entry.ts`) keeps credentials in memory and its own native browser guard.
 
 The machine's Pi host, which runs automations and standing rules and serves the relay but answers no
 chat, follows the same rule. With no signed-in session, no hosted
@@ -915,22 +856,4 @@ directory. Opening the owner does not launch or select anything.
 Explicit background disposal releases selection without stopping Roam; an explicit
 stop succeeds only after native stopped status. Quit retires the owner within the
 same exclusive confirmed stop, so it cannot admit a new start. A refused quit stays
-unconfirmed. Shell startup/exit registration remains gated on release supply and
-platform qualification. Windows remains unavailable until owner ACL and released
-runtime qualification can establish the same guarantee. No renderer command or
-independent-instance adoption is introduced by this owner.
-
-A separate, opt-in named-instance observer can list standard native installations
-via the verified release's versioned `list --json` and explicitly select a running
-named Pi only after its private canonical directory, `paths --pi` mapping, compatible
-supervised status, scope and live launch agree. The observer discloses only candidate
-names and states, never paths or credentials. It has no start, stop, restart or
-persistent adoption operations and refuses directory aliases of the active managed
-profile; selection is volatile and requires explicit reclaim after a restart,
-identity change or ambiguous observation. It uses the existing allowlisted desktop
-process environment and standard named locations, not custom environment overrides.
-Normal startup and renderer routing do not construct it until the product supplies
-an explicit selection policy; current native workspace/sign-in admission remains
-mandatory and this status check does not attest the independent process's executable
-bytes or grant write/lifecycle authority. Windows remains unavailable pending native
-ACL/IPC qualification.
+unconfirmed. This owner adds no renderer command and adopts no independent instance.

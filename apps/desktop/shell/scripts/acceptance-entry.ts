@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '3209f6838dffaae927fc07f63e1a4e162cc08b9ce33620d08306bf66799713c9'
+export const SOURCE_SHA256 = 'df0ad89fc29f71f3b8eeda32d6851efec360e2eff4e35bac926f3140dfd45b31'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -24,40 +24,22 @@ export function acceptanceEntryFrom(source: string): string {
     'const CLIENT_ROOT =',
     'const acceptancePorts = createAcceptancePorts()\n\nconst CLIENT_ROOT ='
   )
-  // The installed acceptance worker remains a separate build and must never use
-  // the receipt-anchored Roam owner or its accountless qualification port.
   result = replaceExactlyOnce(
     result,
-    'const roamQualificationRequested = packagedRoamQualificationRequested()',
-    "if (packagedRoamQualificationRequested()) throw new Error('Roam packaging qualification cannot run as installed acceptance')\nconst roamQualificationRequested = false"
-  )
-  result = replaceExactlyOnce(
-    result,
-    `const bootCredentialStore =
-  agentOwner === 'roam'
-    ? {
-        store: createUnavailableVaultKeyStore(),
-        degraded: true,
-        reason: UNAVAILABLE_CREDENTIAL_STORE_REASON,
-        problem: null,
-      }
-    : await resolveBootCredentialStore({
-        runtimeVersion: Bun.version,
-        namedSecretServices: [APP_SECRETS_SERVICE, APP_SOURCE_TOKEN_SERVICE],
-      })`,
+    `const bootCredentialStore = await resolveBootCredentialStore({
+  runtimeVersion: Bun.version,
+  namedSecretServices: [APP_SECRETS_SERVICE, APP_SOURCE_TOKEN_SERVICE],
+})`,
     "const bootCredentialStore = { store: acceptancePorts.vault, degraded: true, reason: 'the OS credential store is unavailable', problem: null }"
   )
   // Sign-in and pasted usage keys stay in memory: acceptance never reads or writes the OS keyring.
   result = replaceExactlyOnce(
     result,
-    `const authKeychain =
-  agentOwner === 'roam'
-    ? accountlessQualificationKeychain()
-    : await createPlatformKeychainPort({
-        keyringProblem: bootCredentialStore.problem,
-        onWriteFailure: (problem) =>
-          shellLog(\`desktop shell: the OS keyring refused a sign-in write (\${problem})\`),
-      })`,
+    `const authKeychain = await createPlatformKeychainPort({
+  keyringProblem: bootCredentialStore.problem,
+  onWriteFailure: (problem) =>
+    shellLog(\`desktop shell: the OS keyring refused a sign-in write (\${problem})\`),
+})`,
     'const authKeychain = Object.assign(acceptancePorts.authKeychain, { problem: null })'
   )
   result = replaceExactlyOnce(
@@ -103,10 +85,10 @@ export function acceptanceEntryFrom(source: string): string {
   result = replaceExactlyOnce(
     result,
     `createExternalAgentSecrets(
-        isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
-        shellLog,
-        bootCredentialStore.problem
-      )`,
+  isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
+  shellLog,
+  bootCredentialStore.problem
+)`,
     'Promise.resolve(createAcceptanceMemoryKeychainPort())'
   )
   result = replaceExactlyOnce(

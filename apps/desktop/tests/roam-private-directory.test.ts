@@ -14,7 +14,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createRoamHandoffFence } from '../shell/src/pi-device/roam-identity-fence'
 import {
   createWindowsRoamDirectoryPort,
   roamDirectoryPort,
@@ -111,22 +110,6 @@ describe('Windows access lists', () => {
     f.foreign.add(path)
     expect(() => f.directories.create(path)).toThrow('not privately owned')
     expect(existsSync(path)).toBe(false)
-  })
-
-  test('the sign-in marker refuses an open file and a reopened folder', () => {
-    const f = simulated()
-    const root = scratch()
-    const fence = createRoamHandoffFence(root, f.directories)
-    fence.write({ kind: 'cleared' })
-    expect(fence.read()).toEqual({ kind: 'cleared' })
-    const marker = join(root, 'roam-identity', 'handoff-v1.json')
-    rmSync(marker)
-    writeFileSync(marker, '{"kind":"cleared"}')
-    f.open.add(marker)
-    expect(() => fence.read()).toThrow(OwnerOnlyAclError)
-    const reopened = simulated()
-    reopened.open.add(root)
-    expect(() => createRoamHandoffFence(root, reopened.directories)).toThrow(OwnerOnlyAclError)
   })
 })
 

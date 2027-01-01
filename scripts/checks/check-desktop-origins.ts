@@ -121,11 +121,6 @@ export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly str
     files: ['apps/desktop/shell/src/dev-runtime/browser/headless-shell-pin.json'],
   },
   {
-    origin: 'http://local.invalid',
-    reason: 'a reserved base for parsing a relative request path; never requested',
-    files: ['apps/desktop/shell/src/local-agent/roam-pilot.ts'],
-  },
-  {
     origin: 'https://dl.earendil.com',
     reason:
       "Pi Roam's release host the shell process downloads the sha256-pinned runtime from on first use (never the webview)",

@@ -105,7 +105,7 @@ export function killAfterQuit(
   } catch {}
 }
 
-export type ShellExitOptions = Readonly<{
+type ShellExitOptions = Readonly<{
   /** Stops owned processes and resolves after their bounded drain. */
   stopOwned: () => void | Promise<unknown>
   /** Bounds signal-handler drain, including all owned processes. */
@@ -152,7 +152,7 @@ function onAcceptedQuit(app: QuitEvents, quitting: () => void): void {
  * exits. The quit and 'exit' listeners cover every other way out: neither can wait, so they start
  * the stop, and are a no-op once the owned processes were stopped.
  */
-export function installShellExit(options: ShellExitOptions): () => Promise<void> {
+export function installShellExit(options: ShellExitOptions): void {
   const on = options.on ?? ((signal, listener) => process.on(signal, listener))
   const commandOf = options.commandOf ?? processCommand
   const kill = options.kill ?? ((pid, signal) => process.kill(pid, signal))
@@ -176,8 +176,6 @@ export function installShellExit(options: ShellExitOptions): () => Promise<void>
     options.stopNow?.()
   }
   let signalShutdown: Promise<void> | undefined
-  // A window-close request may enter the same bounded path as the signals.
-  // Never install an additional signal handler.
   const shutdown = (): Promise<void> => {
     if (signalShutdown) return signalShutdown
     signalShutdown = (async () => {
@@ -200,5 +198,4 @@ export function installShellExit(options: ShellExitOptions): () => Promise<void>
     // Node's `exit` listeners cannot wait; signal handlers above perform the drain.
     stopAtOnce()
   })
-  return shutdown
 }

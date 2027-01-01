@@ -8,13 +8,11 @@ import { windowsOwnerAcl, type WindowsOwnerAcl } from '../windows-owner-acl'
 /** `private`: nobody else may read it. `profile`: nobody else may change it. */
 type RoamDirectoryAccess = 'private' | 'profile'
 
-export type RoamDirectoryPort = Readonly<{
+type RoamDirectoryPort = Readonly<{
   /** The folder's stable identity. Throws unless it is real, canonical and held to `access`. */
   identity(path: string, access: RoamDirectoryAccess): string
   /** Makes one new private folder. Throws if anything is already there. */
   create(path: string): string
-  /** Throws unless the regular file, in an already proved private folder, is this user's alone. */
-  assertPrivateFile(path: string): void
 }>
 
 // Whoever can act as these accounts already controls every file on the machine.
@@ -22,17 +20,16 @@ const WINDOWS_SYSTEM_OWNERS = new Set(['S-1-5-18', 'S-1-5-32-544'])
 
 const refuse = () => new Error('Roam directory is not privately owned')
 
-/** The path's identity and the time its metadata, access list included, last changed. */
-function realPath(path: string, kind: 'directory' | 'file') {
+/** The folder's identity and the time its metadata, access list included, last changed. */
+function realDirectory(path: string) {
   const stat = lstatSync(path, { bigint: true })
-  const expected = kind === 'directory' ? stat.isDirectory() : stat.isFile()
-  if (!isAbsolute(path) || !expected || realpathSync(path) !== path) throw refuse()
+  if (!isAbsolute(path) || !stat.isDirectory() || realpathSync(path) !== path) throw refuse()
   return { stat, identity: `${stat.dev}:${stat.ino}` }
 }
 
 function createPosixPort(uid: number): RoamDirectoryPort {
   const identity = (path: string, access: RoamDirectoryAccess) => {
-    const found = realPath(path, 'directory')
+    const found = realDirectory(path)
     const forbidden = access === 'private' ? 0o077 : 0o022
     if (Number(found.stat.uid) !== uid || (Number(found.stat.mode) & forbidden) !== 0)
       throw refuse()
@@ -43,10 +40,6 @@ function createPosixPort(uid: number): RoamDirectoryPort {
     create(path) {
       mkdirSync(path, { mode: 0o700 })
       return identity(path, 'private')
-    },
-    assertPrivateFile(path) {
-      const { stat } = realPath(path, 'file')
-      if (Number(stat.uid) !== uid || (Number(stat.mode) & 0o077) !== 0) throw refuse()
     },
   }
 }
@@ -61,30 +54,29 @@ export function createWindowsRoamDirectoryPort(
   // Only the accounts a private list names can give a folder a new owner, so one proof per folder is
   // enough. It is the slow one: it starts PowerShell.
   const owned = new Set<string>()
-  const prove = (path: string, kind: 'directory' | 'file') => {
-    const before = realPath(path, kind)
+  const prove = (path: string) => {
+    const before = realDirectory(path)
     const version = `${before.identity}:${before.stat.ctimeNs}`
     if (proved.get(path) === version) return before.identity
     proved.delete(path)
-    acl.assert(path, kind)
-    // A file needs no owner check: only those accounts can put one in its private folder.
-    if (kind === 'directory' && !owned.has(before.identity)) {
+    acl.assert(path, 'directory')
+    if (!owned.has(before.identity)) {
       const owner = acl.owner(path)
       if (owner !== acl.userSid() && !WINDOWS_SYSTEM_OWNERS.has(owner)) throw refuse()
       owned.add(before.identity)
     }
-    const after = realPath(path, kind)
+    const after = realDirectory(path)
     if (after.identity !== before.identity) throw refuse()
     if (after.stat.ctimeNs === before.stat.ctimeNs) proved.set(path, version)
     return before.identity
   }
   return {
-    identity: (path) => prove(path, 'directory'),
+    identity: (path) => prove(path),
     create(path) {
       mkdirSync(path)
       try {
         acl.restrict(path, 'directory')
-        return prove(path, 'directory')
+        return prove(path)
       } catch (error) {
         try {
           rmdirSync(path)
@@ -94,7 +86,6 @@ export function createWindowsRoamDirectoryPort(
         throw error
       }
     },
-    assertPrivateFile: (path) => void prove(path, 'file'),
   }
 }
 

@@ -14,11 +14,6 @@ import type { GatewayMessage } from './messaging/gateway'
 import { TelegramError, type PrivateMessage } from './messaging/telegram'
 import { unstartedMessagingTurn } from './messaging/turn-state'
 import { createDeliveryBackoff } from './delivery-backoff'
-import {
-  routeLocalRoamPilot,
-  roamPilotUnavailable,
-  type createBoundRoamPilotPort,
-} from './roam-pilot'
 import { createRoamGroup, unreadInGroup } from './roam-group'
 import { createRoamRoutes } from './roam-routes'
 import { ROAM_TURN_HOST, type RoamTurns } from './roam-turns'
@@ -206,8 +201,6 @@ export type LocalAgentOptions = Readonly<{
   now?: () => Date
   /** App workspace from the desktop identity authority, not the Pi host pairing or a request. */
   trustedTaskWorkspaceId?: () => string | undefined
-  /** Explicit local read-only trial; absent during normal desktop startup. */
-  roamPilot?: ReturnType<typeof createBoundRoamPilotPort>
   /** This machine's Roam. Left out, every Roam request is answered as off. */
   roam?: Pick<ReturnType<typeof createRoamRoutes>, 'handle'>
   /** Runs the agents' turns in this machine's Pi Roam. */
@@ -2766,8 +2759,6 @@ export function createLocalAgent(options: LocalAgentOptions) {
     request: LocalAgentRequest,
     fromTurnDriver = false
   ): Promise<LocalAgentResponse> {
-    const pilot = routeLocalRoamPilot(request, options.roamPilot)
-    if (pilot) return pilot
     const url = new URL(request.path, LOCAL_PATH_BASE)
     const match =
       WORKSPACE_PATH.exec(url.pathname) ??
@@ -2780,8 +2771,6 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const method = request.method.toUpperCase()
     const body = request.body
     const [head, second, third, fourth] = segments
-    // Reject normalized or encoded aliases of the reserved source route too.
-    if (head === 'roam-pilot') return roamPilotUnavailable()
     if (head === 'roam')
       return (options.roam ?? roamOff).handle(workspaceId, segments.slice(1), method, body)
 

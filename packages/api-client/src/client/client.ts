@@ -18,8 +18,6 @@ import type { createRelayLeadTurn } from '../relay-lead-turn'
 import {
   localAgentResponse,
   localAgentWorkspace,
-  readLocalRoamPilotSessionPage,
-  readLocalRoamPilotSessions,
   type LocalAgentPort,
   type SignedInExternalAgentPort,
 } from '../local-agent'
@@ -244,8 +242,6 @@ const MAX_LEAD_TURN_RECORDS = 32
 /** A read that something a person did waits for (stop, start, answer): never held back. */
 const URGENT = { priority: 'high' } as const
 
-const roamPilotUnavailable = () =>
-  localAgentResponse({ handled: true, status: 503, body: { code: 'workspace_unavailable' } })
 const ROAM_OFF = { error: { code: 'off' } }
 
 export class AgentHqApiClient {
@@ -763,46 +759,6 @@ export class AgentHqApiClient {
     // An answer from the port served before must not count for the workspace's new route.
     if (roamPort() !== port) throw new Error('local_agent_changed')
     return answer.handled ? answer.body : ROAM_OFF
-  }
-
-  /** @public Discover the opt-in Roam sessions on the registered local workspace port only. */
-  readRoamPilotSessions(workspaceId: string): Promise<Response> {
-    return this.readRoamPilot(workspaceId, (port) => readLocalRoamPilotSessions(port, workspaceId))
-  }
-
-  /** @public Read a discovered native session page using the SDK-validated query. */
-  readRoamPilotSessionPage(
-    workspaceId: string,
-    session: string,
-    query: unknown
-  ): Promise<Response> {
-    return this.readRoamPilot(workspaceId, (port) =>
-      readLocalRoamPilotSessionPage(port, workspaceId, session, query)
-    )
-  }
-
-  private async readRoamPilot(
-    workspaceId: string,
-    read: (port: Pick<LocalAgentPort, 'request'>) => Promise<Response>
-  ): Promise<Response> {
-    const port = this.localAgentPort(workspaceId)
-    if (!port) return roamPilotUnavailable()
-    let changed = false
-    const unsubscribe = this.onLocalAgentChange((id) => {
-      if (id === workspaceId) changed = true
-    })
-    const current = () => !changed && this.localAgentPort(workspaceId) === port
-    try {
-      // A transition while encoding a query must not even dispatch to the old port.
-      const response = await read({
-        request: async (request) => (current() ? port.request(request) : { handled: false }),
-      })
-      return current() ? response : roamPilotUnavailable()
-    } catch {
-      return roamPilotUnavailable()
-    } finally {
-      unsubscribe()
-    }
   }
 
   /** This machine's chat connections: its own workspace's, or the signed-in one's. */
