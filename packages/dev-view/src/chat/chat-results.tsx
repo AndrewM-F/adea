@@ -7,6 +7,7 @@ import { FileTree } from '@adea-ai/ui/components/composites/file-tree'
 import { Plan, type PlanStepStatus } from '@adea-ai/ui/components/composites/plan'
 import { StackTrace } from '@adea-ai/ui/components/composites/stack-trace'
 import {
+  TASK_ITEM_STATUS_LABELS,
   TaskItemList,
   TaskItemRow,
   type TaskItemStatus,
@@ -602,6 +603,9 @@ const taskStepStatusFor = cachedByObjectLive(
     STEP_STATUS(item.status, live) as TaskItemStatus | undefined
 )
 
+const statusLabelFor = (status: TaskItemStatus | undefined) =>
+  status === undefined ? '' : TASK_ITEM_STATUS_LABELS[status]
+
 function TaskResult(props: {
   task: ChatTaskResult
   live: boolean
@@ -628,11 +632,15 @@ function TaskResult(props: {
                 {(item) => {
                   const text = item.title
                   const description = item.description
+                  const status = () => taskStepStatusFor(item, live())
                   return (
                     <TaskItemRow
                       text={text}
                       description={description}
-                      status={taskStepStatusFor(item, live())}
+                      status={status()}
+                      // Without its own word the row reads the status it shows, which throws when
+                      // the turn ends and an unfinished item stops having one.
+                      statusLabel={statusLabelFor(status())}
                     />
                   )
                 }}
