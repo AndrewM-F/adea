@@ -1377,9 +1377,6 @@ export function toastRegionHotkey(): string {
     .join('+')
 }
 
-/** The toast hotkey's default, for code that cannot wait for the registry. */
-export const TOAST_REGION_HOTKEY = 'alt+shift+t'
-
 export type ShortcutRow = Readonly<{
   id: string
   label: string

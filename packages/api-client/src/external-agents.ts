@@ -62,28 +62,11 @@ export type ApiExternalAgentConnection = Readonly<{
   revokedAt: string | null
 }>
 
-export type ApiExternalAgentConnectionCreateInput = Readonly<{
-  provider: ExternalAgentProvider
-  label: string
-  /** The device's X25519 public key, base64url (32 bytes); every reply is sealed to it. */
-  recipientKey: string
-}>
-
 /** The token is shown once, for the person to paste into the provider; only its hash is kept. */
 export type ApiExternalAgentConnectionCreated = Readonly<{
   connection: ApiExternalAgentConnection
   token: string
   mcpUrl: string
-}>
-
-export type ApiExternalAgentDeliveryInput = Readonly<{
-  deliveryKey: string
-  purpose: ExternalAgentDeliveryPurpose
-  conversationRef: string
-  /** SHA-256 (hex) of the claim the device hands the agent; the claim itself stays on the device. */
-  claimDigest: string
-  /** After this many seconds a reply is late (it still lands). At most a day. */
-  answerWithinSeconds: number
 }>
 
 export type ApiExternalAgentDelivery = Readonly<{
@@ -836,7 +819,6 @@ export type ApiExternalAgentSubscription = Readonly<{
   updatedAt: string
 }>
 
-export const EXTERNAL_AGENT_SUBSCRIPTION_ID = /^sub_[a-f0-9]{40}$/
 /** An access token the OAuth flow issues for one link, a refresh token, and a one-time code. */
 export const EXTERNAL_AGENT_ACCESS_TOKEN = /^xoa_[A-Za-z0-9_-]{43}$/
 export const EXTERNAL_AGENT_REFRESH_TOKEN = /^xor_[A-Za-z0-9_-]{43}$/

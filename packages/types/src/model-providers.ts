@@ -5,9 +5,6 @@
 // providers that need a region, resource or account id (Bedrock, Azure, Vertex, Cloudflare) are
 // left out. Sign in: the harnesses whose own CLI sign-in Adea runs for the user, the way OpenCode
 // runs `claude auth login` for Claude.
-//
-// Keep the API-key ids equal to the host's set: the shell refuses any other id before a key leaves
-// the window.
 
 export type ApiKeyProvider = Readonly<{
   id: string
@@ -104,11 +101,6 @@ export const API_KEY_PROVIDERS: readonly ApiKeyProvider[] = Object.freeze([
   { id: 'zai-coding-cn', name: 'Z.AI Coding CN' },
 ] satisfies ApiKeyProvider[])
 
-/** Provider ids a pasted key may be added for. */
-export const API_KEY_PROVIDER_IDS: ReadonlySet<string> = new Set(
-  API_KEY_PROVIDERS.map((provider) => provider.id)
-)
-
 export function apiKeyProvider(id: string): ApiKeyProvider | undefined {
   return API_KEY_PROVIDERS.find((provider) => provider.id === id)
 }
@@ -116,15 +108,6 @@ export function apiKeyProvider(id: string): ApiKeyProvider | undefined {
 /** A provider id as people read it; an id outside the catalog reads as itself. */
 export function providerName(id: string): string {
   return apiKeyProvider(id)?.name ?? id
-}
-
-/** Popular providers first, in their order, then the rest by name. */
-export function apiKeyProvidersInOrder(): readonly ApiKeyProvider[] {
-  return API_KEY_PROVIDERS.toSorted((left, right) => {
-    if (left.popular !== undefined || right.popular !== undefined)
-      return (left.popular ?? Number.MAX_SAFE_INTEGER) - (right.popular ?? Number.MAX_SAFE_INTEGER)
-    return left.name.localeCompare(right.name, 'en')
-  })
 }
 
 /** A readable name for a provider's model id: `claude-opus-5-5` reads "Claude Opus 5.5". */

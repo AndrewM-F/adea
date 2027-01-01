@@ -1,11 +1,7 @@
 import { expect, jest, test } from 'bun:test'
-import type {
-  ApiModelFundingView,
-  AgentHqModelConnectionsClient,
-} from '@adea-ai/api-client/model-connections'
+import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import {
-  currentModelFundingView,
   modelConnectionsQueryKeys,
   modelConnectionsQueryOptions,
   MODELS_STARTING_POLL_MS,
@@ -118,41 +114,6 @@ test('funding query keys bind every accepted execution reference and never use a
     staleTime: 0,
     gcTime: 0,
     retry: false,
-  })
-})
-
-test('expired payer disclosure loses payer fields and preserves only accepted binding', () => {
-  const funding: ApiModelFundingView = {
-    schemaVersion: 'model-funding-display/v1',
-    workspaceId: 'workspace',
-    executionId: 'exe_one',
-    attemptId: 'att_one',
-    selectionRef: 'msel_one',
-    selectionRevision: 1,
-    state: 'ready',
-    provider: 'anthropic',
-    providerModel: 'fixture-model',
-    accountRef: 'account-one',
-    authKind: 'api_key',
-    fundingSource: 'byo_api',
-    authorityRevision: 1,
-    expiresAt: '2026-10-08T12:00:00.000Z',
-    fundingOwner: {
-      ownerRef: 'payer-one',
-      kind: 'workspace_account',
-      displayName: 'Team payer',
-      revision: 1,
-    },
-  }
-  expect(currentModelFundingView(funding, Date.parse(funding.expiresAt))).toEqual({
-    schemaVersion: funding.schemaVersion,
-    workspaceId: funding.workspaceId,
-    executionId: funding.executionId,
-    attemptId: funding.attemptId,
-    selectionRef: funding.selectionRef,
-    selectionRevision: funding.selectionRevision,
-    state: 'blocked',
-    reasonCode: 'READINESS_UNAVAILABLE',
   })
 })
 

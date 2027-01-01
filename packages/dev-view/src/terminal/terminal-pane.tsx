@@ -41,12 +41,7 @@ import {
   type ClipboardOutcome,
 } from './clipboard'
 import { createCellFitWatch, readCellSize } from './cell-fit'
-import {
-  claimSurfacePaste,
-  createCtrlVPasteFallback,
-  createEditorState,
-  pasteConfirmationDescription,
-} from './editor'
+import { claimSurfacePaste, createCtrlVPasteFallback, pasteConfirmationDescription } from './editor'
 import {
   createIntegrationState,
   integrationAnnouncement,
@@ -385,7 +380,6 @@ export function TerminalPane(props: TerminalPaneProps) {
   const policy = createRendererPolicy()
   const [policyVersion, setPolicyVersion] = createSignal(0)
   const [blocks, setBlocks] = createSignal(createBlocksState())
-  const [editor] = createSignal(untrack(() => createEditorState(props.commandHistory ?? [])))
   const [connection, setConnection] = createSignal('connecting')
   /** The process exited and the stream is gone: an ended terminal, not a reconnect to wait for. */
   const ended = () => props.ended === true && connection() !== 'open'
@@ -559,12 +553,7 @@ export function TerminalPane(props: TerminalPaneProps) {
    * keys that cannot reach it.
    */
   const showCommandInput = () =>
-    view() === 'adea' &&
-    editor().mode === 'compose' &&
-    !altScreen() &&
-    runningAgent() === undefined &&
-    !tuiRuns() &&
-    gridBlocks()
+    view() === 'adea' && !altScreen() && runningAgent() === undefined && !tuiRuns() && gridBlocks()
   /** A command runs: the input holds its place but takes no typing; the program reads the keys. */
   const inputBusy = () => gridBlocks() && currentBlock()?.state === 'running'
   /**
@@ -1480,7 +1469,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       !event.currentTarget.contains(event.target)
     )
       return
-    if (runPaneKeyAction(routePaneKey(event, editor().mode), event) || runBlockKey(event)) return
+    if (runPaneKeyAction(routePaneKey(event), event) || runBlockKey(event)) return
     if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event)) return
     const target = event.target instanceof Element ? event.target : undefined
     if (target?.closest('.dev-terminal-search')) {
@@ -1928,7 +1917,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       // terminal's search and the Dev view's focus mode, and in a terminal it means search
       // (the Dev view's keyboard controller leaves pane keys to the pane). xterm asks again for
       // the key's keypress and keyup: those are swallowed, so one press copies once.
-      const paneAction = routePaneKey(event, editor().mode)
+      const paneAction = routePaneKey(event)
       if (paneAction !== 'none') {
         if (event.type === 'keydown') runPaneKeyAction(paneAction, event)
         return false
@@ -1939,7 +1928,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       if (isDevChordInTerminal(event)) return false
       // Off a Mac, plain Ctrl+V (including Omarchy's Super+V) lets the browser's paste event run
       // so text pastes cleanly; if the clipboard holds media or no text, ctrlVPaste sends raw 0x16.
-      if (isSurfacePasteKey(event, editor().mode, inTui() && !toolbarAgent())) {
+      if (isSurfacePasteKey(event, inTui() && !toolbarAgent())) {
         if (event.type === 'keydown') ctrlVPaste.arm()
         return false
       }

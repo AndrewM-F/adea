@@ -244,23 +244,6 @@ export function isCustomProjectIcon(iconKey: string | null | undefined): iconKey
   return typeof iconKey === 'string' && !AUTOMATIC_PROJECT_ICON_KEYS.has(iconKey)
 }
 
-export type ProjectIconPresentation =
-  | Readonly<{ kind: 'custom'; iconKey: string }>
-  | Readonly<{ kind: 'automatic'; icon: ExecutionLocationIcon }>
-  | Readonly<{ kind: 'default' }>
-
-/**
- * What a project row draws: the person's icon whenever they chose one (no host change replaces
- * it), else the automatic icon of its resolved location, else the default folder.
- */
-export function projectIconPresentation(
-  iconKey: string | null | undefined,
-  location: ExecutionLocationIcon | undefined
-): ProjectIconPresentation {
-  if (isCustomProjectIcon(iconKey)) return { kind: 'custom', iconKey }
-  return location ? { kind: 'automatic', icon: location } : { kind: 'default' }
-}
-
 const OS_WORDS: Readonly<Record<'macos' | 'windows' | 'linux', string>> = {
   macos: 'macOS',
   windows: 'Windows',

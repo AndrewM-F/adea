@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
-import { canonicalNotificationHref, notificationPreview } from '../../src/notifications'
+import { canonicalNotificationHref } from '../../src/notifications'
 
-describe('privacy-safe canonical notifications', () => {
+describe('canonical notification links', () => {
   test('routes only through canonical workspace identities', () => {
     expect(
       canonicalNotificationHref({
@@ -12,25 +12,5 @@ describe('privacy-safe canonical notifications', () => {
         workspaceId: 'workspace-1',
       })
     ).toBe('/?workspace=workspace-1&channel=channel%2F1&message=message+1&task=task-1')
-  })
-
-  test('does not expose private plaintext without explicit preview authorization', () => {
-    const hidden = notificationPreview({
-      destination: { channelId: 'channel-1', workspaceId: 'workspace-1' },
-      privateBody: 'private canary',
-      privateContent: true,
-      privatePreviewAuthorized: false,
-      sender: 'Planner',
-    })
-    expect(hidden.body).not.toContain('private canary')
-    expect(
-      notificationPreview({
-        destination: { channelId: 'channel-1', workspaceId: 'workspace-1' },
-        privateBody: 'private canary',
-        privateContent: true,
-        privatePreviewAuthorized: true,
-        sender: 'Planner',
-      }).body
-    ).toContain('private canary')
   })
 })

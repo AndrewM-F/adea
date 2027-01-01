@@ -16,8 +16,6 @@ import {
   groupStatus,
   listCheckState,
   moveChangeFocus,
-  hunkHeader,
-  renderUnifiedDiff,
   sameDiffHunks,
   sameDiffLines,
   splitFileHunks,
@@ -201,27 +199,6 @@ describe('source control model', () => {
     )
   })
 
-  test('renderUnifiedDiff bounds output with an explicit truncation budget', () => {
-    const hunk: DiffHunk = {
-      path: { worktreeId: 'wt', rootIdentity: { mtimeNs: '1', size: '1' }, relativePath: 'a.ts' },
-      oldStart: 1,
-      oldLines: 2,
-      newStart: 1,
-      newLines: 2,
-      lines: [
-        { kind: 'context', text: 'keep' },
-        { kind: 'delete', text: 'old' },
-        { kind: 'add', text: 'new' },
-      ],
-    }
-    const rendered = renderUnifiedDiff([hunk])
-    expect(rendered.length).toBe(4)
-    expect(rendered[0]?.kind).toBe('meta')
-    expect(rendered[2]?.text).toBe('-old')
-    // Budget of 2 lines: the header plus one line, never an unbounded dump.
-    expect(renderUnifiedDiff([hunk], 2).length).toBe(2)
-  })
-
   test('splitFileHunks groups the diff page into per-file hunk lists in order', () => {
     const groups = splitFileHunks([
       hunkOf('a.ts', 1),
@@ -346,23 +323,6 @@ describe('source control model', () => {
     }
     expect(sameDiffHunks([left], [changedRange])).toBe(false)
     expect(earlyLines.reads()).toBe(0)
-  })
-
-  test('hunkHeader derives the @@ header from the structural ranges', () => {
-    expect(
-      hunkHeader({
-        path: {
-          worktreeId: 'wt',
-          rootIdentity: { mtimeNs: '1', size: '1' },
-          relativePath: 'src/a.ts',
-        },
-        oldStart: 3,
-        oldLines: 0,
-        newStart: 4,
-        newLines: 2,
-        lines: [],
-      })
-    ).toBe('@@ -3,0 +4,2 @@ src/a.ts')
   })
 })
 

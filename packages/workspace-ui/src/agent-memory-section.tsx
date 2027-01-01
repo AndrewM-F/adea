@@ -36,7 +36,6 @@ import {
   Show,
   untrack,
 } from 'solid-js'
-import { deviceTimeZone } from '@adea-ai/state/device-time-zone'
 
 import { createClientRequestId } from './request-id'
 import { deviceDateFormat } from './device-date-format'
@@ -78,8 +77,6 @@ const DAY_YEAR = deviceDateFormat(
 )
 
 const MEMORY_DAY_LABEL_CACHE_MAX = 2_048
-const memoryDayLabels = new Map<string, string>()
-let memoryDayLabelsZone: string | undefined
 const sameLocalDay = (left: Date, right: Date) =>
   left.getFullYear() === right.getFullYear() &&
   left.getMonth() === right.getMonth() &&
@@ -109,19 +106,6 @@ function memoryDateOf(
   return label
 }
 
-/** "today", "Dec 12", or "Dec 12, 2025" for another year. */
-export function memoryDate(iso: string, now = new Date()): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  if (sameLocalDay(date, now)) return 'today'
-  const zone = deviceTimeZone()
-  if (memoryDayLabelsZone !== zone) {
-    memoryDayLabelsZone = zone
-    memoryDayLabels.clear()
-  }
-  return memoryDateOf(date, now, memoryDayLabels, DAY(), DAY_YEAR())
-}
-
 function memorySourceOrigin(entry: ApiAgentMemoryEntry, agentName: string): string {
   const source = entry.source
   if (!source) return 'Source not recorded'
@@ -143,20 +127,6 @@ function memorySourceLineOf(
   const origin = memorySourceOrigin(entry, agentName)
   const date = new Date(entry.createdAt)
   const dayLabel = memoryDateOf(date, now, labels, day, dayYear)
-  return dayLabel ? `${origin} · ${dayLabel}` : origin
-}
-
-/**
- * Where a fact came from, in one line: its kind and, while it still opens, its title, then the
- * day. A source that no longer opens says so and shows nothing of what it was.
- */
-export function memorySourceLine(
-  entry: ApiAgentMemoryEntry,
-  agentName: string,
-  now = new Date()
-): string {
-  const origin = memorySourceOrigin(entry, agentName)
-  const dayLabel = memoryDate(entry.createdAt, now)
   return dayLabel ? `${origin} · ${dayLabel}` : origin
 }
 

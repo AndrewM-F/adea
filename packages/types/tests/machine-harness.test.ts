@@ -5,7 +5,6 @@ import {
   buildHostHarnessInventory,
   guestHarnessInventoryUnavailable,
   harnessInstallChecked,
-  isHarnessReadyOn,
   isNewerHarnessVersion,
 } from '../src/machine-harness'
 
@@ -49,8 +48,6 @@ describe('a machine’s host harness inventory', () => {
       install: 'one_click',
       uninstall: 'unsupported',
     })
-    expect(isHarnessReadyOn(inventory, 'pi')).toBe(true)
-    expect(isHarnessReadyOn(inventory, 'codex')).toBe(false)
   })
 
   test('an unscanned machine lists only what it could install; none installed is allowed', () => {

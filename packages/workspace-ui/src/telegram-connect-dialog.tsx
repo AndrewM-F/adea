@@ -606,17 +606,3 @@ export function MessagingConnectDialog(
     </ModalDialog>
   )
 }
-
-/**
- * Settings › Connections › Messaging › Telegram: the shared dialog for Telegram, kept under its
- * original name for existing callers.
- */
-export function TelegramConnectDialog(
-  props: Readonly<{
-    agents: readonly AgentSummary[]
-    service: MessagingConnectionsService
-    onClose: () => void
-  }>
-) {
-  return <MessagingConnectDialog provider="telegram" {...props} />
-}

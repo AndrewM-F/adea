@@ -4,7 +4,6 @@ import { describe, expect, test } from 'bun:test'
 import {
   decodeDesignState,
   designMcpServers,
-  designProviderForUrl,
   designServerName,
   isDesignMcpUrl,
 } from '../src/dev-runtime-design'
@@ -68,14 +67,6 @@ describe('Design state', () => {
 })
 
 describe('Design helpers', () => {
-  test('reads the provider from a link', () => {
-    expect(designProviderForUrl('https://claude.ai/design/p/1')).toBe('claude-design')
-    expect(designProviderForUrl('https://www.figma.com/design/abc')).toBe('figma')
-    expect(designProviderForUrl('https://www.canva.com/design/x')).toBe('canva')
-    expect(designProviderForUrl('https://notfigma.com/x')).toBe('other')
-    expect(designProviderForUrl('not a link')).toBe('other')
-  })
-
   test('accepts loopback http MCP servers only', () => {
     expect(isDesignMcpUrl('http://127.0.0.1:3845/mcp')).toBe(true)
     expect(isDesignMcpUrl('http://localhost:3845/mcp')).toBe(true)

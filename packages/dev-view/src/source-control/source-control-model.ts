@@ -220,34 +220,6 @@ export type RenderedDiffLine = Readonly<{
   text: string
 }>
 
-/** Plain-text unified diff fallback with a hard line budget: oversized diffs
- *  truncate with an explicit marker instead of freezing the pane. */
-export function renderUnifiedDiff(
-  hunks: readonly DiffHunk[],
-  budgetLines = 4000
-): readonly RenderedDiffLine[] {
-  const lines: RenderedDiffLine[] = []
-  let emitted = 0
-  for (const hunk of hunks) {
-    if (emitted >= budgetLines) break
-    lines.push({ kind: 'meta', text: hunkHeader(hunk) })
-    emitted += 1
-    for (const line of hunk.lines) {
-      if (emitted >= budgetLines) break
-      const prefix = line.kind === 'add' ? '+' : line.kind === 'delete' ? '-' : ' '
-      lines.push({ kind: line.kind, text: `${prefix}${line.text}` })
-      emitted += 1
-    }
-  }
-  return lines
-}
-
-/** The `@@ -a,b +c,d @@` header line for one hunk (the provider's DTO carries
- *  the ranges structurally, so the header is derived, never parsed). */
-export function hunkHeader(hunk: DiffHunk): string {
-  return `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.path.relativePath}`
-}
-
 function sameFileIdentity(
   left: DiffHunk['path']['rootIdentity'],
   right: DiffHunk['path']['rootIdentity']

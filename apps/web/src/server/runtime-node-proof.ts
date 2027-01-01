@@ -143,32 +143,3 @@ async function verifyEd25519(
     message as unknown as BufferSource
   )
 }
-
-/** Why a proof was refused, in terms a client can act on. */
-export function proofRefusalMessage(reason: RuntimeNodeProofRefusal): string {
-  switch (reason) {
-    case 'challenge_expired':
-      return 'Runtime node challenge expired; request a new one'
-    case 'challenge_used':
-      return 'Runtime node challenge was already used'
-    case 'invalid':
-      return 'Runtime node proof did not verify'
-    case 'key_mismatch':
-      return 'Runtime node key class does not match its role'
-    case 'not_found':
-      return 'Runtime node unavailable'
-    case 'revoked':
-      return 'Runtime node is revoked'
-    case 'unauthorized':
-      return 'Runtime node is not eligible for commands'
-  }
-}
-
-export type RuntimeNodeProofRefusal =
-  | 'challenge_expired'
-  | 'challenge_used'
-  | 'invalid'
-  | 'key_mismatch'
-  | 'not_found'
-  | 'revoked'
-  | 'unauthorized'

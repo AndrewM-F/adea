@@ -12,7 +12,6 @@ import {
   adbEmuKillArgv,
   androidGestureArgv,
   emulatorBootArgv,
-  mergeAndroidDevices,
   normalizedToDevicePixels,
   parseAdbDevices,
   parseAvdList,
@@ -217,32 +216,6 @@ describe('inventory parsing', () => {
     ).toEqual(['Pixel_7', 'responsive', 'Pixel_Tablet'])
     expect(parseAvdList('no avds found')).toEqual([])
     expect(parseAvdList('/tmp/not-an-avd')).toEqual([])
-  })
-
-  test('merges running devices with shutdown AVDs (orca fixture)', () => {
-    const merged = mergeAndroidDevices(
-      parseAdbDevices(
-        'List of devices attached\nemulator-5554 device product:x model:sdk_gphone64'
-      ),
-      ['Pixel_7', 'Pixel_Tablet'],
-      new Map([['emulator-5554', 'Pixel_7']])
-    )
-    expect(merged).toEqual([
-      {
-        id: 'emulator-5554',
-        name: 'Pixel_7',
-        state: 'booted',
-        detail: 'emulator',
-        isEmulator: true,
-      },
-      {
-        id: 'Pixel_Tablet',
-        name: 'Pixel_Tablet',
-        state: 'shutdown',
-        detail: 'avd',
-        isEmulator: true,
-      },
-    ])
   })
 
   test('fixed argv templates for every probe and control command', () => {

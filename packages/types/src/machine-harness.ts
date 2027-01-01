@@ -197,10 +197,3 @@ export function buildHostHarnessInventory(input: {
     entries: [...installed, ...available],
   }
 }
-
-/** Whether a session on this machine could start `harnessId` now: installed and signed in. */
-export function isHarnessReadyOn(inventory: HostHarnessInventory, harnessId: string): boolean {
-  return inventory.entries.some(
-    (entry) => entry.harnessId === harnessId && entry.state === 'installed'
-  )
-}

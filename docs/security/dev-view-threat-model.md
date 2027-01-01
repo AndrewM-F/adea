@@ -28,8 +28,7 @@ loopback invoke/event bridge is explicitly not sufficient; the signed channel in
 
 In scope:
 
-- `packages/dev-view/src/**`, `packages/types/src/dev-runtime.ts`,
-  `packages/data/src/dev-runtime.ts`;
+- `packages/dev-view/src/**`, `packages/types/src/dev-runtime.ts`;
 - `apps/web/src/lib/desktop-dev-runtime.ts` and the existing platform/bridge
   seams it uses;
 - `apps/desktop/shell/src/dev-runtime/**` and M10/M11/runtime-node integrations;
@@ -255,7 +254,6 @@ browsed-page loopback access is not removed before privileged M12 commands.
 | `apps/desktop/shell/src/dev-runtime/**`                                                 | privileged filesystem/process/browser execution                 | TM-001–TM-014, TM-018  |
 | `apps/desktop/shell/src/dev-runtime/computeruse/**`                                     | consented desktop capture/input authority gate, consent records | TM-006, TM-015–TM-017  |
 | `packages/types/src/dev-runtime.ts`                                                     | decoder, scope, identity, generation, error contract            | TM-001, TM-006, TM-013 |
-| `packages/data/src/dev-runtime.ts`                                                      | private server-state cache and cross-node invalidation          | TM-011, TM-013         |
 | `packages/dev-view/src/**`                                                              | untrusted rendering, input ownership, App Library               | TM-005, TM-009, TM-011 |
 | `packages/workspace-ui/src/platform.ts`                                                 | capability seam and unavailable behavior                        | TM-001                 |
 | `packages/workspace-ui/src/plugins.ts`                                                  | verified catalog/install boundary                               | TM-009                 |

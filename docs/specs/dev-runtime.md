@@ -87,8 +87,6 @@ presented as terminal output.
 
 - `packages/types/src/dev-runtime.ts`: IDs, enums, request/response/event DTOs,
   versioned decoders; no UI or host imports.
-- `packages/data/src/dev-runtime.ts`: query keys, provider context, cache and
-  invalidation; no desktop imports.
 - `packages/dev-view/src/**`: Solid UI only, through `WorkspacePlatformServices`.
 - `apps/web/src/lib/desktop-dev-runtime.ts`: desktop provider adapter only.
 - `apps/desktop/shell/src/dev-runtime/**`: privileged host adapters behind M10.
@@ -5959,7 +5957,7 @@ yields to the browser's paste event so plain text pastes through bracketed
 paste (covering Linux/Windows `Ctrl+V` and Omarchy's `Super+V`), while a
 media-only or empty clipboard still delivers raw `0x16` to the PTY. If no
 paste arrives, releasing V or starting the next input delivers that byte
-before the next key. Blur cancels it. Explicit raw mode and non-agent TUIs
+before the next key. Blur cancels it. Non-agent TUIs
 keep Ctrl+V as a program key regardless of the clipboard. IME
 composition and TUI raw-mode key routing keep
 full-screen applications in control of every key, with the pane intercepting
@@ -9225,9 +9223,7 @@ a pure fold over the shared run registry:
 
 The command itself is still scope-admitted for the active scope only; a
 sibling workspace's id is returned as data and never becomes an authorized
-scope. The read writes nothing. The client helper `workspaceSummaries()` in
-`apps/web/src/lib/desktop-dev-runtime.ts` is a one-shot pull that fails
-closed to `undefined`; the consuming UI owns polling cadence.
+scope. The read writes nothing.
 
 ### Desktop harness notifications
 
@@ -13105,9 +13101,7 @@ files in the same commit:
   and foreign-scope refusals; an audit record with the operation only; no
   other authority partition opened or created; a scope's run-registry write
   preserving other scopes' runs), `packages/types/tests/dev-runtime.test.ts`
-  (the strict `WorkspaceRunSummary` reply decoder and empty request body),
-  and `apps/web/test/desktop-workspace-summary.test.ts` (the fail-closed
-  `workspaceSummaries()` client helper);
+  (the strict `WorkspaceRunSummary` reply decoder and empty request body);
 - `apps/desktop/tests/dev-runtime-connections.test.ts` — Workspace
   connections: git hosting CRUD with version conflicts and vault validation
   (unknown/foreign refs `not_found`, host mismatch `identity_mismatch`, SSH
@@ -13245,7 +13239,8 @@ files in the same commit:
   Herdr Core transport, and input authority sections;
   `packages/dev-view/tests/terminal-transport.test.ts` and
   `packages/dev-view/tests/terminal-renderer-editor.test.ts` pin the client
-  transport, renderer fallback policy, command blocks, and bottom editor;
+  transport, renderer fallback policy, command blocks, and paste
+  confirmation;
   `apps/desktop/tests/dev-runtime-roots.test.ts`,
   `apps/desktop/tests/dev-runtime-vault.test.ts`, and
   `apps/desktop/tests/dev-runtime-grants.test.ts` pin the M10 #34

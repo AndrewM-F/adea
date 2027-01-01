@@ -259,43 +259,9 @@ export function parseAvdList(stdout: string): readonly string[] {
     .filter((line) => line.length > 0 && !isNoAvdsMessage(line) && !logPrefix.test(line))
 }
 
-export type MergedAndroidDevice = Readonly<{
-  id: string
-  name: string
-  state: 'booted' | 'shutdown'
-  detail: 'emulator' | 'device' | 'avd'
-  isEmulator: boolean
-}>
-
 /** The AVD's name from `adb emu avd name`, whose next line is the console's "OK". */
 export function avdNameFrom(stdout: string): string {
   return (stdout.split(/\r?\n/)[0] ?? '').trim()
-}
-
-/** Merges running adb devices with shutdown AVDs (Orca mergeAndroidDevices). */
-export function mergeAndroidDevices(
-  running: readonly AdbDevice[],
-  avds: readonly string[],
-  runningAvdNameBySerial: ReadonlyMap<string, string>
-): readonly MergedAndroidDevice[] {
-  const merged: MergedAndroidDevice[] = []
-  const bootedAvdNames = new Set<string>()
-  for (const device of running) {
-    const avdName = device.isEmulator ? (runningAvdNameBySerial.get(device.serial) ?? null) : null
-    if (avdName) bootedAvdNames.add(avdName)
-    merged.push({
-      id: device.serial,
-      name: avdName ?? device.model ?? device.serial,
-      state: 'booted',
-      detail: device.isEmulator ? 'emulator' : 'device',
-      isEmulator: device.isEmulator,
-    })
-  }
-  for (const avd of avds) {
-    if (bootedAvdNames.has(avd)) continue
-    merged.push({ id: avd, name: avd, state: 'shutdown', detail: 'avd', isEmulator: true })
-  }
-  return merged
 }
 
 // ── Fixed argv templates ────────────────────────────────────────────────────

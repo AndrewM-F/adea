@@ -10,7 +10,6 @@
 // byte. IME composition keydowns (isComposing / keyCode 229) are never
 // intercepted, so composition confirm/cancel keys are untouched.
 import { matchShortcut, shortcutPlatform } from '../shortcuts'
-import type { EditorMode } from './editor'
 
 /** The minimal key facts the routing decision needs (DOM-event shaped). */
 export type PaneKeyEvent = Readonly<{
@@ -55,12 +54,8 @@ const isInsertCopy = (event: PaneKeyEvent) =>
  * Omarchy's Super+V (and Linux/Windows Ctrl+V) sends it to non-terminal windows like Adea. On
  * macOS Cmd+V already fires paste, so Ctrl+V stays raw 0x16 for media paste, readline and Vim.
  */
-export function isSurfacePasteKey(
-  event: PaneKeyEvent,
-  mode: EditorMode = 'compose',
-  rawProgram = false
-): boolean {
-  if (mode === 'raw' || rawProgram) return false
+export function isSurfacePasteKey(event: PaneKeyEvent, rawProgram = false): boolean {
+  if (rawProgram) return false
   if (isImeComposing(event) || shortcutPlatform() === 'mac') return false
   return (
     event.ctrlKey &&
@@ -74,11 +69,9 @@ export function isSurfacePasteKey(
 /**
  * Routes one surface keydown. `'none'` hands the key to the terminal
  * untouched; the pane actions execute in the pane and must never reach
- * the PTY. Both modes route identically — raw mode is pass-through by
- * construction, and the editor (compose mode) is a separate element that
- * rarely sees surface keys at all.
+ * the PTY.
  */
-export function routePaneKey(event: PaneKeyEvent, _mode: EditorMode): PaneKeyAction {
+export function routePaneKey(event: PaneKeyEvent): PaneKeyAction {
   if (isImeComposing(event)) return 'none'
   if (isSearchShortcut(event)) return 'search'
   if (isCopyShortcut(event)) return 'copy-selection'

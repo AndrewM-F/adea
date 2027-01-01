@@ -46,16 +46,6 @@ export function isLiveAddressedTurn(turn: Pick<ApiAddressedTurn, 'state'>): bool
 }
 
 /**
- * A turn that was recorded but never admitted: nothing has started for it. `dispatched` becomes true
- * only when a lead-turn intent is bound, so a claim that stays undispatched is the "not the lead" case.
- */
-export function isUnstartedAddressedTurn(
-  turn: Pick<ApiAddressedTurn, 'dispatched' | 'state'>
-): boolean {
-  return turn.state === 'claimed' && !turn.dispatched
-}
-
-/**
  * How long until the turns are read again, or false with none live. The channel's events (a message,
  * an answer) read them at once, so this only catches what has no event. Every read costs the hosted
  * database's daily quota, so the wait doubles while nothing changes, from 3 to 30 seconds: a turn

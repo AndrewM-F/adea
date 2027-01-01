@@ -86,7 +86,6 @@
   "guest-share-request.ts": "boundary-route-helper",
   "guest-share-sweep.ts": "effect-helper",
   "is-record.ts": "promise-legacy",
-  "lead-input-provenance.ts": "test-only",
   "lead-product-reader.ts": "promise-legacy",
   "lead-product-service-auth.ts": "promise-legacy",
   "lead-runtime-refusal.ts": "promise-legacy",
