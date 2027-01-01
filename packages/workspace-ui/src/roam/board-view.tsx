@@ -69,6 +69,7 @@ import { keepFocus, typeOn } from './keep-place'
 import {
   boardItems,
   BoardHistory,
+  ITEMS_PER_CALL,
   boundsOf,
   changeBefore,
   describeItem,
@@ -319,12 +320,15 @@ export function BoardView(props: BoardViewProps) {
     }
   }
   const erase = async (ids: readonly string[]) => {
-    if (ids.length === 0) return
     try {
-      const gone = await props.roam.call('canvas.erase', { ...at(), items: ids })
-      if (gone.length > 0) history.did({ kind: 'erase', items: gone })
-      noteHistory()
-      if (gone.includes(selected() ?? '')) setSelected(undefined)
+      // Each call is its own step to undo, so one that fails leaves the earlier ones undoable.
+      for (let from = 0; from < ids.length; from += ITEMS_PER_CALL) {
+        const some = ids.slice(from, from + ITEMS_PER_CALL)
+        const gone = await props.roam.call('canvas.erase', { ...at(), items: some })
+        if (gone.length > 0) history.did({ kind: 'erase', items: gone })
+        noteHistory()
+        if (gone.includes(selected() ?? '')) setSelected(undefined)
+      }
     } catch (error) {
       roamNotice('That was not erased.', error)
     }
