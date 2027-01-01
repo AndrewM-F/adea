@@ -42,37 +42,87 @@ let sharedExposed: Promise<void> | undefined
 let listening = false
 const changeListeners = new Set<() => void>()
 const [justInstalled, setJustInstalled] = createSignal<readonly string[]>([])
+let lastJustInstalled: readonly string[] = []
 // How this window's first load of each app goes. Undefined until the shell has said which apps there
-// are; an app that loaded leaves the map, one that didn't stays in it as failed.
-const [firstLoad, setFirstLoad] = createSignal<ReadonlyMap<string, StartingApp>>()
+// are; an app that loaded leaves the map, one that didn't stays in it as failed. The map is updated
+// in place behind a revision signal, so settling each app in a large catalog costs O(1).
+const [startingRevision, setStartingRevision] = createSignal(0)
+let startingApps: Map<string, StartingApp> | undefined
 /** What isn't known yet, for an app the window opened on before the shell answered. */
 const UNLISTED: StartingApp = Object.freeze({})
+/** Shared empty `before` list for a registration with no later app. */
+const NO_BEFORE: readonly string[] = Object.freeze([])
+
+type CachedImport<Module> = () => Promise<Module>
+
+/** Dynamic imports are cached once loaded, and retried if the chunk itself failed. */
+function cachedImport<Module>(loadChunk: () => Promise<Module>): CachedImport<Module> {
+  let pending: Promise<Module> | undefined
+  return () => {
+    if (!pending) {
+      pending = loadChunk().catch((error: unknown) => {
+        pending = undefined
+        throw error
+      })
+    }
+    return pending
+  }
+}
+
+const loadHostModules = cachedImport(() => import('@adea-ai/app-sdk/host-modules'))
+const loadSharedModules = cachedImport(() => import('@adea-ai/app-sdk/shared-modules'))
+const loadRegistry = cachedImport(() => import('@adea-ai/app-sdk/registry'))
+const loadFrameProtocol = cachedImport(() => import('@adea-ai/app-sdk/frame-protocol'))
+const loadFrameModules = cachedImport(async () => {
+  const [frames, client, host] = await Promise.all([
+    import('@adea-ai/app-sdk/frame-host'),
+    import('@adea-ai/app-sdk/frame-client'),
+    import('@adea-ai/app-sdk/host'),
+  ])
+  return {
+    frames,
+    FRAME_RUNTIME_URL: client.FRAME_RUNTIME_URL,
+    createAppHost: host.createAppHost,
+  }
+})
+const loadNotify = cachedImport(() => import('@adea-ai/app-ui/lib/notify'))
+const loadAppPackagesUi = cachedImport(() => import('@adea-ai/workspace-ui/app-packages'))
 
 function startingApp(id: string): StartingApp | undefined {
-  const apps = firstLoad()
-  return apps ? apps.get(id) : UNLISTED
+  startingRevision()
+  return startingApps ? startingApps.get(id) : UNLISTED
+}
+
+function startingChanged(): void {
+  setStartingRevision((revision) => revision + 1)
 }
 
 function settle(id: string): void {
-  setFirstLoad((apps) => {
-    const app = apps?.get(id)
-    if (!apps || !app) return apps
-    const next = new Map(apps)
-    if (loaded.has(id)) next.delete(id)
-    else next.set(id, { ...app, failed: true })
-    return next
-  })
+  if (!startingApps) return
+  const app = startingApps.get(id)
+  if (!app) return
+  if (loaded.has(id)) {
+    startingApps.delete(id)
+    startingChanged()
+  } else if (!app.failed) {
+    startingApps.set(id, { ...app, failed: true })
+    startingChanged()
+  }
 }
 
 /** The first load ended before the shell listed any app: nothing is on its way. */
-const noAppsListed = () => setFirstLoad((apps) => apps ?? new Map<string, StartingApp>())
+const noAppsListed = () => {
+  if (startingApps) return
+  startingApps = new Map()
+  startingChanged()
+}
 
 /**
  * Publishes the modules installed apps share with the shell, once. On demand: a window with no
  * installed apps never loads the shared-module table.
  */
 function exposeShared(): Promise<void> {
-  sharedExposed ??= import('@adea-ai/app-sdk/host-modules')
+  sharedExposed ??= loadHostModules()
     .then((module) => module.exposeHostModules())
     .catch((error: unknown) => {
       // Not kept: the next load of the installed apps asks for the modules again.
@@ -93,6 +143,29 @@ async function dropReplaced(app: LoadableAppPackage): Promise<void> {
     await unload(app.id)
 }
 
+function grantsEqual(
+  left: LoadableAppPackage['grants'],
+  right: LoadableAppPackage['grants']
+): boolean {
+  if (left === right) return true
+  if (
+    left.length === right.length &&
+    left.join === Array.prototype.join &&
+    right.join === Array.prototype.join
+  ) {
+    let same = true
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] !== right[i] || typeof left[i] !== 'string') {
+        same = false
+        break
+      }
+    }
+    if (same) return true
+  }
+  // An element can itself contain a comma, so keep the original string equality for the fallback.
+  return String(left) === String(right)
+}
+
 /** Whether what this window registered is how the app runs now: its build, where, a frame's grants. */
 function unchanged(current: LoadableAppPackage | undefined, app: LoadableAppPackage): boolean {
   // A folder or link install's URLs carry its package hash, so an edit without a new version
@@ -101,14 +174,14 @@ function unchanged(current: LoadableAppPackage | undefined, app: LoadableAppPack
     current?.version === app.version &&
     current.url === app.url &&
     current.runtime === app.runtime &&
-    (app.runtime !== 'frame' || String(current.grants) === String(app.grants))
+    (app.runtime !== 'frame' || grantsEqual(current.grants, app.grants))
   )
 }
 
 /** Says once that the shell couldn't read which apps were installed, so they are gone for now. */
 async function tellLostList(): Promise<void> {
   if ((await invoke<boolean>('app_packages_take_lost_list')) !== true) return
-  const { notifyWarning } = await import('@adea-ai/app-ui/lib/notify')
+  const { notifyWarning } = await loadNotify()
   notifyWarning('Install your apps again', {
     description: "ADEA couldn't read its list of installed apps. Their data was kept.",
     key: 'app-packages-lost',
@@ -117,15 +190,33 @@ async function tellLostList(): Promise<void> {
 
 /** Each installed app's own load, by id. */
 type AppLoads = ReadonlyMap<string, Promise<void>>
+const NO_LOADS: AppLoads = new Map()
+const RESOLVED_LOAD: Promise<void> = Promise.resolve()
 
 /** What the shell listed last: a load that ends after its app was replaced or removed counts no more. */
 let wanted: readonly LoadableAppPackage[] = []
+/** Positions in `wanted`, built once per new list and only when a load needs one. */
+let wantedPositionsCache:
+  | { apps: readonly LoadableAppPackage[]; positions: ReadonlyMap<string, number> }
+  | undefined
 const inFlight = new Map<string, Readonly<{ app: LoadableAppPackage; done: Promise<void> }>>()
 /** When each app registered, counted up. */
 const registeredAt = new Map<string, number>()
 let registrations = 0
 
-let starting: Promise<AppLoads> = Promise.resolve(new Map())
+let starting: Promise<AppLoads> = Promise.resolve(NO_LOADS)
+
+function wantedPositions(): ReadonlyMap<string, number> {
+  if (wantedPositionsCache?.apps !== wanted) {
+    const positions = new Map<string, number>()
+    for (let i = 0; i < wanted.length; i++) {
+      const id = wanted[i].id
+      if (!positions.has(id)) positions.set(id, i)
+    }
+    wantedPositionsCache = { apps: wanted, positions }
+  }
+  return wantedPositionsCache.positions
+}
 
 /**
  * Loads what is installed now, and resolves once `id` did (or, without one, once every app did):
@@ -157,32 +248,47 @@ async function startLoads(): Promise<AppLoads> {
     }).catch(() => undefined)
   }
   const apps = await invoke<readonly LoadableAppPackage[]>('app_packages_loadable')
-  setFirstLoad((known) => known ?? new Map(apps.map(({ id, name }) => [id, { name }])))
+  if (!startingApps) {
+    const initial = new Map<string, StartingApp>()
+    for (const app of apps) initial.set(app.id, { name: app.name })
+    startingApps = initial
+    startingChanged()
+  }
   wanted = apps
-  const appIds = new Set(apps.map((app) => app.id))
-  await Promise.all([...loaded.keys()].filter((id) => !appIds.has(id)).map(unload))
-  if (apps.length === 0) return new Map()
+  wantedPositionsCache = undefined
+  if (loaded.size > 0) {
+    const appIds = new Set<string>()
+    for (const app of apps) appIds.add(app.id)
+    const removed: Promise<void>[] = []
+    for (const id of loaded.keys()) if (!appIds.has(id)) removed.push(unload(id))
+    if (removed.length > 0) await Promise.all(removed)
+  }
+  if (apps.length === 0) return NO_LOADS
   await exposeShared()
   const [{ attachAppStylesheet, detachAppStylesheet, loadAppModule }, { registerApps }] =
-    await Promise.all([
-      import('@adea-ai/app-sdk/shared-modules'),
-      import('@adea-ai/app-sdk/registry'),
-    ])
+    await Promise.all([loadSharedModules(), loadRegistry()])
   // Side by side, so an app that is slow or never answers holds up no other. Each still takes its
   // place in install order, which decides between two apps that claim the same thing.
   const register = (definition: AppDefinition, app: LoadableAppPackage, since: number) => {
-    const later = wanted
-      .slice(wanted.findIndex(({ id }) => id === app.id) + 1)
-      .filter(({ id }) => (registeredAt.get(id) ?? 0) > since)
-    registerApps([definition], 'installed', { before: later.map(({ id }) => id) })
+    let before: readonly string[] = NO_BEFORE
+    if (registrations !== since) {
+      const positions = wantedPositions()
+      const start = (positions.get(app.id) ?? -1) + 1
+      const later: string[] = []
+      for (let i = start; i < wanted.length; i++) {
+        const id = wanted[i].id
+        if ((registeredAt.get(id) ?? 0) > since) later.push(id)
+      }
+      if (later.length > 0) before = later
+    }
+    registerApps([definition], 'installed', { before })
     registeredAt.set(app.id, ++registrations)
     loaded.set(app.id, app)
   }
-  const stillWanted = (app: LoadableAppPackage) =>
-    unchanged(
-      wanted.find(({ id }) => id === app.id),
-      app
-    )
+  const stillWanted = (app: LoadableAppPackage) => {
+    const position = wantedPositions().get(app.id)
+    return unchanged(position === undefined ? undefined : wanted[position], app)
+  }
   const loadApp = async (app: LoadableAppPackage): Promise<void> => {
     const since = registrations
     await unloading.get(app.id)
@@ -235,21 +341,40 @@ async function startLoads(): Promise<AppLoads> {
   const loads = new Map<string, Promise<void>>()
   for (const app of apps) {
     const running = inFlight.get(app.id)
-    // An earlier call is loading this very build.
-    const done =
-      running && unchanged(running.app, app)
-        ? running.done
-        : loadApp(app).finally(() => {
-            if (inFlight.get(app.id)?.done === done) inFlight.delete(app.id)
-            settle(app.id)
-          })
-    inFlight.set(app.id, { app, done })
+    let done: Promise<void>
+    if (running && unchanged(running.app, app)) {
+      // An earlier call is loading this very build.
+      done = running.done
+    } else if (!running && !unloading.has(app.id) && unchanged(loaded.get(app.id), app)) {
+      // Nothing about this build changed: keep the registered app and just take the new record.
+      loaded.set(app.id, app)
+      done = RESOLVED_LOAD
+    } else {
+      done = loadApp(app).finally(() => {
+        if (inFlight.get(app.id)?.done === done) inFlight.delete(app.id)
+        settle(app.id)
+      })
+      inFlight.set(app.id, { app, done })
+    }
     loads.set(app.id, done)
   }
   void Promise.all(loads.values()).then(
     () => {
-      if (wanted === apps)
-        setJustInstalled(apps.filter((app) => app.justInstalled).map((app) => app.id))
+      if (wanted !== apps) return
+      const installed: string[] = []
+      for (const app of apps) if (app.justInstalled) installed.push(app.id)
+      let same = installed.length === lastJustInstalled.length
+      if (same) {
+        for (let i = 0; i < installed.length; i++) {
+          if (installed[i] !== lastJustInstalled[i]) {
+            same = false
+            break
+          }
+        }
+      }
+      if (same) return
+      lastJustInstalled = installed
+      setJustInstalled(installed)
     },
     () => undefined
   )
@@ -261,17 +386,23 @@ async function startLoads(): Promise<AppLoads> {
 const DESCRIPTOR_KEY = 'adea:descriptor'
 
 /** The build an app's descriptor belongs to: its version, and the package hash its URL may carry. */
-const buildOf = (app: LoadableAppPackage) => [app.version, ...app.url.split('?').slice(1)].join('?')
+function buildOf(app: LoadableAppPackage): string {
+  const query = app.url.indexOf('?')
+  return query === -1 ? app.version : `${app.version}?${app.url.slice(query + 1)}`
+}
 
-async function storedDescriptor(app: LoadableAppPackage): Promise<AppDescriptor | undefined> {
+async function storedDescriptor(
+  app: LoadableAppPackage,
+  build: string
+): Promise<AppDescriptor | undefined> {
   const stored = await invoke<unknown>('app_packages_storage_get', {
     id: app.id,
     key: DESCRIPTOR_KEY,
   }).catch(() => undefined)
   if (typeof stored !== 'object' || stored === null) return undefined
   const { version, descriptor } = stored as { version?: unknown; descriptor?: unknown }
-  if (version !== buildOf(app)) return undefined
-  const { checkDescriptor } = await import('@adea-ai/app-sdk/frame-protocol')
+  if (version !== build) return undefined
+  const { checkDescriptor } = await loadFrameProtocol()
   try {
     return checkDescriptor(descriptor, app.id)
   } catch {
@@ -285,11 +416,7 @@ async function storedDescriptor(app: LoadableAppPackage): Promise<AppDescriptor 
  */
 async function framedDefinition(app: LoadableAppPackage): Promise<AppDefinition> {
   if (!app.frame) throw new Error('no frame document')
-  const [frames, { FRAME_RUNTIME_URL }, { createAppHost }] = await Promise.all([
-    import('@adea-ai/app-sdk/frame-host'),
-    import('@adea-ai/app-sdk/frame-client'),
-    import('@adea-ai/app-sdk/host'),
-  ])
+  const { frames, FRAME_RUNTIME_URL, createAppHost } = await loadFrameModules()
   const source = {
     id: app.id,
     name: app.name,
@@ -301,7 +428,8 @@ async function framedDefinition(app: LoadableAppPackage): Promise<AppDefinition>
     grants: app.grants,
     runtime: FRAME_RUNTIME_URL,
   }
-  let descriptor = await storedDescriptor(app)
+  const build = buildOf(app)
+  let descriptor = await storedDescriptor(app, build)
   if (!descriptor) {
     // Describing needs nothing the app was granted: it only reads its own definition.
     const host = createAppHost({
@@ -313,7 +441,7 @@ async function framedDefinition(app: LoadableAppPackage): Promise<AppDefinition>
     await invoke('app_packages_storage_set', {
       id: app.id,
       key: DESCRIPTOR_KEY,
-      value: { version: buildOf(app), descriptor },
+      value: { version: build, descriptor },
     }).catch(() => undefined)
   }
   return frames.frameAppDefinition(descriptor, source, {
@@ -330,10 +458,8 @@ function unload(id: string): Promise<void> {
   if (pending) return pending
   loaded.delete(id)
   const result = Promise.all([
-    import('@adea-ai/app-sdk/registry').then(({ unregisterApp }) => unregisterApp(id)),
-    import('@adea-ai/app-sdk/shared-modules').then(({ detachAppStylesheet }) =>
-      detachAppStylesheet(id)
-    ),
+    loadRegistry().then(({ unregisterApp }) => unregisterApp(id)),
+    loadSharedModules().then(({ detachAppStylesheet }) => detachAppStylesheet(id)),
   ])
     .then(() => undefined)
     .finally(() => unloading.delete(id))
@@ -341,9 +467,13 @@ function unload(id: string): Promise<void> {
   return result
 }
 
-async function applyLibraryRevocations(state: AppPackagesState): Promise<AppPackagesState> {
-  await Promise.all(state.revoked.filter((app) => loaded.has(app.id)).map((app) => unload(app.id)))
-  return state
+function applyLibraryRevocations(state: AppPackagesState): Promise<AppPackagesState> {
+  if (loaded.size === 0 || state.revoked.length === 0) return Promise.resolve(state)
+  let pending: Promise<void>[] | undefined
+  for (const app of state.revoked) {
+    if (loaded.has(app.id)) (pending ??= []).push(unload(app.id))
+  }
+  return pending ? Promise.all(pending).then(() => state) : Promise.resolve(state)
 }
 
 /**
@@ -361,16 +491,39 @@ async function projectFor(
   )
   if (!reply.ok) return undefined
   const items = (reply.value as { items?: readonly Record<string, unknown>[] }).items ?? []
-  const project = items.find((item) => item.id === projectId)
+  let project: Record<string, unknown> | undefined
+  for (const item of items) {
+    if (item.id === projectId) {
+      project = item
+      break
+    }
+  }
   const repos = Array.isArray(project?.repos) ? (project.repos as unknown[]) : []
   for (const repo of repos) {
     if (typeof repo !== 'object' || repo === null) continue
     const { rootBookmarkId, canonicalRoot } = repo as Record<string, unknown>
     if (typeof rootBookmarkId !== 'string' || typeof canonicalRoot !== 'string') continue
-    const name = canonicalRoot.split(/[\\/]/).findLast((part) => part !== '') ?? canonicalRoot
-    return { id: rootBookmarkId, root: canonicalRoot, name }
+    return { id: rootBookmarkId, root: canonicalRoot, name: lastPathPart(canonicalRoot) }
   }
   return undefined
+}
+
+/** The last non-empty `/` or `\\` separated part, or the path itself when it has none. */
+function lastPathPart(path: string): string {
+  let end = path.length
+  while (end > 0) {
+    const code = path.charCodeAt(end - 1)
+    if (code !== 47 && code !== 92) break
+    end--
+  }
+  if (end === 0) return path
+  let start = end
+  while (start > 0) {
+    const code = path.charCodeAt(start - 1)
+    if (code === 47 || code === 92) break
+    start--
+  }
+  return path.slice(start, end)
 }
 
 // An app's own keys and the shell's settings record share the desktop's per-app store, under
@@ -384,23 +537,31 @@ async function saidInWords(change: Promise<unknown>): Promise<void> {
   try {
     await change
   } catch (error) {
-    const { appSecretFailureCopy } = await import('@adea-ai/workspace-ui/app-packages')
+    const { appSecretFailureCopy } = await loadAppPackagesUi()
     const code = error instanceof Error ? error.message : String(error)
     throw new Error(appSecretFailureCopy(code), { cause: error })
   }
 }
 
+const secretsAdapters = new Map<string, AppPackageSecrets>()
 function secretsFor(id: string): AppPackageSecrets {
-  return Object.freeze({
+  const cached = secretsAdapters.get(id)
+  if (cached) return cached
+  const adapter = Object.freeze({
     keys: () => invoke<readonly string[]>('app_packages_secret_keys', { id }),
     set: (key: string, value: string) =>
       saidInWords(invoke('app_packages_secret_set', { id, key, value })),
     delete: (key: string) => saidInWords(invoke('app_packages_secret_delete', { id, key })),
   })
+  secretsAdapters.set(id, adapter)
+  return adapter
 }
 
+const storageAdapters = new Map<string, AppPackageStorage>()
 function storageFor(id: string): AppPackageStorage {
-  return Object.freeze({
+  const cached = storageAdapters.get(id)
+  if (cached) return cached
+  const adapter = Object.freeze({
     get: async (key: string) =>
       (await invoke<unknown>('app_packages_storage_get', { id, key: `${APP_KEY}${key}` })) ??
       undefined,
@@ -411,6 +572,27 @@ function storageFor(id: string): AppPackageStorage {
       await invoke('app_packages_storage_delete', { id, key: `${APP_KEY}${key}` })
     },
   })
+  storageAdapters.set(id, adapter)
+  return adapter
+}
+
+const settingsAdapters = new Map<string, ReturnType<AppPackagesLibraryService['settings']>>()
+function settingsFor(id: string): ReturnType<AppPackagesLibraryService['settings']> {
+  const cached = settingsAdapters.get(id)
+  if (cached) return cached
+  const adapter = Object.freeze({
+    async read() {
+      const stored = await invoke<unknown>('app_packages_storage_get', { id, key: SETTINGS_KEY })
+      return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+        ? (stored as Record<string, unknown>)
+        : undefined
+    },
+    async write(values: Readonly<Record<string, unknown>>) {
+      await invoke('app_packages_storage_set', { id, key: SETTINGS_KEY, value: values })
+    },
+  })
+  settingsAdapters.set(id, adapter)
+  return adapter
 }
 
 export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPackagesLibraryService {
@@ -470,29 +652,37 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
       void unload(id).catch(() => undefined)
     },
     storage: storageFor,
-    settings: (id: string) => ({
-      async read() {
-        const stored = await invoke<unknown>('app_packages_storage_get', { id, key: SETTINGS_KEY })
-        return typeof stored === 'object' && stored !== null && !Array.isArray(stored)
-          ? (stored as Record<string, unknown>)
-          : undefined
-      },
-      async write(values: Readonly<Record<string, unknown>>) {
-        await invoke('app_packages_storage_set', { id, key: SETTINGS_KEY, value: values })
-      },
-    }),
+    settings: settingsFor,
     grants: (id: string) => loaded.get(id)?.grants,
     assetUrl(id: string, path: string) {
       const app = loaded.get(id)
       // Package paths only: the shell serves just the files the install recorded.
-      if (
-        !app ||
-        path === '' ||
-        path.startsWith('/') ||
-        path.split('/').some((part) => part === '..' || part === '.' || part === '')
-      )
-        return undefined
-      return `${app.base}${path.split('/').map(encodeURIComponent).join('/')}`
+      if (!app || path === '' || path.startsWith('/')) return undefined
+      let start = 0
+      for (;;) {
+        const slash = path.indexOf('/', start)
+        const end = slash === -1 ? path.length : slash
+        const length = end - start
+        if (
+          length === 0 ||
+          (length === 1 && path.charCodeAt(start) === 46) ||
+          (length === 2 && path.charCodeAt(start) === 46 && path.charCodeAt(start + 1) === 46)
+        )
+          return undefined
+        if (slash === -1) break
+        start = slash + 1
+      }
+      let url = app.base
+      start = 0
+      for (;;) {
+        const slash = path.indexOf('/', start)
+        const end = slash === -1 ? path.length : slash
+        if (start > 0) url += '/'
+        url += encodeURIComponent(path.slice(start, end))
+        if (slash === -1) break
+        start = slash + 1
+      }
+      return url
     },
     startSidecar: (id: string, project?: string) =>
       invoke<AppPackageSidecarState>(
