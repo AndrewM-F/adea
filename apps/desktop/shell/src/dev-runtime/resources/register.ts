@@ -342,7 +342,8 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       component?.launch != null &&
       component.launch.identity.pid === launch.identity.pid &&
       component.launch.identity.pidStartIdentity === launch.identity.pidStartIdentity &&
-      component.launch.identity.executableIdentity === launch.identity.executableIdentity
+      component.launch.identity.executableIdentity === launch.identity.executableIdentity &&
+      component.generation === launch.generation
     )
       state = processStateFromComponent(component.state)
     else state = 'unknown'
@@ -412,9 +413,22 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       return
     }
     const byPid = new Map(samples.map((sample) => [sample.pid, sample]))
+    if (byPid.size === 0) return
+    // A PID-only observation is not proof of launch identity after an asynchronous sampler.
+    // Re-prove immediately, before unrelated machine observation can skew metric timestamps.
+    const currentById = new Map(inventory().records.map((record) => [record.id, record]))
     for (const record of records) {
       const sample = byPid.get(record.pid)
-      if (!sample) continue
+      const current = currentById.get(record.id)
+      if (
+        !sample ||
+        current?.state !== 'running' ||
+        current.pid !== record.pid ||
+        current.generation !== record.generation ||
+        current.startIdentity !== record.startIdentity ||
+        current.executableIdentity !== record.executableIdentity
+      )
+        continue
       recordSample(record, sample)
     }
   }
