@@ -97,6 +97,59 @@ function sessionId(index: number): string {
   return `00000000-0000-4000-8000-${(index * 2 + 256).toString(16).padStart(12, '0')}`
 }
 
+test('project list honors its limit and continues after reopening the store', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-project-page-'))
+  try {
+    const runtime = openRuntime(dataDir)
+    const ids = [sessionId(0), sessionId(1), sessionId(2)]
+    for (const id of ids.toReversed()) runtime.upsertProject({ ...project, id })
+    const projects = (host: ProjectSessionRuntime, body: Record<string, unknown>) =>
+      provider(
+        host,
+        'dev.project.list'
+      )({
+        ...command(body),
+        operation: 'dev.project.list',
+        capabilities: ['dev.project.read'],
+      }) as DevRuntimePage<Project>
+    const first = projects(runtime, { limit: 2 })
+    expect(first.items.map((item) => item.id)).toEqual(ids.slice(0, 2))
+    expect(first.nextCursor).toBe(ids[1])
+    const last = projects(openRuntime(dataDir), { limit: 2, cursor: first.nextCursor })
+    expect(last.items.map((item) => item.id)).toEqual(ids.slice(2))
+    expect(last.nextCursor).toBeUndefined()
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('cursor-only project reads are bounded and repeatable; unpaged reads retain binding order', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-project-cursor-'))
+  try {
+    const runtime = openRuntime(dataDir)
+    const ids = Array.from({ length: 202 }, (_, i) => sessionId(i))
+    for (const id of ids.toReversed()) runtime.upsertProject({ ...project, id })
+    const read = (body: Record<string, unknown>) =>
+      provider(
+        runtime,
+        'dev.project.list'
+      )({
+        ...command(body),
+        operation: 'dev.project.list',
+        capabilities: ['dev.project.read'],
+      }) as DevRuntimePage<Project>
+    expect(read({}).items.map((item) => item.id)).toEqual(ids.toReversed())
+    for (let retry = 0; retry < 2; retry++) {
+      const page = read({ cursor: ids[0] })
+      expect(page.items.map((item) => item.id)).toEqual(ids.slice(1, 201))
+      expect(page.nextCursor).toBe(ids[200])
+    }
+    expect(() => read({ cursor: 42 })).toThrow()
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
 describe('durable runtime-session keyset pagination', () => {
   test('continues a >500-row filtered inventory after reopening the SQLite authority', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-pagination-restart-'))

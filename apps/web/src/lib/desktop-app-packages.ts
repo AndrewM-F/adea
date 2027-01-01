@@ -477,7 +477,7 @@ async function projectFor(
   const scope = devRuntime.preferenceScope?.()
   if (!scope) return undefined
   const reply = await devRuntime.execute(
-    buildDevCommand({ operation: 'dev.project.list', scope, body: { limit: 500 } })
+    buildDevCommand({ operation: 'dev.project.list', scope, body: {} })
   )
   if (!reply.ok) return undefined
   const items = (reply.value as { items?: readonly Record<string, unknown>[] }).items ?? []

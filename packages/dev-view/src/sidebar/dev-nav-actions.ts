@@ -757,7 +757,7 @@ export async function releaseOrphanRoot(
       version?: unknown
       repos?: readonly { rootBookmarkId?: unknown; canonicalRoot?: unknown }[]
     }[]
-  }>(runtime, devOperationMetadataFor_dev_project_list, { scope, body: { limit: 500 } })
+  }>(runtime, devOperationMetadataFor_dev_project_list, { scope, body: {} })
   if (!listed.ok) return listed
   const holder = (listed.value?.items ?? []).find((project) =>
     project.repos?.some(

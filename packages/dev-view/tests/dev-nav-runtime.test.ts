@@ -516,6 +516,7 @@ describe('releasing a project and its folder', () => {
     const { releaseOrphanRoot } = await import('../src/sidebar/dev-nav-actions')
     const projects = {
       items: [
+        ...Array.from({ length: 500 }, (_, i) => ({ id: 'other-' + i, version: 1, repos: [] })),
         {
           id: 'gone',
           version: 2,
@@ -530,7 +531,7 @@ describe('releasing a project and its folder', () => {
     }
     const service = runtime((command) =>
       command.operation === 'dev.project.list'
-        ? projects
+        ? { items: projects.items.slice(0, (command.body as { limit?: number }).limit) }
         : command.operation === 'dev.session.list'
           ? { items: [] }
           : {}

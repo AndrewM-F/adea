@@ -50,6 +50,7 @@ import {
 import type { NewProjectFolder } from '../projects/create-new'
 import type { ProjectRootRefs } from '../project-roots'
 import { worthArchiving } from './archive-policy'
+import { projectPage } from './project-page'
 import { authorityStoreFile, readOrBringBack } from './store-file'
 import { keepGoodCopies } from '../../store-good-copy'
 import {
@@ -1406,7 +1407,14 @@ export function registerProjectSessionRuntime(input: {
   const providers: Partial<Record<DevOperation, DevCommandHandler>> = {
     'dev.project.list': (command) => {
       requireScope(command, input.scope)
-      return page(record.projects.map(toProject))
+      const request = command.body as { cursor?: string; limit?: number }
+      if (request.cursor === undefined && request.limit === undefined)
+        return page(record.projects.map(toProject))
+      const body = devOperationDecoders['dev.project.list'].request(request)
+      const cursor = body.cursor as string | undefined
+      const limit = body.limit as number | undefined
+      const selected = projectPage(record.projects, (binding) => binding.projectId, cursor, limit)
+      return page(selected.items.map(toProject), selected.nextCursor)
     },
     'dev.project.get': (command) => {
       requireScope(command, input.scope)
