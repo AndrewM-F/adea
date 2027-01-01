@@ -144,36 +144,6 @@ export function followRailPreferences(rail: {
 }
 
 /**
- * Apply the customization to the live items: unknown contributions keep their
- * recorded position (appended when unrecorded), hidden items drop out, and a
- * hidden item that is currently active still renders — the active view can
- * never silently disappear.
- */
-export function resolveRailItems(
-  preferences: RailPreferencesV1,
-  items: readonly RailItem[],
-  activeItemId?: string
-): readonly RailItem[] {
-  const known = new Map(items.map((item) => [item.id, item]))
-  const ordered: RailItem[] = []
-  const placed = new Set<string>()
-  const place = (id: string) => {
-    if (placed.has(id)) return
-    const item = known.get(id)
-    if (!item) return
-    ordered.push(item)
-    placed.add(id)
-  }
-  for (const id of preferences.order) place(id)
-  for (const item of items) place(item.id)
-
-  const hidden = new Set(preferences.hidden)
-  // A hidden item that is currently active still renders: the active view can
-  // never silently disappear.
-  return ordered.filter((item) => !hidden.has(item.id) || item.id === activeItemId)
-}
-
-/**
  * Move one visible item by one visible slot. Disabled and unknown entries
  * retain their recorded slots when the host supplies its live item ids.
  */

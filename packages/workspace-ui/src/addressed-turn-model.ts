@@ -257,19 +257,6 @@ export function turnOrigin(turn: ApiAddressedTurn): string {
     : `Follow-up request (level ${turn.depth})`
 }
 
-/** Turns grouped under the human message that caused them, in the order the server committed them. */
-export function turnsByTrigger(
-  turns: readonly ApiAddressedTurn[]
-): ReadonlyMap<string, readonly ApiAddressedTurn[]> {
-  const grouped = new Map<string, ApiAddressedTurn[]>()
-  for (const turn of turns) {
-    const list = grouped.get(turn.triggerMessageId)
-    if (list) list.push(turn)
-    else grouped.set(turn.triggerMessageId, [turn])
-  }
-  return grouped
-}
-
 export type AddressingFailure = Readonly<{ retryable: boolean; text: string }>
 
 /**

@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentSummary } from '@adea-ai/types'
 import type { ApiModelConnectionsResponse } from '@adea-ai/api-client/model-connections'
-import {
-  executionTargetLabel,
-  projectWorkspaceLeadPresentation,
-} from '../../src/workspace-lead-presentation'
+import { projectWorkspaceLeadPresentation } from '../../src/workspace-lead-presentation'
 
 const lead = { id: 'lead-1', isWorkspaceLead: true } as AgentSummary
 const target = {
@@ -82,17 +79,5 @@ describe('lead audience from the membership-gated record', () => {
       projectWorkspaceLeadPresentation({ lead: null, leadKnown: false, connections: null }).audience
         .label
     ).toBe('Unknown')
-  })
-})
-
-describe('execution target label', () => {
-  test('names the bound location, harness and version', () => {
-    expect(executionTargetLabel(target)).toBe('This computer · Pi durable 1.0.0')
-  })
-  test('an unbound or unrecognized target has no label', () => {
-    expect(executionTargetLabel(null)).toBeNull()
-    expect(
-      executionTargetLabel({ ...target, harness: 'other' } as unknown as typeof target)
-    ).toBeNull()
   })
 })

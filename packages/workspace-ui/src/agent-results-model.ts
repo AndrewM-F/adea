@@ -147,15 +147,6 @@ function httpsAddressOf(url: URL): string {
   return text.endsWith('/') && url.pathname !== '/' ? text.slice(0, -1) : text
 }
 
-/**
- * An https address, normalized so the same link compares equal; undefined for anything else. A
- * place within the page (`#section`, a sheet's `#gid=1`) is the same link; a route (`#/a`) is not.
- */
-export function httpsAddress(value: string | undefined): string | undefined {
-  const url = parseHttps(value)
-  return url ? httpsAddressOf(url) : undefined
-}
-
 function linkResultOfUrl(url: URL): Readonly<{ title: string; kind: ResultKind }> {
   const parts: string[] = []
   for (const part of url.pathname.split('/')) if (part) parts.push(safeDecode(part))
@@ -243,19 +234,6 @@ function octyResultDetails(
     ...(conversationRef ? { conversationRef } : {}),
     ...(url ? { url, urlObject } : {}),
     ...(name ? { name } : {}),
-  }
-}
-
-/** What an artifact Octy published says of itself, when it is one (adea#447). */
-export function octyResultOf(
-  artifact: Readonly<Pick<ArtifactSummary, 'provenance'>>
-): Readonly<{ conversationRef?: string; url?: string; name?: string }> | undefined {
-  const details = octyResultDetails(artifact)
-  if (!details) return undefined
-  return {
-    ...(details.conversationRef ? { conversationRef: details.conversationRef } : {}),
-    ...(details.url ? { url: details.url } : {}),
-    ...(details.name ? { name: details.name } : {}),
   }
 }
 

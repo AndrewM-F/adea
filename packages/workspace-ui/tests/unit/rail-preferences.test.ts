@@ -13,23 +13,9 @@ import {
   readRailPreferences,
   reorderRailItems,
   reorderRailItemsRelativeTo,
-  resolveRailItems,
   setRailItemHidden,
   writeRailPreferences,
-  type RailItem,
 } from '../../src/rail-preferences'
-
-// The rail's views, as the shell lists them from the app registry.
-const views: readonly RailItem[] = [
-  { id: 'virtual', label: 'Virtual view', kind: 'optional-app' },
-  { id: 'agent', label: 'Agent view', kind: 'core-view' },
-  { id: 'dev', label: 'Dev view', kind: 'core-view' },
-]
-
-const items: readonly RailItem[] = [
-  ...views,
-  { id: 'app:roadmap', label: 'Roadmap', kind: 'optional-app' },
-]
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const store = new Map(Object.entries(initial))
@@ -46,39 +32,6 @@ describe('rail preferences', () => {
       order: ['agent', 'dev'],
       hidden: [],
     })
-    expect(resolveRailItems(defaultRailPreferences, items).map((item) => item.id)).toEqual([
-      'agent',
-      'dev',
-      'virtual',
-      'app:roadmap',
-    ])
-  })
-
-  test('ordering follows the stored order with unrecorded items appended', () => {
-    const resolved = resolveRailItems(
-      { version: 1, order: ['dev', 'agent', 'virtual'], hidden: [] },
-      items
-    )
-    expect(resolved.map((item) => item.id)).toEqual(['dev', 'agent', 'virtual', 'app:roadmap'])
-  })
-
-  test('unknown contributions preserved in the record keep their position', () => {
-    const resolved = resolveRailItems(
-      { version: 1, order: ['agent', 'app:future', 'dev'], hidden: [] },
-      views
-    )
-    expect(resolved.map((item) => item.id)).toEqual(['agent', 'dev', 'virtual'])
-  })
-
-  test('hidden items drop out, but the active view never disappears', () => {
-    const hidden = setRailItemHidden(defaultRailPreferences, 'agent', true)
-    expect(resolveRailItems(hidden, items, 'dev').map((item) => item.id)).toEqual([
-      'dev',
-      'virtual',
-      'app:roadmap',
-    ])
-    // Agent is active: it stays visible despite being hidden.
-    expect(resolveRailItems(hidden, items, 'agent').map((item) => item.id)).toContain('agent')
   })
 
   test('reorder swaps neighbors and preserves unknown trailing ids', () => {

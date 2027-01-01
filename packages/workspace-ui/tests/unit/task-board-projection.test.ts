@@ -7,7 +7,7 @@ import {
   retainLaneCards,
   sameTaskSummary,
 } from '../../src/task-board-projection'
-import { windowTaskLanes } from '../../src/task-board-window'
+import type { TaskLaneWindow } from '../../src/task-board-window'
 
 const task = (index: number, overrides: Partial<TaskSummary> = {}): TaskSummary =>
   ({
@@ -129,6 +129,36 @@ describe('task board task projection', () => {
     expect(sameTaskSummary(base, { ...base, projectId: undefined })).toBe(false)
   })
 })
+
+/**
+ * The plain statement of what the projection must give, in one pass over the visible list: the cards each
+ * lane mounts are the first `limit(lane)` of the lane, plus any card `keep` names (the
+ * open task, a card just moved), so a card the person is acting on is never windowed away.
+ */
+function windowTaskLanes<T extends Pick<TaskSummary, 'id' | 'lifecycleState'>>(
+  tasks: readonly T[],
+  limit: (lane: string) => number,
+  keep: (id: string) => boolean = () => false
+): TaskLaneWindow<T> {
+  const laneTotals = new Map<string, number>()
+  const lastShown = new Map<string, string>()
+  const shownCount = new Map<string, number>()
+  const shown: T[] = []
+  for (const card of tasks) {
+    const lane = card.lifecycleState
+    const index = laneTotals.get(lane) ?? 0
+    laneTotals.set(lane, index + 1)
+    if (index < limit(lane) || keep(card.id)) {
+      shown.push(card)
+      lastShown.set(lane, card.id)
+      shownCount.set(lane, (shownCount.get(lane) ?? 0) + 1)
+    }
+  }
+  const laneEnds = new Set<string>()
+  for (const [lane, total] of laneTotals)
+    if (total > (shownCount.get(lane) ?? 0)) laneEnds.add(lastShown.get(lane)!)
+  return { tasks: shown, laneTotals, laneEnds }
+}
 
 const laneLimit = (lane: string) => (lane === 'queued' ? 5 : 3)
 

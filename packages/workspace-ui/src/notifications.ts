@@ -14,25 +14,3 @@ export function canonicalNotificationHref(destination: WorkspaceNotificationDest
   if (destination.threadRootMessageId) query.set('thread', destination.threadRootMessageId)
   return `/?${query.toString()}`
 }
-
-export function notificationPreview(
-  input: Readonly<{
-    destination: WorkspaceNotificationDestination
-    privateBody?: string
-    privateContent: boolean
-    privatePreviewAuthorized: boolean
-    publicBody?: string
-    sender: string
-  }>
-) {
-  const body = input.privateContent
-    ? input.privatePreviewAuthorized && input.privateBody
-      ? input.privateBody.slice(0, 180)
-      : 'New private message.'
-    : (input.publicBody ?? 'New workspace activity').slice(0, 180)
-  return Object.freeze({
-    body,
-    href: canonicalNotificationHref(input.destination),
-    title: input.sender,
-  })
-}

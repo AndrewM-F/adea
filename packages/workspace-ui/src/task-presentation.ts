@@ -70,12 +70,6 @@ export const priorityOptions: readonly Option<TaskSummary['priority']>[] = [
   { value: 'low', label: 'Low', Icon: ArrowDown, badge: 'outline' },
 ]
 
-export const kindOption = (kind: TaskSummary['kind'] | undefined) =>
-  kindOptions.find((option) => option.value === (kind ?? 'feature')) ?? kindOptions[0]!
-
-export const priorityOption = (priority: TaskSummary['priority']) =>
-  priorityOptions.find((option) => option.value === priority) ?? priorityOptions[2]!
-
 /**
  * The menu swatch ladder speaks the Badge tone vocabulary — the dot a dropdown
  * row shows is the tint its card badge carries. The grey tints (secondary,

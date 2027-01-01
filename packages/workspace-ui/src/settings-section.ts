@@ -1,5 +1,3 @@
-import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
-
 import { createSignal } from 'solid-js'
 
 import { takeRoamPlaceHash } from './roam/place-link'
@@ -69,11 +67,6 @@ export function orderSettingsPages<Page extends Readonly<{ key: string }>>(
     return index < 0 ? settingsSections.length : index
   }
   return pages.toSorted((left, right) => rank(left) - rank(right))
-}
-
-/** The label of a page by its key, from the apps' Settings pages. */
-export function settingsPageLabel(key: string): string | undefined {
-  return settingsPageContributions().find((page) => page.key === key)?.label
 }
 
 const [deviceWorkspace, setDeviceWorkspace] = createSignal<boolean | undefined>()

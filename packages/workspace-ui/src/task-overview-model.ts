@@ -310,11 +310,6 @@ const followUpLatenessAt = (followUp: TaskFollowUp, now: number, dueMs: number):
   return Math.max(0, started - dueMs) || 0
 }
 
-/** How long after its time a check started, or how long it has waited past it so far. */
-export function followUpLateness(followUp: TaskFollowUp, now: number): number {
-  return followUpLatenessAt(followUp, now, parseTimestamp(followUp.dueAt))
-}
-
 const followUpLateCopyAt = (
   followUp: TaskFollowUp,
   now: number,

@@ -20,7 +20,6 @@ import {
   silentAgentReason,
   turnOrigin,
   turnPresentation,
-  turnsByTrigger,
   type AddressingIntent,
 } from '../../src/addressed-turn-model'
 
@@ -180,16 +179,6 @@ describe('turn presentation', () => {
   test('origin follows the retained parent', () => {
     expect(turnOrigin(turn())).toBe('Addressed directly')
     expect(turnOrigin(turn({ parentTurnId: 'p', depth: 1 }))).toBe('Follow-up request (level 1)')
-  })
-
-  test('turns group under their trigger in the order given', () => {
-    const grouped = turnsByTrigger([
-      turn({ id: 'a', triggerMessageId: 'm1' }),
-      turn({ id: 'b', triggerMessageId: 'm2' }),
-      turn({ id: 'c', triggerMessageId: 'm1' }),
-    ])
-    expect(grouped.get('m1')?.map((entry) => entry.id)).toEqual(['a', 'c'])
-    expect(grouped.get('m2')?.map((entry) => entry.id)).toEqual(['b'])
   })
 })
 
