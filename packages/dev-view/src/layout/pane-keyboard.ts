@@ -2,6 +2,7 @@ import {
   PANE_FOCUS_TARGET,
   setPaneFocusMode,
 } from '@adea-ai/ui/components/layout/split-layout/pane-focus'
+import { isEditableTarget } from '../keyboard'
 
 // Focus panes on is kept in memory once read, so an open window, a pop-out included, takes over
 // what another one saved.
@@ -59,4 +60,19 @@ export function typeInClickedPane(event: MouseEvent): void {
   }
   if (pane.ownerDocument.getSelection()?.isCollapsed === false) return
   paneTypingTarget(pane)?.focus({ preventScroll: true })
+}
+
+/**
+ * Whether the panes of the session now on show take the keys from `active`. Panes that come back
+ * as they were left take no focus by themselves, so a session switch hands it to them; someone
+ * typing in a field outside the panes stays there. The first session a page shows switched nothing:
+ * its terminals take the keys as they open, and its saved layout, which can arrive at any moment,
+ * leaves the skip link the first Tab stop and an open menu its focus.
+ */
+export function panesTakeKeys(
+  active: Element | null,
+  previousSessionId: string | undefined
+): boolean {
+  if (active?.closest('[data-pane-id]')) return true
+  return previousSessionId !== undefined && !isEditableTarget(active)
 }
