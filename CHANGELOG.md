@@ -1,5 +1,74 @@
 # Changelog
 
+## [0.177.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.176.1...v0.177.0) (2027-01-01)
+
+
+### Features
+
+* **groups:** start a group in a project, and name coworkers in a saved copy ([7eddea9](https://gitlab.com/adea-ai/ade/adea/commit/7eddea9a1747054b09d7b13c1eff603c5110d395))
+* **mobile:** lock Octy on Android with a fingerprint, a face or the screen lock ([41d0a36](https://gitlab.com/adea-ai/ade/adea/commit/41d0a363b092991c506e3706db0c204821b27df4))
+* **release:** open the APT, Fedora and Pacman repositories ([ec3408e](https://gitlab.com/adea-ai/ade/adea/commit/ec3408e249cc2696692dd25562f552d89111fa54))
+
+
+### Bug Fixes
+
+* **agents:** enforce attachment size limits while reading ([c792c12](https://gitlab.com/adea-ai/ade/adea/commit/c792c123870b3ebfb224c6f150c0658d73e9c6e9))
+* **agents:** honor disabled sharing before attachment delivery ([a19c425](https://gitlab.com/adea-ai/ade/adea/commit/a19c4250b42f2eed648bbcb507c6e2df0d834c61))
+* **api-client:** preserve cancellation precedence across awaited reads ([576a71e](https://gitlab.com/adea-ai/ade/adea/commit/576a71eb4ba46023296d81c0966c1d8ecbb35dcf))
+* **build:** keep the desktop bundle budget and the database tests passing in 2027 ([cdd48e4](https://gitlab.com/adea-ai/ade/adea/commit/cdd48e4d2d2673f77e2aeaa883e185d9834df6e3))
+* **deps:** update dependency @adea-ai/ui to v0.185.3 ([2efdb77](https://gitlab.com/adea-ai/ade/adea/commit/2efdb772e6c161ffef3791a4769144601909717a))
+* **desktop:** send small cloud writes whole so a turned-away one is still served ([448a0d2](https://gitlab.com/adea-ai/ade/adea/commit/448a0d228329628cb2e24671b7b66bdaff806f41))
+* **dev-runtime:** close a session log's write handle when it is not in use ([4f75bf2](https://gitlab.com/adea-ai/ade/adea/commit/4f75bf28f71075f7e3e250f9bbf3c0f34a7139b9))
+* **dev-view:** leave the keyboard at the top of the page as the first session opens ([f6b8a03](https://gitlab.com/adea-ai/ade/adea/commit/f6b8a03c634232d105f6f97a5a19390f321c8af5))
+* **external-agents:** share only the picked file, and end its links when sharing is off ([c7619e7](https://gitlab.com/adea-ai/ade/adea/commit/c7619e7eae66964d1b39172c462a2aaf9b2bd292))
+* keep the chat alive when a turn ends, and show an app each time it is installed ([35eeab6](https://gitlab.com/adea-ai/ade/adea/commit/35eeab686daa9625df73f79f94d494690f308b38))
+* **release:** take the Flatpak's tray libraries from Ubuntu's dated snapshots ([9f71ffe](https://gitlab.com/adea-ai/ade/adea/commit/9f71ffe049996342632a94e2b224f6b6ac8aa1f2))
+* **ui:** keep open screens current after the performance work ([ce47f8c](https://gitlab.com/adea-ai/ade/adea/commit/ce47f8ce2d8fbd2db7b1b6033febe40a8335ed16))
+* **web:** download shared files whose names aren't ASCII ([a74435d](https://gitlab.com/adea-ai/ade/adea/commit/a74435d49928772b108bc2a16c30571e9ea7ca87))
+* **web:** keep offline drafts and unsent messages when the page is hidden mid-write ([4f31c97](https://gitlab.com/adea-ai/ade/adea/commit/4f31c9764b0d63c2643a04976f7449cc1e346584))
+* **web:** restore parallel request resource cleanup ([8ae4f06](https://gitlab.com/adea-ai/ade/adea/commit/8ae4f0651e914f3ebe9d2ed03a94172a3f7afa3e))
+
+
+### Performance
+
+* **desktop:** load the placement planner's schemas with its first plan ([2fa0d9b](https://gitlab.com/adea-ai/ade/adea/commit/2fa0d9b7cc97e12dedc5e89b49873d7ff34edd38))
+* **dev-view:** cache and streamline terminal program resolution ([a995e58](https://gitlab.com/adea-ai/ade/adea/commit/a995e5874046cb4fda3d39237e0ae84be490d41a))
+* **dev-view:** cache chat card render projections ([3ff6520](https://gitlab.com/adea-ai/ade/adea/commit/3ff6520838e84ee25ac1e3a7dae35c3002c63b52))
+* **web:** avoid app-package refresh scans and copies ([0a705a9](https://gitlab.com/adea-ai/ade/adea/commit/0a705a9e7ee63e4776b8ce86585a81ef19218594))
+* **web:** cut account directory scan and page projection copies ([2f3f631](https://gitlab.com/adea-ai/ade/adea/commit/2f3f6318e480589c70790c21fc29eab6829c1ded))
+* **web:** defer workspace prefetch until after first paint ([7708dd1](https://gitlab.com/adea-ai/ade/adea/commit/7708dd159f11407630a0a819273e380e57aa3df8))
+* **web:** project workspace refreshes without JSON serialization ([f5c238a](https://gitlab.com/adea-ai/ade/adea/commit/f5c238abefbff53c1225e60d2c2a0f64cf3e204e))
+* **web:** reuse and streamline remote Dev projections ([8b7c3d8](https://gitlab.com/adea-ai/ade/adea/commit/8b7c3d89f973c05c35d3b5fcdf9ba537bd61edd6))
+* **web:** reuse remote task projections and index lookups ([a19430b](https://gitlab.com/adea-ai/ade/adea/commit/a19430bdf103834d55999638384a7b117c5c69a3))
+* **workspace-ui:** cache and bound home settings projections ([f1ce0e2](https://gitlab.com/adea-ai/ade/adea/commit/f1ce0e2151665c5f3dbb63a1052cfee60693ed13))
+* **workspace-ui:** project task board rows and lanes without rescans ([58a1116](https://gitlab.com/adea-ai/ade/adea/commit/58a111676c2de1029f49744ca99b7b329d1ff4e1))
+* **workspace-ui:** streamline Home widget projections and formatting ([585f28f](https://gitlab.com/adea-ai/ade/adea/commit/585f28fb79d1c77bfcdd9d06e4ae261810e7219b))
+
+
+### Tests
+
+* cover sign-in, permission and export edges near the coverage limit ([f07ec77](https://gitlab.com/adea-ai/ade/adea/commit/f07ec77c656917a0bb9e6809add1876df045f2f0))
+* **desktop:** assert platform-specific journal handle counts ([c7f9019](https://gitlab.com/adea-ai/ade/adea/commit/c7f9019ae8eaed04b0521627accfb1602117da7c))
+* **mobile:** cover that an Android restart doesn't open its old link again ([976d829](https://gitlab.com/adea-ai/ade/adea/commit/976d8299ac84603ff1cdeaa2827e00aabce77544))
+* **scripts:** check that a stopped command ends and a refused preflight never passes ([c0bcc4b](https://gitlab.com/adea-ai/ade/adea/commit/c0bcc4baae4b7b3014a2615b50d6f9ad21159686))
+* **scripts:** check what the release and database tools decide ([50ae1cf](https://gitlab.com/adea-ai/ade/adea/commit/50ae1cf4fbdcabf093c29a8198b4c7c5519ba413))
+
+
+### CI
+
+* run the coverage check on every ready merge request ([5e37ace](https://gitlab.com/adea-ai/ade/adea/commit/5e37acefd5189393d5d629e3f1f49988cfeea927))
+
+
+### Maintenance
+
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.22.3 ([e1df7be](https://gitlab.com/adea-ai/ade/adea/commit/e1df7be22c992b0e970218351d290dbb9b2ab4f8))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.22.4 ([31d5987](https://gitlab.com/adea-ai/ade/adea/commit/31d59871dc1545bfab67e32d38816949b07ef4a1))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.22.5 ([ebcbdef](https://gitlab.com/adea-ai/ade/adea/commit/ebcbdef223fc7eb9aadc3e833493426ef03b39e4))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.35.2 ([627685a](https://gitlab.com/adea-ai/ade/adea/commit/627685a3afedd4ab71a9cf0432470405aee38397))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.35.4 ([c394c89](https://gitlab.com/adea-ai/ade/adea/commit/c394c89945f81ff900353b17a616912cd84633a9))
+* remove code nothing uses ([f6499b0](https://gitlab.com/adea-ai/ade/adea/commit/f6499b0ca697a770501f1b81c23f66fa369e68b4))
+* remove finished one-time moves and retired names ([2c3110b](https://gitlab.com/adea-ai/ade/adea/commit/2c3110bf9263d38d1eaf546c91cb47e7b00aeebe))
+
 ## [0.176.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.176.0...v0.176.1) (2026-12-31)
 
 
