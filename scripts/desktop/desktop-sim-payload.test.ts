@@ -1,12 +1,14 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { Effect } from 'effect'
 import {
   inspectArchive,
   inspectClient,
+  mainEffect,
   simPayloadOffenders,
 } from '../checks/check-desktop-sim-payload.ts'
 
@@ -152,4 +154,45 @@ test('an incomplete client cannot count as a payload-free application', async ()
   const root = await client()
   await rm(join(root, 'index.html'))
   await expect(inspectClient(root)).rejects.toThrow('missing index.html')
+})
+
+test('the command prints the inspection, and refuses anything it did not inspect', async () => {
+  const log = spyOn(console, 'log').mockImplementation(() => {})
+  const error = spyOn(console, 'error').mockImplementation(() => {})
+  const before = process.exitCode
+  const run = async (...argv: string[]) => {
+    process.exitCode = 0
+    log.mockClear()
+    error.mockClear()
+    await Effect.runPromise(mainEffect(argv))
+    return {
+      code: process.exitCode,
+      printed: log.mock.calls.flat().join(),
+      refused: error.mock.calls.flat().join(),
+    }
+  }
+  try {
+    const root = await client()
+    expect(await run('--client', root)).toEqual({
+      code: 0,
+      printed: '{"files":1,"bytes":25,"simPayloadFiles":0}',
+      refused: '',
+    })
+    // A client is no archive: pointing one mode at the other's file is never a pass.
+    for (const [argv, reason] of [
+      [['--archive', join(root, 'index.html')], 'Could not list'],
+      [['--client', join(root, 'missing')], 'ENOENT'],
+      [['--client'], 'usage'],
+      [['--clients', root], 'usage'],
+      [[], 'usage'],
+    ] as const) {
+      const result = await run(...argv)
+      expect(result).toMatchObject({ code: 1, printed: '' })
+      expect(result.refused).toContain(reason)
+    }
+  } finally {
+    process.exitCode = before ?? 0
+    log.mockRestore()
+    error.mockRestore()
+  }
 })
