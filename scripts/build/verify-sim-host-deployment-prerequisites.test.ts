@@ -112,6 +112,22 @@ test('refuses an export prefix without its entry or integrity manifest', async (
   )
 })
 
+test('an answer Cloudflare refused or marked as failed never passes for a private bucket', async () => {
+  const answers: [Response, RegExp][] = [
+    [new Response('{"success":true,"result":[]}', { status: 403 }), /GET failed \(403\)/],
+    [new Response('{"success":false,"result":[]}'), /returned an API error/],
+    [new Response('null'), /returned an API error/],
+  ]
+  for (const [answer, reason] of answers) {
+    const refused = (async () => answer.clone()) as unknown as typeof fetch
+    await assert.rejects(verifySimHostDeploymentPrerequisites(environment, refused), (error) => {
+      assert.match(String(error), reason)
+      assert.doesNotMatch(String(error), /test-token/)
+      return true
+    })
+  }
+})
+
 test('requires every input and rejects malformed ones before any request', async () => {
   for (const name of Object.keys(environment)) {
     const partial = { ...environment }

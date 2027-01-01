@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { Effect } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { checkedHostCommandEffect, hostCommandEffect } from './host-command.ts'
 import { hostNative, runHostEffect, runHostMain } from './host-effect.ts'
 
@@ -90,4 +91,87 @@ test('the command deadline fails and does not wait for unrelated live timers', a
       })
     )
   ).rejects.toThrow('exceeded its command deadline')
+})
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The real spawn, telling the test which process it made. */
+const spawnAndTell = (tell: (pid: number) => void) =>
+  ((...call: Parameters<typeof spawn>) => {
+    const child = spawn(...call)
+    tell(child.pid!)
+    return child
+  }) as typeof spawn
+
+async function gone(pid: number): Promise<boolean> {
+  for (const until = Date.now() + 5_000; Date.now() < until; await Bun.sleep(10))
+    if (!alive(pid)) return true
+  return false
+}
+
+test('a command that ignores the polite stop is ended by force', async () => {
+  let pid = 0
+  await expect(
+    runHostEffect(
+      hostCommandEffect(
+        process.execPath,
+        ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("up")'],
+        {
+          capture: true,
+          timeoutMs: 1_500,
+          graceMs: 100,
+          spawnProcess: spawnAndTell((made) => (pid = made)),
+        }
+      )
+    )
+  ).rejects.toThrow('exceeded its command deadline')
+  expect(await gone(pid)).toBe(true)
+})
+
+test('an interrupted command takes its process with it', async () => {
+  const started = Promise.withResolvers<number>()
+  const running = Effect.runFork(
+    hostCommandEffect(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      graceMs: 100,
+      spawnProcess: spawnAndTell(started.resolve),
+    })
+  )
+  const pid = await started.promise
+  expect(alive(pid)).toBe(true)
+  await Effect.runPromise(Fiber.interrupt(running))
+  expect(await gone(pid)).toBe(true)
+})
+
+test('a command that cannot start fails with the reason instead of a status', async () => {
+  await expect(
+    runHostEffect(hostCommandEffect('adea-no-such-command', [], { capture: true }))
+  ).rejects.toThrow(/ENOENT|not found/)
+})
+
+test('on Windows a command still ends when taskkill cannot run', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  let pid = 0
+  try {
+    // taskkill.exe is not on this machine, which is the failure the fallback is for.
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    await expect(
+      runHostEffect(
+        hostCommandEffect(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+          capture: true,
+          timeoutMs: 100,
+          spawnProcess: spawnAndTell((made) => (pid = made)),
+        })
+      )
+    ).rejects.toThrow('exceeded its command deadline')
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+  }
+  expect(await gone(pid)).toBe(true)
 })
