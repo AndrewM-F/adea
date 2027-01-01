@@ -1,6 +1,7 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { KeyRound, Laptop, Smartphone, Trash2 } from '@lucide/solid'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import {
@@ -10,8 +11,16 @@ import {
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
+import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import {
+  appLockDetail,
+  appLockSupported,
+  readAppLock,
+  setAppLock,
+  type AppLockState,
+} from '../../../lib/native/app-lock'
 import { loadSignIns, signInName, signOutDevice, type SignIn } from '../../../lib/remote-account'
 import { RemoteSignedOutError, seenAgo } from '../../../lib/remote-machines'
 import { useAction } from '../dev-session-status'
@@ -63,6 +72,9 @@ export function SecurityPage() {
           </Match>
         </Switch>
       </RemoteSection>
+      <Show when={appLockSupported()}>
+        <AppLockSection />
+      </Show>
       <RemoteSection title="Account">
         <LinkList label="Account">
           <LinkRow
@@ -84,6 +96,53 @@ export function SecurityPage() {
         cannot read it.
       </p>
     </RemotePage>
+  )
+}
+
+/** In the app only. The phone asks the person, so a tap here may change nothing. */
+function AppLockSection() {
+  const [read] = createAsyncResource(readAppLock)
+  const [changed, setChanged] = createSignal<AppLockState>()
+  const [busy, setBusy] = createSignal(false)
+  const state = () => changed() ?? read.latest
+
+  async function change(enabled: boolean) {
+    if (busy()) return
+    setBusy(true)
+    try {
+      const next = await setAppLock(enabled)
+      setChanged(next)
+    } catch {
+      notifyError("Couldn't change the app lock", { key: 'app-lock' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Show when={state()}>
+      {(lock) => (
+        <RemoteSection title="On this phone">
+          <ItemGroup listLabel="On this phone">
+            <ItemGroupEntry
+              size="lg"
+              trailing={
+                <Toggle
+                  checked={lock().enabled}
+                  disabled={busy() || !lock().available}
+                  onChange={(enabled: boolean) => void change(enabled)}
+                  aria-label="App lock"
+                  children={false}
+                />
+              }
+            >
+              <ItemTitle>App lock</ItemTitle>
+              <ItemDescription>{appLockDetail(lock())}</ItemDescription>
+            </ItemGroupEntry>
+          </ItemGroup>
+        </RemoteSection>
+      )}
+    </Show>
   )
 }
 

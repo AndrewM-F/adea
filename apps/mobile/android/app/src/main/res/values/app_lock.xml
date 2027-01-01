@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See AppLock.java. -->
+<resources>
+    <string name="app_lock_title">Octy is locked</string>
+    <string name="app_lock_open">Unlock</string>
+    <string name="app_lock_ask">Unlock Octy</string>
+</resources>

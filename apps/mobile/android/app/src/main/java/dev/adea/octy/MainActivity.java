@@ -21,9 +21,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(AppLockPlugin.class);
         registerPlugin(GlancePlugin.class);
         setIntent(launchIntent(getIntent(), savedInstanceState != null));
         super.onCreate(savedInstanceState);
+        lock = new AppLock(this, getBridge().getWebView());
+        getLifecycle().addObserver(lock);
         // Octy's pages answer the back button themselves. Sign-in and the offline page do not, so
         // without this the button would do nothing there. The last callback added is asked first.
         getOnBackPressedDispatcher().addCallback(
@@ -31,6 +34,10 @@ public class MainActivity extends BridgeActivity {
             new OnBackPressedCallback(true) {
                 @Override
                 public void handleOnBackPressed() {
+                    if (lock.locked()) {
+                        moveTaskToBack(true);
+                        return;
+                    }
                     WebView view = getBridge().getWebView();
                     String url = view.getUrl();
                     if (url == null || url.equals(getBridge().getErrorUrl())) {
@@ -51,4 +58,6 @@ public class MainActivity extends BridgeActivity {
             }
         );
     }
+
+    AppLock lock;
 }

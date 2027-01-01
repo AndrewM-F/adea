@@ -273,6 +273,9 @@ tasks work and how many need you. The phone asks Adea for them with your sign-in
 two numbers and their time, until you sign out. While "Work in progress" is on, Apple or Google may
 also pass on an empty push that has the phone ask again.
 
+The Android app's lock (Settings › Security and privacy) is a setting on that phone. The phone checks
+your face, fingerprint or PIN itself, and the app gets only a yes or no. Nothing about it reaches Adea.
+
 While you are signed in, the desktop app tells the Adea cloud that work on that computer needs you
 or ended: only the kind and a hash that stops a second notification, no name, path or text
 (`apps/desktop/shell/src/notifications/phone-activity-destination.ts`). It does so whatever that
