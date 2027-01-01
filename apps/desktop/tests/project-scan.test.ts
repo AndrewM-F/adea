@@ -218,6 +218,42 @@ describe('monorepo scanner (prune-first walker)', () => {
     }
   })
 
+  test('non-object JSON manifests surface as malformed without aborting the scan', async () => {
+    for (const content of ['null', '[]', 'false', '42', '"string"']) {
+      const root = makeRepo()
+      try {
+        write(root, 'package.json', content)
+        const result = await scanDirectoryRoot({ canonicalRoot: root })
+        expect(result.partial).toBe(false)
+        expect(result.entries).toHaveLength(1)
+        expect(result.entries[0]).toMatchObject({
+          name: '.',
+          diagnostics: ['malformed_manifest'],
+          suggestedScripts: [],
+        })
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  })
+
+  test('a malformed JSON member does not hide a valid sibling workspace', async () => {
+    const root = makeRepo()
+    try {
+      write(root, 'package.json', JSON.stringify({ name: 'root', workspaces: ['packages/*'] }))
+      write(root, 'packages/bad/package.json', 'null')
+      write(root, 'packages/good/package.json', JSON.stringify({ name: 'good' }))
+      const result = await scanDirectoryRoot({ canonicalRoot: root })
+      expect(result.partial).toBe(false)
+      expect(names(result.entries)).toEqual(['bad', 'good', 'root'])
+      expect(
+        result.entries.find((entry) => entry.relativeDir === 'packages/bad')?.diagnostics
+      ).toEqual(['malformed_manifest'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test('missing literal workspace members are reported, not silently dropped', async () => {
     const root = makeRepo()
     try {

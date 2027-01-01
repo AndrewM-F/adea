@@ -226,7 +226,10 @@ function parsePackageJsonManifest(
     scripts?: unknown
   }
   try {
-    parsed = JSON.parse(content) as typeof parsed
+    const value: unknown = JSON.parse(content)
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+      throw new TypeError('package manifest must be an object')
+    parsed = value as typeof parsed
   } catch {
     return {
       languages: [],
