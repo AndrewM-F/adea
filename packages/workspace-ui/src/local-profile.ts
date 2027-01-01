@@ -1,30 +1,10 @@
-/**
- * Profile photo helpers, and the copy of the photo and name that earlier versions kept on this
- * device (Settings › Account). The profile now belongs to the account (`account-profile.ts`): this
- * device's copy is only read once, to offer moving it to the account on sign-in, and then deleted.
- * Signed out, nothing here is shown.
- */
-export const LOCAL_PROFILE_STORAGE_KEY = 'adea:local-profile:v1'
+/** Profile photo and name helpers (Settings › Account); the profile itself is `account-profile.ts`. */
 export const PROFILE_NAME_MAX_LENGTH = 40
 /** Uploads are center-cropped and scaled to this square, in pixels. */
 export const PROFILE_PHOTO_SIZE = 192
 /** A data URL of the account route's largest photo (256 KB) fits. */
 const PROFILE_PHOTO_MAX_LENGTH = 350_000
 const PROFILE_PHOTO_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/
-
-export type LocalProfile = Readonly<{ name: string; photo: string }>
-
-export const emptyLocalProfile: LocalProfile = Object.freeze({ name: '', photo: '' })
-
-type ProfileStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-
-function browserStorage(): ProfileStorage | undefined {
-  try {
-    return globalThis.localStorage
-  } catch {
-    return undefined
-  }
-}
 
 export function normalizeProfileName(value: unknown): string {
   return typeof value === 'string'
@@ -38,48 +18,6 @@ export function isProfilePhoto(value: unknown): value is string {
     value.length <= PROFILE_PHOTO_MAX_LENGTH &&
     PROFILE_PHOTO_PATTERN.test(value)
   )
-}
-
-export function normalizeLocalProfile(value: unknown): LocalProfile {
-  if (!value || typeof value !== 'object') return emptyLocalProfile
-  const candidate = value as Partial<Record<keyof LocalProfile, unknown>>
-  return Object.freeze({
-    name: normalizeProfileName(candidate.name),
-    photo: isProfilePhoto(candidate.photo) ? candidate.photo : '',
-  })
-}
-
-export function readLocalProfile(
-  storage: ProfileStorage | undefined = browserStorage()
-): LocalProfile {
-  try {
-    return normalizeLocalProfile(JSON.parse(storage?.getItem(LOCAL_PROFILE_STORAGE_KEY) ?? 'null'))
-  } catch {
-    return emptyLocalProfile
-  }
-}
-
-/**
- * Takes the copy an earlier version kept on this device: returns it and deletes it, so it is offered
- * to the account once. Empty when there is none.
- */
-export function takeLegacyLocalProfile(
-  storage: ProfileStorage | undefined = browserStorage()
-): LocalProfile {
-  const profile = readLocalProfile(storage)
-  clearLegacyLocalProfile(storage)
-  return profile
-}
-
-/** Deletes the copy an earlier version kept on this device. */
-export function clearLegacyLocalProfile(
-  storage: ProfileStorage | undefined = browserStorage()
-): void {
-  try {
-    storage?.removeItem(LOCAL_PROFILE_STORAGE_KEY)
-  } catch {
-    // A device that refuses storage keeps nothing to clear.
-  }
 }
 
 /** The bytes of a `data:` URL as a Blob of its own type, for an upload. */

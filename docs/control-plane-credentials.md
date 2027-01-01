@@ -102,8 +102,7 @@ production backend readiness.
   Settings › Machines › Octy › Automations lists, saves, approves, runs and
   cancels the workspace's own automations on the Pi host of the machine it is
   opened on (`apps/desktop/shell/src/pi-device/local-automations.ts`, bridge
-  command `automations`; the pre-rename `user_workflows` is still answered
-  for one release). Until the Control Plane's own rename ships, the host is
+  command `automations`). Until the Control Plane's own rename ships, the host is
   still asked by its `user-workflow.*` operations and `/v1/user-workflows/*`
   routes (TODO(#445) at each call). The shell builds every envelope itself:
   caller, the paired `wsp_` workspace, request, command and idempotency ids,

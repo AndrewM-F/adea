@@ -357,30 +357,8 @@ function decodeCheckout(value: unknown): AutomationCheckout {
   return { worktreeId: text(item.worktreeId), label: text(item.label) }
 }
 
-/**
- * The shell command: `automations`, or `user_workflows` on a shell from before the rename, which
- * answers the new name as an unknown command. TODO(#445): drop the fallback after one release.
- */
-let command: 'automations' | 'user_workflows' = 'automations'
-const call = async (workspaceId: string, operation: string, input: Fields = {}) => {
-  const args = { workspaceId, operation, input }
-  try {
-    return record(
-      command === 'automations'
-        ? await invoke<unknown>('automations', args)
-        : await invoke<unknown>('user_workflows', args)
-    )
-  } catch (error) {
-    if (
-      command !== 'automations' ||
-      !(error instanceof Error) ||
-      error.message !== 'unknown command: automations'
-    )
-      throw error
-    command = 'user_workflows'
-    return record(await invoke<unknown>('user_workflows', args))
-  }
-}
+const call = async (workspaceId: string, operation: string, input: Fields = {}) =>
+  record(await invoke<unknown>('automations', { workspaceId, operation, input }))
 /** An answer's automation or automations, under the host's old field name or the new one. */
 const one = (answer: Fields) => answer.automation ?? answer.workflow
 const many = (answer: Fields) => answer.automations ?? answer.workflows

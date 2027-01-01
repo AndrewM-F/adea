@@ -65,7 +65,7 @@ import {
 } from '@adea-ai/ui/components/composites/settings'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
-import { createNoticeToast, dismissNotice, notify } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
@@ -253,15 +253,7 @@ import { createInstalledAppSidecars } from '../lib/installed-app-sidecars'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
 import { closePromptLinkReview, watchPromptLinks } from '../lib/prompt-link-host'
 import { openAgentSessionWithFallback } from '../lib/workspace-agent-session'
-import {
-  legacyDirectoryIntentRouteKey,
-  normalizeLegacyDirectorySearch,
-  resolveLegacyDirectoryIntent,
-  stripWorkspaceDeepLinkSearch,
-  WORKSPACE_DEEP_LINK_KEYS,
-  workspaceSearchKey,
-  type LegacyDirectoryIntent,
-} from '../lib/workspace-search'
+import { stripWorkspaceDeepLinkSearch, WORKSPACE_DEEP_LINK_KEYS } from '../lib/workspace-search'
 import { createDevWorkspaceNavHost } from '../lib/dev-workspace-nav-host'
 import { createWorkspaceNavigationIndex } from '../lib/workspace-navigation-index'
 import { RuntimeResourcesControl } from './runtime-resources-control'
@@ -798,11 +790,6 @@ function writeTasksOpen(open: boolean): void {
   }
 }
 
-// A legacy `?directory=` link opens its Agent view surface.
-function applyLegacyDirectorySection(section: 'agents' | 'inbox') {
-  workspaceStore.getState().setActiveSurface(section === 'agents' ? 'agents' : 'conversation')
-}
-
 /** Whether a location hash addresses Settings. */
 function isSettingsLink(hash: string): boolean {
   return hash === '#settings' || hash.startsWith('#settings/')
@@ -846,45 +833,6 @@ function appLibraryMoveAnnouncementFor(
 // the preference (contributions from other builds) never reach the rail.
 
 const ANONYMOUS_BROWSER_OWNER_ID = 'anonymous-browser'
-
-const LEGACY_PROFILE_NOTICE = 'account-profile-move'
-
-/**
- * After sign-in, when an earlier version kept a photo or name on this device and the account
- * has neither: offers once to move it to the account. The device's copy is already deleted.
- */
-function offerLegacyProfile(
-  legacy: Readonly<{ name: string; photo: string }>,
-  move: () => Promise<boolean>
-) {
-  notify(
-    'info',
-    legacy.photo ? 'Move your profile photo to your account?' : 'Move your name to your account?',
-    {
-      key: LEGACY_PROFILE_NOTICE,
-      description: 'It was saved on this device only.',
-      persistent: true,
-      action: () => (
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => {
-            dismissNotice(LEGACY_PROFILE_NOTICE)
-            void move().then((moved) =>
-              moved
-                ? notify('success', 'Moved to your account', { key: LEGACY_PROFILE_NOTICE })
-                : notify('error', 'Couldn’t move it. Add it again in Settings › Account.', {
-                    key: LEGACY_PROFILE_NOTICE,
-                  })
-            )
-          }}
-        >
-          Move
-        </Button>
-      ),
-    }
-  )
-}
 
 export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const identity = () => (props.accountPrincipalId ? props.accountPrincipalId() : null)
@@ -931,7 +879,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         ? { principalId, client: props.client }
         : null
     },
-    (binding) => void bindAccountProfile(binding, offerLegacyProfile)
+    (binding) => void bindAccountProfile(binding)
   )
   // Dev View's chat transcripts offer read aloud on agent replies through this.
   const readAloud: ChatReadAloud = (text) => (
@@ -1817,12 +1765,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const [switchingWorkspaceId, setSwitchingWorkspaceId] = createSignal<string>()
   // The newest choice wins: a workspace picked while another is still opening replaces it.
   let switchRequest = 0
-  const [legacyDirectoryIntent, setLegacyDirectoryIntent] = createSignal<LegacyDirectoryIntent>()
   const switchToWorkspace = (
     workspace: WorkspaceSummary,
     options: Readonly<{ fromDeepLink?: boolean; isCurrent?: () => boolean }> = {}
   ) => {
-    if (!options.fromDeepLink) setLegacyDirectoryIntent(undefined)
     if (workspace.id === props.activeWorkspace?.id) return Promise.resolve(false)
     if (switchingWorkspaceId() === workspace.id) return Promise.resolve(false)
     const request = ++switchRequest
@@ -3152,90 +3098,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       replace,
     })
   }
-
-  // Old shared links used `?directory=agents|inbox` to replace the workspace
-  // page. Consume them into the canonical Agent surfaces and remove the legacy
-  // key so a reload can never recreate a duplicate page. Unknown values are
-  // discarded without changing the user's current surface.
-  createEffect(
-    () => ({
-      sourceSearch: currentSearch(),
-      preferences: railPreferences(),
-      activeWorkspaceId: props.activeWorkspace?.id,
-      principalId: props.accountPrincipalId?.() ?? null,
-    }),
-    ({ sourceSearch, preferences, activeWorkspaceId, principalId }) => {
-      const value = sourceSearch.directory
-      if (value === undefined) return
-      const { section, search: normalized } = normalizeLegacyDirectorySearch(sourceSearch)
-      const sourceKey = workspaceSearchKey(sourceSearch)
-      if (!section) {
-        void navigate({
-          search: ((previous: WorkspaceSearch) => {
-            if (workspaceSearchKey(previous) !== sourceKey) return previous
-            const next = { ...previous }
-            delete next.directory
-            return next
-          }) as never,
-          hash: window.location.hash.replace(/^#/, ''),
-          replace: true,
-        })
-        return
-      }
-      const agent = resolveWorkspaceApp(preferences, 'agent')
-      const nextSearch = {
-        ...normalized,
-        ...(agent?.id !== 'agent' ? { app: 'library' } : {}),
-      }
-      const targetWorkspaceId =
-        typeof nextSearch.workspace === 'string' ? nextSearch.workspace : undefined
-      if (targetWorkspaceId && targetWorkspaceId !== activeWorkspaceId) {
-        setLegacyDirectoryIntent({
-          accountPrincipalId: principalId,
-          routeKey: legacyDirectoryIntentRouteKey(nextSearch),
-          section,
-          sourceSearchKey: sourceKey,
-          workspaceId: targetWorkspaceId,
-        })
-      } else {
-        setLegacyDirectoryIntent(undefined)
-        applyLegacyDirectorySection(section)
-      }
-      void navigate({
-        search: ((previous: WorkspaceSearch) => {
-          if (workspaceSearchKey(previous) !== sourceKey) return previous
-          const { search: normalizedPrevious } = normalizeLegacyDirectorySearch(previous)
-          const next = { ...normalizedPrevious }
-          if (agent?.id !== 'agent') next.app = 'library'
-          return next
-        }) as never,
-        hash: '',
-        replace: true,
-      })
-    }
-  )
-  createEffect(
-    () => {
-      const intent = legacyDirectoryIntent()
-      if (!intent) return undefined
-      return resolveLegacyDirectoryIntent(intent, {
-        accountPrincipalId: props.accountPrincipalId?.() ?? null,
-        activeWorkspaceId: props.activeWorkspace?.id,
-        search: currentSearch(),
-      })
-    },
-    (resolution) => {
-      if (!resolution) return
-      if (resolution.status === 'superseded') {
-        setLegacyDirectoryIntent(undefined)
-        return
-      }
-      if (resolution.status === 'settled') {
-        setLegacyDirectoryIntent(undefined)
-        applyLegacyDirectorySection(resolution.section)
-      }
-    }
-  )
 
   const setRoomDesignerRoute = (enabled: boolean) => {
     setRoomDesignerEnabled(enabled)

@@ -421,11 +421,9 @@ export function runIsActive(run: AutomationRun): boolean {
 
 /** The refusal code the shell passed on. */
 export function automationErrorCode(error: unknown): string {
-  // TODO(#445): hosts before the Control Plane rename answer `USER_WORKFLOW_*`, and shells before
-  // it `user_workflows_*`; both read as the renamed code. Drop the mapping after one release.
-  return (error instanceof Error ? error.message : '')
-    .replace(/^USER_WORKFLOW_/, 'AUTOMATION_')
-    .replace(/^user_workflows_/, 'automations_')
+  // TODO(#445): hosts before the Control Plane rename answer `USER_WORKFLOW_*`, read as the renamed
+  // code. Drop the mapping once the pinned host has the rename.
+  return (error instanceof Error ? error.message : '').replace(/^USER_WORKFLOW_/, 'AUTOMATION_')
 }
 
 /** The sentence for a refusal code the shell passes on; never the host's own text. */

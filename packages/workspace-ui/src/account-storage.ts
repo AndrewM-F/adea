@@ -57,6 +57,7 @@ const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
   'adea:dev-session-surface:v1',
   'adea:dev-tab-order:v1',
   'adea:launch-selection:v1',
+  // The photo and name kept on the device before 0.169; read by nothing, cleared with the rest.
   'adea:local-profile:v1',
   'adea:prompt-templates:v1',
   'adea:workspace-machines:v1',

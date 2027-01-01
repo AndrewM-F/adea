@@ -15,7 +15,6 @@ import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
 import { clearOctyAccount } from '../lib/clear-octy-account'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
-import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import { createMemo, onCleanup, onSettled } from 'solid-js'
 import lazyComponent from './lazy-component'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
@@ -113,7 +112,6 @@ function WebNavigationEntry(props: {
   const settings = createBrowserSettingsProvider()
   const voice = browserVoice ? createWebVoiceClient() : undefined
   if (voice) {
-    onSettled(() => void migrateLegacyDictationPreferences(voice, settings))
     onCleanup(() => voice.dispose())
   }
   // The plugins provider reads these lazily, so accessors deliver the current

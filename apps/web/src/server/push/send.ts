@@ -15,6 +15,7 @@ import {
   type PushPlatform,
 } from '@adea-ai/types/push'
 import { importJWK, importPKCS8, SignJWT, type JWK } from 'jose'
+import { isRecord } from '../is-record'
 
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -40,13 +41,10 @@ export type PushKeys = Readonly<{
   android?: Readonly<{ projectId: string; clientEmail: string; privateKey: string }>
 }>
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 function json(value: string | undefined): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(value ?? '')
-    return record(parsed) ? parsed : undefined
+    return isRecord(parsed) ? parsed : undefined
   } catch {
     return undefined
   }
@@ -266,7 +264,7 @@ async function androidToken(keys: NonNullable<PushKeys['android']>, send: Send):
     })
     if (isBusy(answer)) throw SERVICE_BUSY
     const body: unknown = await answer.json()
-    if (!answer.ok || !record(body) || typeof body.access_token !== 'string')
+    if (!answer.ok || !isRecord(body) || typeof body.access_token !== 'string')
       throw new Error('PUSH_TOKEN_REFUSED')
     return body.access_token
   })

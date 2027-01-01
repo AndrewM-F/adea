@@ -60,10 +60,6 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
   return Object.freeze({
     ...normalizeNotificationPreferences(candidate),
     appIcon: isAppIconVariant(candidate.appIcon) ? candidate.appIcon : defaultAppIcon,
-    dictationLocale:
-      typeof candidate.dictationLocale === 'string'
-        ? candidate.dictationLocale.trim().slice(0, 35)
-        : '',
     windowOpacity: isWindowOpacityChoice(candidate.windowOpacity)
       ? candidate.windowOpacity
       : 'system',

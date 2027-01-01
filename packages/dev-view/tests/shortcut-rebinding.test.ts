@@ -23,7 +23,6 @@ import {
 } from '../src/shortcut-settings'
 
 const KEY = 'adea:shortcut-overrides:v2'
-const LEGACY_KEY = 'adea:shortcut-overrides:v1'
 const STATE = Symbol.for('adea.dev-view.shortcut-rebinding')
 
 const memory = new Map<string, string>()
@@ -281,28 +280,6 @@ describe('rebinding shortcuts', () => {
       'app.search',
       'dev.focus-mode',
     ])
-  })
-
-  test('the first saved format is read once, for this platform, and replaced', async () => {
-    memory.set(
-      LEGACY_KEY,
-      JSON.stringify({
-        'dev.focus-mode': { mod: true, key: 'y' },
-        'dev.tab-previous': { mod: true, alt: true, key: '{' },
-        'agent.mark-unread': { mod: false, key: 'x' },
-      })
-    )
-    const fresh = await reload('legacy', 'linux')
-    expect(fresh.matchShortcut({ key: 'y', ctrlKey: true }, 'dev.focus-mode')).toBe(true)
-    expect(
-      fresh.matchShortcut(
-        { key: '[', code: 'BracketLeft', ctrlKey: true, altKey: true },
-        'dev.tab-previous'
-      )
-    ).toBe(true)
-    expect(fresh.isShortcutChanged('agent.mark-unread')).toBe(false)
-    expect(memory.has(LEGACY_KEY)).toBe(false)
-    expect(JSON.parse(memory.get(KEY)!)).toMatchObject({ version: 2, platform: 'linux' })
   })
 
   test('listeners hear every change and can stop listening', () => {

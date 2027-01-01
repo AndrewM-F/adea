@@ -742,8 +742,6 @@ export function defaultShortcuts(
 // ── Saved choices ───────────────────────────────────────────────────────────────────────────────
 
 const OVERRIDES_KEY = 'adea:shortcut-overrides:v2'
-/** The first format: one chord per id, `mod` meaning ⌘ or Ctrl, no platform recorded. */
-const LEGACY_OVERRIDES_KEY = 'adea:shortcut-overrides:v1'
 
 /**
  * What this computer last agreed on with the person's other computers (kept by the shortcut sync).
@@ -772,24 +770,6 @@ const definitionOf = (id: string) => shortcutRegistry.find((candidate) => candid
 /** The definitions one row of the Keyboard page stands for: one, or every member of a group. */
 export function membersOf(id: string): readonly ShortcutDefinition[] {
   return shortcutRegistry.filter((entry) => entry.id === id || entry.group?.id === id)
-}
-
-function readLegacy(raw: unknown, platform: ShortcutPlatform): Map<string, Chord> {
-  const found = new Map<string, Chord>()
-  if (!raw || typeof raw !== 'object') return found
-  for (const [id, value] of Object.entries(raw)) {
-    if (!definitionOf(id) || !value || typeof value !== 'object') continue
-    const { mod, shift, alt, key } = value as Record<string, unknown>
-    if (typeof key !== 'string' || key.length === 0 || key.length > 16) continue
-    if (typeof mod !== 'boolean') continue
-    // The first format saved the brace a bracket reports with Shift held.
-    const unbraced = ({ '{': '[', '}': ']' } as Record<string, string>)[key] ?? key
-    found.set(
-      id,
-      normalizeChord({ key: unbraced, mod, shift: shift === true, alt: alt === true }, platform)
-    )
-  }
-  return found
 }
 
 /**
@@ -849,16 +829,7 @@ export function load(): void {
           // An unreadable chord means the default.
         }
       }
-      return
     }
-    const legacy = readLegacy(JSON.parse(store?.getItem(LEGACY_OVERRIDES_KEY) ?? 'null'), platform)
-    if (legacy.size === 0) return
-    for (const [id, chord] of legacy) {
-      if (chordProblem(chord, definitionOf(id)!) === undefined)
-        sharedState().overrides.set(id, chord)
-    }
-    persist(false)
-    store?.removeItem(LEGACY_OVERRIDES_KEY)
   } catch {
     // Unreadable saved choices mean the defaults.
     try {
