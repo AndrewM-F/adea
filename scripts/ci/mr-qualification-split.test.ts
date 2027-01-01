@@ -75,6 +75,19 @@ test('security/build guards remain real checks and smoke is retained for qualifi
   assert.match(job('build'), /cache:/)
 })
 
+test('every ready merge request runs the coverage run, and it can block the merge', () => {
+  const coverage = job('unit-coverage')
+  assert.match(coverage, /ADEA_UNIT_PART: coverage\n/)
+  assert.match(coverage, /- bun run test:unit:qualification\n/)
+  // The last rule is the only one that starts it, so no other kind of pipeline runs it.
+  assert.match(coverage, /- if: \$CI_PIPELINE_SOURCE == "merge_request_event"\n  variables:/)
+  assert.doesNotMatch(coverage, /when: (on_success|manual)|allow_failure|changes:/)
+  assert.match(coverage, /needs: \[\]/)
+  // The per-file limits it enforces.
+  const bunfig = readFileSync(new URL('../../bunfig.toml', import.meta.url), 'utf8')
+  assert.match(bunfig, /^coverageThreshold = \{ lines = 0\.8, functions = 0\.8 \}$/m)
+})
+
 test('independent build and smoke do not wait for unrelated stages', () => {
   for (const name of ['build', 'mr-smoke']) {
     assert.match(job(name), /needs: \[\]/)
@@ -120,7 +133,13 @@ test('ordinary same-project default-branch MRs run real verification, not admiss
     '$CI_MERGE_REQUEST_PROJECT_ID != $CI_PROJECT_ID || ' +
     '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME != $CI_DEFAULT_BRANCH || ' +
     '$CI_MERGE_REQUEST_DRAFT == "true")'
-  for (const name of ['static', 'build', 'sim-frame-host', 'cloudflare-preview-guard']) {
+  for (const name of [
+    'static',
+    'build',
+    'sim-frame-host',
+    'cloudflare-preview-guard',
+    'unit-coverage',
+  ]) {
     // The first rule rejects drafts, forks and non-default targets, not eligible ordinary MRs.
     assert.ok(job(name).includes('rules:\n    - if: ' + denyUntrustedMr + '\n      when: never'))
     assert.match(job(name), /!reference \[.adea-rules, skip-main-push\]/)
