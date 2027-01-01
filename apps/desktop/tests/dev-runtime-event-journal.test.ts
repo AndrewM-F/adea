@@ -67,6 +67,54 @@ function input(overrides: Partial<SessionEventInput> = {}): SessionEventInput {
 const lines = (dir: string) => readFileSync(journalOf(dir), 'utf8').split('\n')
 
 describe('session event journal', () => {
+  for (const phase of ['compaction', 'append', 'tail'] as const) {
+    test(`a peer append during ${phase} is visible and survives the next write`, async () => {
+      const dir = dataDir()
+      const local = createSessionEventLog({
+        dataDir: dir,
+        scope: SCOPE_A,
+        maxPerSession: 2,
+        compactMinBytes: 0,
+      })
+      const peer = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+      const otherSession = randomUUID()
+      if (phase === 'compaction') {
+        for (let i = 0; i < 5; i++) local.append(input({ runtimeSessionId: otherSession }))
+      } else local.append(input({ runtimeSessionId: otherSession }))
+      if (phase === 'tail') peer.append(input({ runtimeSessionId: otherSession }))
+      let inserted: string | undefined
+      // Finish the peer's durable append after the local I/O but before its metadata snapshot.
+      const name = (
+        { compaction: 'renameSync', append: 'fdatasyncSync', tail: 'readSync' } as const
+      )[phase]
+      const original = fs[name]
+      const hook = spyOn(fs, name)
+      hook.mockImplementation(((...args: Parameters<typeof original>) => {
+        hook.mockRestore()
+        const result = Reflect.apply(original, fs, args)
+        inserted = peer.append(input())!.eventId
+        return result
+      }) as typeof original)
+      try {
+        if (phase === 'compaction') await settleCompaction()
+        else if (phase === 'tail') local.read(SESSION)
+        else local.append(input({ runtimeSessionId: otherSession }))
+      } finally {
+        hook.mockRestore()
+      }
+      expect(inserted).toBeDefined()
+      const fresh = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+      const before = fresh.read(SESSION).map((event) => event.eventId)
+      expect(before).toContain(inserted!)
+      const last = local.append(input())!
+      const reopened = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+      expect(reopened.read(SESSION).map((event) => event.eventId)).toEqual([
+        ...before,
+        last.eventId,
+      ])
+    })
+  }
+
   test('an append adds one flushed line to the same file instead of rewriting it', () => {
     const dir = dataDir()
     const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
