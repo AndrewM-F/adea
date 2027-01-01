@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto'
 import { clearTimeout, setTimeout } from 'node:timers'
 
-import { evaluateRuntimeEligibility, routeRuntimeConnections } from '@adea-ai/runtime-sdk'
-
 import {
   PEER_PLACEMENT_MAX_PRESSURE as MAX_PRESSURE,
   PEER_PLACEMENT_MAX_TARGETS as MAX_TARGETS,
@@ -297,6 +295,9 @@ export async function planDirectPlacement(
     }
   }
 
+  // Loaded with the first plan: building its schemas is a tenth of the desktop shell's start.
+  const { evaluateRuntimeEligibility, routeRuntimeConnections } =
+    await import('@adea-ai/runtime-sdk')
   const decision = routeRuntimeConnections({
     routingVersion: 1,
     executionPlanId,
