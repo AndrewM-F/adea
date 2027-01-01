@@ -1,5 +1,5 @@
-// The trusted shell may attach an independently verified staged Roam release.
-// Until the release owner supplies one there is no selected host or launch.
+// The trusted shell attaches the independently verified Roam release that its owner
+// (roam-owner.ts) installed. Without one there is no selected host or launch.
 import { realpathSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 

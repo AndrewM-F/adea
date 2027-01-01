@@ -114,7 +114,6 @@ import {
   createPlatformKeychainPort,
   createSystemKeychainPort,
   describeSavedSignIn,
-  type DesktopAuthKeychainPort,
 } from '../desktop-auth-store'
 import { createDesktopSessionRefresher } from '../desktop-session-refresh'
 import { deriveRefreshRetryKey, loadPiDeviceSeed } from '../pi-device/identity'
@@ -204,10 +203,8 @@ import {
 import { createProcessAdapter } from '../supervision/process-adapter'
 import type { SupervisionAdapter, SupervisionEvent } from '../supervision/supervisor'
 import {
-  createUnavailableVaultKeyStore,
   isUnavailableCredentialStoreError,
   resolveBootCredentialStore,
-  UNAVAILABLE_CREDENTIAL_STORE_REASON,
 } from './boot-credential-store'
 import { createAppFocus } from '../app-focus'
 import { appIconToApplyAtStart, createAppIconApplier } from '../app-icon'
@@ -242,7 +239,6 @@ import { reconcileSupervisionAtBoot } from './boot-supervision'
 import {
   ACTIVE_DESKTOP_PROFILE,
   assertProfileDataDir,
-  defaultDesktopDataDir,
   desktopDataDir,
   isolatedCredentialServiceName,
   readsHostSignIns,
@@ -302,16 +298,10 @@ import {
   packagedPiHostBundlePath,
   resolvePiHostBundle,
 } from '../pi-device'
-import {
-  assertFreshRoamQualificationProfile,
-  roamQualificationAllowsInvoke,
-  selectDesktopAgentOwner,
-} from '../pi-device/desktop-agent-owner'
 import { createRoamRoutes } from '../local-agent/roam-routes'
 import { createRoamTurns, type RoamTurns } from '../local-agent/roam-turns'
 import { placeRoamBridge, shippedRoamBridge } from '../pi-device/roam-bridge-file'
 import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
-import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
 import { createRoamChats } from '../pi-device/roam-chats'
 import type { RoamRelay } from '../pi-device/roam-relay'
 import { createRoamMachines } from '../pi-device/roam-machines'
@@ -320,11 +310,6 @@ import { createRoamOwner, roamBegun, roamRight } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
 import { createRoamToolQuestions } from '../pi-device/roam-tool-questions'
 import { createRoamWorkspaceLaunch } from '../pi-device/roam-workspace-launch'
-import { createRoamShellLifecycle } from '../pi-device/roam-shell-lifecycle'
-import {
-  loadPackagedRoamRelease,
-  packagedRoamQualificationRequested,
-} from '../pi-device/roam-packaged-release'
 import { dataFolderPage, dataFolderProblem } from '../data-folder'
 import { askToRetryPort } from '../port-busy'
 import { createDeviceSyncSettings } from '../device-sync-settings'
@@ -360,16 +345,13 @@ function startupMark(phase: string): void {
     console.error(`desktop shell: startup ${phase} ${Math.round(performance.now())}ms`)
 }
 startupMark('modules-loaded')
-const roamQualificationRequested = packagedRoamQualificationRequested()
 // The developer app's bundle started on its own (a pinned Dock icon, Finder) has no dev server to
 // load: hand the launch to the installed launcher, which starts the dev server and this bundle.
-const developerHandoff = roamQualificationRequested
-  ? undefined
-  : developerLaunchHandoff({
-      platform: process.platform,
-      execPath: process.execPath,
-      env: process.env,
-    })
+const developerHandoff = developerLaunchHandoff({
+  platform: process.platform,
+  execPath: process.execPath,
+  env: process.env,
+})
 if (developerHandoff) {
   // A runner that is already starting will start this bundle itself, with its dev server.
   const starting = Bun.spawnSync(['pgrep', '-f', 'apps/desktop/scripts/live.ts'], {
@@ -421,12 +403,9 @@ const shellLog = createShellLog(DATA_DIR)
 // Linux has no open-url event: its URLs arrive from the registered handler through the instance
 // socket (url-scheme.ts), or as a launch argument, and join the same channel.
 const linuxOpenUrls = createOpenUrlSource()
-const authCallbackChannel = roamQualificationRequested
-  ? undefined
-  : createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
+const authCallbackChannel = createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
 // Before anything else reads the app tree: an update may be replacing it (update-launch.ts).
 if (
-  !roamQualificationRequested &&
   (await settleUpdateLaunch({
     entryDirectory: import.meta.dir,
     stateDirectory: join(DATA_DIR, 'desktop-state'),
@@ -454,34 +433,18 @@ const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
   process.env.ADEA_CLIENT_DEV_URL,
   isReleaseDesktopBuild(CLIENT_ROOT)
 )
-if (roamQualificationRequested) {
-  assertFreshRoamQualificationProfile(ACTIVE_DESKTOP_PROFILE, DATA_DIR, defaultDesktopDataDir())
-  if (process.env.ADEA_CLIENT_ROOT || process.env.ADEA_CLIENT_DEV_URL)
-    throw new Error('Roam qualification requires the bundled client')
-}
 const savedDesktopPreferences = createDesktopPreferencesStore(join(DATA_DIR, 'desktop-state'))
 const launchMode = process.env.ADEA_DESKTOP_CLIENT_ONLY
-const requestedClientOnly =
+const clientOnly =
   launchMode === '1' ||
   (launchMode !== '0' &&
     (savedDesktopPreferences.load() as { desktopClientOnly?: unknown } | null)
       ?.desktopClientOnly === true)
-const agentOwner = selectDesktopAgentOwner({
-  clientOnly: requestedClientOnly,
-  roamQualificationRequested,
-})
-const roamQualification = roamQualificationRequested ? await loadPackagedRoamRelease() : undefined
-if (roamQualificationRequested && !roamQualification)
-  throw new Error('Roam qualification package unavailable')
-// This nonshipping shell must not start legacy local services (including Herdr and app sidecars).
-// The ordinary Dev View and the existing client-only preference retain their normal meaning.
-const clientOnly = requestedClientOnly || agentOwner === 'roam'
-shellLog(`desktop shell: agent owner ${agentOwner}`)
+shellLog(`desktop shell: agent owner ${clientOnly ? 'disabled' : 'legacy'}`)
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
 // the runtimes they need (node, bun, python) are found. Discovery waits for it
 // before scanning, and apps' sidecars before they start.
-const loginShellPathImport =
-  agentOwner === 'roam' ? Promise.resolve() : importLoginShellPath(process.env)
+const loginShellPathImport = importLoginShellPath(process.env)
 const PORT = Number(process.env.ADEA_SHELL_PORT ?? installerQualificationPort() ?? 4789)
 
 /**
@@ -506,8 +469,6 @@ const nativeAcceptanceProfile = nativeProfileMode({
   platform: process.platform,
   darwinRelease: process.platform === 'darwin' ? (await import('node:os')).release() : '',
 })
-if (agentOwner === 'roam' && !nativeAcceptanceProfile)
-  throw new Error('Roam qualification requires an isolated native browser profile')
 const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 
 // macOS delivers the standard key equivalents (copy, paste, quit, hide) through
@@ -583,10 +544,6 @@ const conversationsOnScreen = new Map<string, string>()
 let lastFocusedAppWindow = 'main'
 // Set once the Pi device manager exists; the window can be focused before it does.
 let wakeRelayApprovals: () => void = () => undefined
-let qualificationQuitRequested = false
-let requestQualificationQuit: () => void = () => {
-  qualificationQuitRequested = true
-}
 
 // A second launch on Linux (single-instance.ts) shows the running window and stops here, before
 // it binds anything or starts any part of the boot.
@@ -672,8 +629,6 @@ for (let attempt = 0; !server; attempt++) {
           // The client's cloud traffic rides the same-origin proxy; the cloud's
           // desktop lane sees the trusted shell origin on every forwarded call.
           if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-            if (agentOwner === 'roam')
-              return Response.json({ code: 'roam_qualification_local_only' }, { status: 503 })
             bunServer.timeout(request, proxyIdleTimeoutSeconds(request))
             const cloud = (forwarded: Request) =>
               proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
@@ -691,13 +646,6 @@ for (let attempt = 0; !server; attempt++) {
               (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
           }
-          // The qualification app has no App Library or remote catalog.
-          if (
-            agentOwner === 'roam' &&
-            (url.pathname.startsWith(APP_ICON_ROUTE_PREFIX) ||
-              url.pathname.startsWith(APP_ROUTE_PREFIX))
-          )
-            return Response.json({ code: 'roam_qualification_local_only' }, { status: 503 })
           // Catalog icons the App Library shows, checked against the hash their catalog pins.
           if (url.pathname.startsWith(APP_ICON_ROUTE_PREFIX))
             return await appPackages.serveIcon(url.pathname)
@@ -708,8 +656,6 @@ for (let attempt = 0; !server; attempt++) {
           if (isFramedPageRequest(request, url.pathname)) return new Response(null, { status: 404 })
           // Home's looping backgrounds, which a release build downloads when one is first shown.
           if (!CLIENT_DEV_ORIGIN && request.method === 'GET' && homeScenes.handles(url.pathname)) {
-            if (agentOwner === 'roam')
-              return Response.json({ code: 'roam_qualification_local_only' }, { status: 503 })
             bunServer.timeout(request, HOME_SCENE_TIMEOUT_MS / 1000 + 30)
             return await homeScenes.serve(url.pathname)
           }
@@ -804,8 +750,6 @@ if (nativeAcceptanceProfile) {
     partition: view.partition,
   })
   console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
-  if (agentOwner === 'roam')
-    shellLog('desktop shell: Roam qualification native browser partition acknowledged')
 }
 // Appearance › Window Opacity: the window fades (Linux) or the page is layered (macOS, Windows),
 // at the person's pick or the desktop's own choice (Omarchy). Hyprland fades focused and unfocused
@@ -852,7 +796,6 @@ nativeWindow.on('close', () => {
   windowEventRate.dispose()
   linuxCefFocus.dispose()
   if (folderProblem) process.exit(0)
-  if (agentOwner === 'roam') requestQualificationQuit()
   appWindows.closeAllForQuit()
 })
 startupMark('window-created')
@@ -880,7 +823,7 @@ if (process.platform === 'linux' && !instanceSocket) {
 // Linux and Windows: make this app the desktop's handler for its sign-in callback scheme, so a
 // browser that finishes sign-in returns to the app (Electrobun registers schemes on macOS only).
 // A Flatpak's own menu entry is the handler: it starts Adea with the link, which hands it over above.
-if (instanceSocket && agentOwner !== 'roam' && !inFlatpak()) {
+if (instanceSocket && !inFlatpak()) {
   try {
     const launcher = join(
       dirname(process.execPath),
@@ -922,11 +865,10 @@ if (instanceSocket && agentOwner !== 'roam' && !inFlatpak()) {
 // the framework's desktop updater). Retire the one the
 // installer wrote for this build; archives left by earlier installs are not
 // this build's and stay put. Best effort and silent on skip.
-if (agentOwner !== 'roam')
-  retireInstallerArchive({
-    resourcesDir: join(dirname(process.execPath), '..', 'Resources'),
-    applicationSupportDir: join(process.env.HOME ?? '.', 'Library/Application Support'),
-  })
+retireInstallerArchive({
+  resourcesDir: join(dirname(process.execPath), '..', 'Resources'),
+  applicationSupportDir: join(process.env.HOME ?? '.', 'Library/Application Support'),
+})
 
 // The packaged component manifest (M10 #185): when this process runs from the
 // bundled .app layout, the packaging lane's strict install-location resolution
@@ -1009,18 +951,10 @@ const APP_SECRETS_SERVICE = isolatedCredentialServiceName(
 // the vault refuses every operation instead of the shell dying with an
 // unhandled rejection before its window exists. The reason is fixed and
 // secret-free (see boot-credential-store.ts).
-const bootCredentialStore =
-  agentOwner === 'roam'
-    ? {
-        store: createUnavailableVaultKeyStore(),
-        degraded: true,
-        reason: UNAVAILABLE_CREDENTIAL_STORE_REASON,
-        problem: null,
-      }
-    : await resolveBootCredentialStore({
-        runtimeVersion: Bun.version,
-        namedSecretServices: [APP_SECRETS_SERVICE, APP_SOURCE_TOKEN_SERVICE],
-      })
+const bootCredentialStore = await resolveBootCredentialStore({
+  runtimeVersion: Bun.version,
+  namedSecretServices: [APP_SECRETS_SERVICE, APP_SOURCE_TOKEN_SERVICE],
+})
 startupMark('credential-store')
 const credentialStore = bootCredentialStore.store
 if (bootCredentialStore.degraded) {
@@ -1044,33 +978,16 @@ let notificationPublisher: RunNotificationPublisher | undefined
 
 // The authenticated scope authority: the verified (account, workspace,
 // runtime node) binding plus bounded-TTL runtime-node eligibility.
-const identityVerifier =
-  agentOwner === 'roam'
-    ? {
-        verifySession: async () => refuseRoamQualificationCredential(),
-        verifyNodeEligibility: async () => refuseRoamQualificationCredential(),
-      }
-    : createCloudIdentityVerifier({
-        cloudOrigin: CLOUD_ORIGIN,
-        shellOrigin: SHELL_ORIGIN,
-      })
+const identityVerifier = createCloudIdentityVerifier({
+  cloudOrigin: CLOUD_ORIGIN,
+  shellOrigin: SHELL_ORIGIN,
+})
 // The one auth store: the client saves its signed-in session through the command surface into the
 // Keychain, and every identity consumer reads it back through this same loader. No session is local
 // mode; a Keychain failure fails closed.
 // macOS keeps it in the Keychain; Linux and Windows in the Secret Service / Credential Manager.
 // Keyring problems go to the shell log: a sign-in that silently fell back to a guest workspace
 // left no trace on Windows, where the console is not captured.
-// The accountless qualification never even queries the operator's native credential
-// store. Its deliberately empty port cannot be used for sign-in or credential mutation.
-function refuseRoamQualificationCredential(): never {
-  throw new Error('credential access unavailable in Roam qualification')
-}
-const accountlessQualificationKeychain = (): DesktopAuthKeychainPort & { problem: null } => ({
-  get: () => undefined,
-  set: refuseRoamQualificationCredential,
-  delete: refuseRoamQualificationCredential,
-  problem: null,
-})
 // Chat-app bot tokens: one Keychain item per binding on macOS; on Linux one Secret Service item
 // holding them all (token-store.ts), since Bun.secrets reads only accounts declared at boot. Windows
 // stays off: Credential Manager caps an item at 2.5 KB, which eight Slack bindings can pass. Without
@@ -1110,25 +1027,19 @@ function openUsageLimitKeys() {
 }
 // Opened here, beside the sign-in store below, so the OS keyring answers for all of them at the same
 // time; each is awaited where it is used.
-const openingUsageLimitKeys = agentOwner === 'roam' ? undefined : openUsageLimitKeys()
-const openingMessagingSecrets = agentOwner === 'roam' ? undefined : createLegacyMessagingSecrets()
+const openingUsageLimitKeys = openUsageLimitKeys()
+const openingMessagingSecrets = createLegacyMessagingSecrets()
 // The keys of links to agents that live with a provider (a Grok Bot, an OpenAI dot).
-const openingExternalAgentSecrets =
-  agentOwner === 'roam'
-    ? undefined
-    : createExternalAgentSecrets(
-        isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
-        shellLog,
-        bootCredentialStore.problem
-      )
-const authKeychain =
-  agentOwner === 'roam'
-    ? accountlessQualificationKeychain()
-    : await createPlatformKeychainPort({
-        keyringProblem: bootCredentialStore.problem,
-        onWriteFailure: (problem) =>
-          shellLog(`desktop shell: the OS keyring refused a sign-in write (${problem})`),
-      })
+const openingExternalAgentSecrets = createExternalAgentSecrets(
+  isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
+  shellLog,
+  bootCredentialStore.problem
+)
+const authKeychain = await createPlatformKeychainPort({
+  keyringProblem: bootCredentialStore.problem,
+  onWriteFailure: (problem) =>
+    shellLog(`desktop shell: the OS keyring refused a sign-in write (${problem})`),
+})
 if (authKeychain.problem) {
   shellLog(`desktop shell: the OS keyring is unavailable for sign-in (${authKeychain.problem})`)
 }
@@ -1147,17 +1058,14 @@ shellLog(`desktop shell: ${describeSavedSignIn(() => authStore.loadUserSession()
 const loadDesktopSession = createDesktopSessionLoader(authStore)
 // Every window's sign-in refresh runs here, so a page reload or a second window cannot lose the
 // rotated credential and sign the app out on the next start.
-const sessionRefresher =
-  agentOwner === 'roam'
-    ? undefined
-    : createDesktopSessionRefresher({
-        cloudOrigin: CLOUD_ORIGIN,
-        shellOrigin: SHELL_ORIGIN,
-        load: loadDesktopSession,
-        save: (session) => authStore.saveUserSession(session),
-        flushed: authStore.flushed,
-        retryKey: (session) => deriveRefreshRetryKey(loadPiDeviceSeed(credentialStore), session),
-      })
+const sessionRefresher = createDesktopSessionRefresher({
+  cloudOrigin: CLOUD_ORIGIN,
+  shellOrigin: SHELL_ORIGIN,
+  load: loadDesktopSession,
+  save: (session) => authStore.saveUserSession(session),
+  flushed: authStore.flushed,
+  retryKey: (session) => deriveRefreshRetryKey(loadPiDeviceSeed(credentialStore), session),
+})
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
   verifier: identityVerifier,
@@ -1166,15 +1074,6 @@ const identity = createDesktopIdentityAuthority({
     !clientOnly && identity.personalWorkspaceId() !== undefined && carryOver.pending(signedOut),
 })
 shellLog(`desktop shell: starting with the ${identity.identityKind()} identity`)
-const roamHost = roamQualification
-  ? createDesktopRoamHost({ release: roamQualification.release, identity, clientOnly: false })
-  : undefined
-if (agentOwner === 'roam' && !roamHost)
-  throw new Error('Roam qualification selected host unavailable')
-const roamLifecycle = roamHost ? createRoamShellLifecycle(roamHost) : undefined
-let roamReadPilot: Awaited<ReturnType<typeof openDesktopRoamReadPilot>>
-let roamCompositionOpening: Promise<void> | undefined
-let roamStopping = false
 const presentedRuntimeSession = createPresentedRuntimeSession({
   currentScope: () => identity.currentScope(),
   resolveSession: (id) => host?.projectSession?.getSession(id),
@@ -1265,17 +1164,7 @@ async function createShippingUpdater() {
     })
   })
 }
-const updates =
-  agentOwner === 'roam'
-    ? createUpdater({
-        appName: releaseConfig.appName,
-        repository: ADEA_REPOSITORY,
-        releasesUrl,
-        currentVersion: APP_VERSION,
-        manager: null,
-        restart: async () => {},
-      })
-    : await createShippingUpdater()
+const updates = await createShippingUpdater()
 // Members' sessions waiting for this machine's approval; the app window lists and answers them.
 startupMark('updater')
 const relayApprovals = createRelayApprovalQueue()
@@ -1410,7 +1299,7 @@ const phoneActivity = createPhoneActivityDestination({
 function activityScopes(): readonly string[] {
   const scopes = [runtimeScopeKey(identity.currentScope())]
   try {
-    if (localAgent) scopes.push(localActivityScopeKey(localAgent.localWorkspaceId()))
+    scopes.push(localActivityScopeKey(localAgent.localWorkspaceId()))
   } catch {
     // The device identity is not readable yet: only the runtime scope is served.
   }
@@ -1500,7 +1389,7 @@ const piHostSwitch = createPiHostSwitch(piHostSwitchPath(DATA_DIR))
 const piHostSpendCaps = createPiHostSpendCaps(piHostSpendCapPath(DATA_DIR))
 const piHostControl = {
   status: () => (piDevice ? (piDevice.status() ?? 'host_starting') : 'disabled'),
-  enabled: () => agentOwner === 'legacy' && piHostSwitch.enabled(),
+  enabled: () => !clientOnly && piHostSwitch.enabled(),
   setEnabled: async (enabled: boolean) => {
     if (!piDevice) return 'disabled' as const
     piHostSwitch.setEnabled(enabled)
@@ -1548,7 +1437,7 @@ function createDesktopRoamOwner() {
   })
 }
 // Client-only, this computer runs no agents.
-const roamOwner = agentOwner === 'legacy' && !clientOnly ? createDesktopRoamOwner() : undefined
+const roamOwner = clientOnly ? undefined : createDesktopRoamOwner()
 /** The open account workspace's chats and groups on Pi Roam (roam-relay.ts). */
 let signedInRoam: Readonly<{ workspaceId: string; relay: RoamRelay }> | undefined
 const roamMemory = createRoamMemory({
@@ -1557,7 +1446,7 @@ const roamMemory = createRoamMemory({
   // the window tells ADEA's agents what they know, and what they propose goes back with the turn.
   device(workspaceId) {
     if (identity.currentScope().workspaceId !== workspaceId) return undefined
-    if (identity.identityKind() === 'guest') return localAgent?.roamMemory
+    if (identity.identityKind() === 'guest') return localAgent.roamMemory
     if (signedInRoam?.workspaceId !== workspaceId) return undefined
     const { relay } = signedInRoam
     return {
@@ -1701,17 +1590,16 @@ function createLegacyLocalAgent() {
       gateway.publish(LOCAL_CONVERSATION_CHANGED_EVENT, { channelId }),
   })
 }
-const localAgent: ReturnType<typeof createDeviceLocalAgent> | undefined =
-  agentOwner === 'roam' ? undefined : createLegacyLocalAgent()
+const localAgent: ReturnType<typeof createDeviceLocalAgent> = createLegacyLocalAgent()
 /** Projects and sessions made signed out move to the account's own workspace at sign-in. */
 const carryOver = createCarryOver({
   dataDir: DATA_DIR,
   log: (line) => shellLog(`desktop shell: ${line}`),
-  ...(localAgent ? { home: localAgent.homeProjects } : {}),
+  home: localAgent.homeProjects,
 })
 // Restart the connector from durable opt-ins. A locked vault cannot block desktop startup.
 try {
-  localAgent?.messaging?.start()
+  localAgent.messaging?.start()
 } catch {
   shellLog('desktop shell: messaging connections unavailable')
 }
@@ -1719,7 +1607,7 @@ try {
 // Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file. An
 // isolated run (a named profile or its own data directory) keeps them under its own service, so it
 // never reads, replaces or deletes a key the default install saved.
-const usageLimitKeys = (await openingUsageLimitKeys) ?? accountlessQualificationKeychain()
+const usageLimitKeys = await openingUsageLimitKeys
 for (const retired of RETIRED_USAGE_KEYS) {
   try {
     if (usageLimitKeys.get(retired) !== undefined) usageLimitKeys.delete(retired)
@@ -1883,7 +1771,7 @@ const windowCapture = createWindowCaptureHost({
   workspaceId: () => identity.currentScope().workspaceId,
   targetWindow: () => lastFocusedAppWindow,
   publish: (event, payload) => gateway.publish(event, payload),
-  shortcuts: agentOwner === 'roam' ? undefined : electrobunGlobalShortcuts(electrobunBun),
+  shortcuts: electrobunGlobalShortcuts(electrobunBun),
 })
 // Prompt links (adea#398): held until the page takes them; announced once the gateway exists.
 let announcePromptLink: () => void = () => undefined
@@ -1896,40 +1784,35 @@ const promptLinkInbox = createPromptLinkInbox({
 // worker runs an automation's agent steps as Dev sessions here, once a checkout is chosen.
 type AutomationsHost = ReturnType<typeof createAutomationsHost>
 type AutomationWorker = ReturnType<typeof createAutomationStepWorker>
-const automations: AutomationsHost | undefined =
-  agentOwner === 'roam'
-    ? undefined
-    : createAutomationsHost({
-        host: () => piDevice?.localHost(),
-        worker: () => automationStepWorker?.control,
-      })
-const automationStepWorker: AutomationWorker | undefined = automations
-  ? createAutomationStepWorker({
-      lane: automations,
-      host: () => piDevice?.localHost(),
-      // A step that could not start says why here: the report carries only its code.
-      log: shellLog,
-      // Named workflow-step-worker.json before adea#445: read once from there, then moved.
-      settings: automationStepWorkerFile(
-        join(DATA_DIR, 'desktop-state', 'automation-step-worker.json'),
-        join(DATA_DIR, 'desktop-state', 'workflow-step-worker.json')
-      ),
-      dev: {
-        scope: () => {
-          try {
-            return identity.currentScope()
-          } catch {
-            return undefined
-          }
-        },
-        // `authority` exists once the shell has started; the worker's first pass comes after that.
-        dispatch: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
-      },
-      turnStopped: (harnessRunId) => host?.harness?.turnStopped(harnessRunId) ?? false,
-      promptUnsent: (harnessRunId) => host?.harness?.firstPromptUnsent(harnessRunId) ?? false,
-    })
-  : undefined
-automationStepWorker?.start()
+const automations: AutomationsHost = createAutomationsHost({
+  host: () => piDevice?.localHost(),
+  worker: () => automationStepWorker.control,
+})
+const automationStepWorker: AutomationWorker = createAutomationStepWorker({
+  lane: automations,
+  host: () => piDevice?.localHost(),
+  // A step that could not start says why here: the report carries only its code.
+  log: shellLog,
+  // Named workflow-step-worker.json before adea#445: read once from there, then moved.
+  settings: automationStepWorkerFile(
+    join(DATA_DIR, 'desktop-state', 'automation-step-worker.json'),
+    join(DATA_DIR, 'desktop-state', 'workflow-step-worker.json')
+  ),
+  dev: {
+    scope: () => {
+      try {
+        return identity.currentScope()
+      } catch {
+        return undefined
+      }
+    },
+    // `authority` exists once the shell has started; the worker's first pass comes after that.
+    dispatch: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
+  },
+  turnStopped: (harnessRunId) => host?.harness?.turnStopped(harnessRunId) ?? false,
+  promptUnsent: (harnessRunId) => host?.harness?.firstPromptUnsent(harnessRunId) ?? false,
+})
+automationStepWorker.start()
 // An agent's standing rules (#448), kept by this machine's Pi host under its tool policy.
 const standingRules = createStandingRulesHost({ host: () => piDevice?.localHost() })
 const systemTheme = createSystemThemeHost({
@@ -1942,25 +1825,20 @@ const systemTheme = createSystemThemeHost({
 const baseInvoke = createCommandSurface(DATA_DIR, {
   // Lines worth keeping after the fact, such as why a sign-in did not finish.
   log: shellLog,
-  promptLinks: agentOwner === 'roam' ? undefined : { take: () => promptLinkInbox.take() },
+  promptLinks: { take: () => promptLinkInbox.take() },
   noticeOpens,
   macPermissions,
   appWindows,
   windowCapture,
-  ...(agentOwner === 'roam' ? {} : { usageLimits, providerProfiles }),
+  usageLimits,
+  providerProfiles,
   automations,
-  ...(agentOwner === 'roam' ? {} : { standingRules }),
+  standingRules,
   authStore,
   sessionRefresher,
   appVersion: APP_VERSION,
   localAgent,
   keyringProblem: bootCredentialStore.problem,
-  ...(agentOwner === 'roam'
-    ? {
-        exclusiveLocalAgentRequest: (request) =>
-          roamStopping ? undefined : roamReadPilot?.request(request),
-      }
-    : {}),
   relayApprovals: {
     list: relayApprovals.list,
     answer: relayApprovals.answer,
@@ -1991,12 +1869,12 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   },
   selfRelaySessions,
   piSpend: { alert: () => piDevice?.spendAlert() },
-  keptChats: () => localAgent?.takeKeptStore(),
+  keptChats: () => localAgent.takeKeptStore(),
   spendCapStandIn: () => piHostSpendCaps.standIn(),
-  ...(agentOwner === 'roam' ? {} : { cortana: cortanaAddOn }),
-  appPackages: agentOwner === 'roam' ? undefined : appPackages,
+  cortana: cortanaAddOn,
+  appPackages,
   updates,
-  cloudOrigin: agentOwner === 'roam' ? undefined : CLOUD_ORIGIN,
+  cloudOrigin: CLOUD_ORIGIN,
   onChatPresentation: (candidate, windowId) => {
     presentedRuntimeSession.set(candidate, windowId)
     if (candidate) heldWaits.seen(candidate)
@@ -2025,14 +1903,11 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // Sandbox as the default: its warm sandbox is made at once, not at the first session.
   onPreferencesSaved: () => host?.prewarmSandbox?.(),
   systemTheme,
-  loginItem:
-    agentOwner === 'roam'
-      ? undefined
-      : createLoginItem({
-          platform: process.platform,
-          home: homedir(),
-          appBundle: appBundleFromExecutable(process.execPath),
-        }),
+  loginItem: createLoginItem({
+    platform: process.platform,
+    home: homedir(),
+    appBundle: appBundleFromExecutable(process.execPath),
+  }),
   // The pinned Voice helpers, staged by `build.copy` as `Resources/app/voice-helpers`. A build
   // without them (a development build that could not stage, a non-macOS host) reports voice as
   // unavailable with its reason; nothing falls back to other speech code.
@@ -2051,7 +1926,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   pickFolder,
   pickFiles,
   completionSound: completionSoundPlayer,
-  deviceSync: agentOwner === 'roam' ? undefined : deviceSyncSettings,
+  deviceSync: deviceSyncSettings,
 })
 // The M10 channel authority binds the trusted window and gates every command.
 // Scope admission runs before capability checks and provider dispatch: a
@@ -2059,14 +1934,12 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
 // as `channel_unauthorized` before the registry capability set is compared.
 const authority = createChannelAuthority({
   assertCommandAllowed: (command) => {
-    if (agentOwner === 'roam') throw new Error('roam_qualification_local_only')
     identity.assertCommandScope(command.scope)
     if (workspaceCleanup?.isPaused(command.scope)) throw new Error('workspace_cleanup_pending')
   },
   shellHost: `127.0.0.1:${PORT}`,
   shellOrigin: SHELL_ORIGIN,
   authorizeCommand: async (command) => {
-    if (agentOwner === 'roam') throw new Error('roam_qualification_local_only')
     identity.assertCommandScope(command.scope)
     if (workspaceCleanup?.isPaused(command.scope)) throw new Error('workspace_cleanup_pending')
     // Eligibility is re-proven on a bounded TTL: a revoked or unpaired
@@ -2094,7 +1967,7 @@ const identityCommands = createIdentityCommandSurface({
   // unavailable state instead of a runtime that looks ready and refuses every command.
   runtimeStatus: (): DevRuntimeStatus => {
     fullDiskRetry.retry()
-    return agentOwner !== 'roam' && host
+    return host
       ? { status: 'ready' }
       : runtimeDataProblem
         ? {
@@ -2114,8 +1987,6 @@ async function invoke(
   args?: Record<string, unknown>,
   caller?: ChannelIdentity
 ): Promise<BridgeResult> {
-  if (agentOwner === 'roam' && !roamQualificationAllowsInvoke(cmd))
-    return { ok: false, error: 'roam_qualification_local_only' }
   if (identityCommands.handles(cmd)) {
     return invokeIdentityCommand(
       {
@@ -2211,7 +2082,7 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
     }
   },
 })
-authCallbackChannel?.attach((rawUrl) => {
+authCallbackChannel.attach((rawUrl) => {
   // A prompt link (adea#398) shares the scheme and channel; it never reaches the sign-in receiver.
   const prompt = promptLinkInbox.receive(rawUrl)
   if (prompt !== 'not_prompt') {
@@ -2344,8 +2215,6 @@ function composeHost(scope = identity.currentScope()): {
   runtimeDataProblem = undefined
   try {
     nextHost = runtimeRegistrar.compose((registered) => {
-      // Qualification is not a remote-machine or Dev Runtime session. Register no providers.
-      if (agentOwner === 'roam') return {}
       if (clientOnly)
         return createClientOnlyDevRuntime({
           authority: registered.authority,
@@ -2824,7 +2693,7 @@ function createLegacyPiDevice() {
       : {}),
   })
 }
-const piDevice = agentOwner === 'legacy' ? createLegacyPiDevice() : undefined
+const piDevice = clientOnly ? undefined : createLegacyPiDevice()
 wakeRelayApprovals = () => piDevice?.wakeRelayApprovals()
 // A refresh rotates the credential and Adea refuses the old one at once, so the running relay
 // rounds take the new one now, not at the next relaunch. A new sign-in is written down, and every
@@ -2879,7 +2748,7 @@ onUserSessionWritten = (write) => {
   if (write.change === 'cleared') loggedSessionId = null
   else if (sessionId) loggedSessionId = sessionId
   // Signing out stops that account's chat connections now, not at the next check.
-  localAgent?.messaging?.refresh()
+  localAgent.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
   if (write.change === 'cleared') {
     void roamOwner?.apply()
@@ -3004,9 +2873,8 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
   )
 }
 let cortanaPid: number | undefined
-const exitShell = installShellExit({
+installShellExit({
   stopOwned: () => {
-    roamStopping = true
     // One at a time: a window that is closed already must not keep the rest from stopping.
     for (const stop of [
       // Pop-outs are remembered for the next start; the capture shortcut is released.
@@ -3024,13 +2892,13 @@ const exitShell = installShellExit({
       // And every `notify-send` whose notice is still up.
       ...[...noticeCommands].map((command) => () => command.kill()),
       // An agent this quit ends is not an agent the person stopped: its step is handed back.
-      () => automationStepWorker?.stop(),
+      () => automationStepWorker.stop(),
       // A quitting shell stops answering later launches first, so an update's relaunch waits for
       // the port instead of exiting on this window.
       () => devControlServer?.close(),
       () => devControlUiBridge?.close(),
       () => instanceActivation?.close(),
-      () => localAgent?.messaging?.close(),
+      () => localAgent.messaging?.close(),
     ]) {
       try {
         stop()
@@ -3046,25 +2914,12 @@ const exitShell = installShellExit({
         cortanaPid = cortanaAddOn.terminateOnExit()
       },
       async () => {
-        if (roamLifecycle) {
-          // Opening may have the selected owner in its exclusive refresh slot.
-          // Wait for that exact opening to settle before asking the same owner to quit.
-          await roamCompositionOpening
-          try {
-            roamReadPilot?.dispose()
-            roamReadPilot = undefined
-          } catch {
-            shellLog('desktop shell: Roam read composition disposal unavailable')
-          }
-          const confirmed = await roamLifecycle.drain()
-          shellLog(`desktop shell: Roam owned drain ${confirmed ? 'confirmed' : 'unconfirmed'}`)
-        } else
-          await Promise.all([
-            piDevice?.stop(),
-            roamOwner?.close(),
-            roamMemory.stop(),
-            roamMachines.stop(),
-          ])
+        await Promise.all([
+          piDevice?.stop(),
+          roamOwner?.close(),
+          roamMemory.stop(),
+          roamMachines.stop(),
+        ])
         await sidecarsStopped
       },
       async () => Promise.all([host?.stopActions?.(), shellVoice.dispose()])
@@ -3081,15 +2936,6 @@ const exitShell = installShellExit({
   app: (electrobunBun as unknown as { default: { events: QuitEvents } }).default.events,
 })
 quitOnHangup()
-if (agentOwner === 'roam') {
-  // Defer the canonical signal exit path until after the window callback returns.
-  // This does not claim cancellation of every native menu quit path.
-  requestQualificationQuit = () => {
-    qualificationQuitRequested = true
-    setTimeout(() => void exitShell(), 0)
-  }
-  if (qualificationQuitRequested) requestQualificationQuit()
-}
 // The Pi host runs by default: it starts now unless an active Cortana add-on is about to hand it a
 // lane, and is reconciled again once the add-on has resumed or failed to. A resume that throws or
 // never settles must not leave the machine without its Pi host (and so without models).
@@ -3113,35 +2959,6 @@ if (piDevice) {
     .finally(() => void piDevice.reconcile())
   // Cortana activation can take a while; the Pi host does not wait on it for longer than this.
   setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
-} else if (roamLifecycle && roamHost && roamQualification && !qualificationQuitRequested) {
-  // The same canonical shell exit handler is already installed. Do not start another owner.
-  void roamLifecycle.start().then((started) => {
-    shellLog(`desktop shell: Roam qualification start ${started ? 'confirmed' : 'unavailable'}`)
-    if (!started || qualificationQuitRequested || roamStopping) return
-    // Even the real read composition uses the qualification's no-credential port.
-    // There is no trusted handoff or workspace mapping in this accountless lane.
-    // Register only the opening, not the initial start: a quit before start must fence launch.
-    roamCompositionOpening = openDesktopRoamReadPilot(
-      {
-        enabled: true,
-        host: roamHost,
-        identity,
-        release: roamQualification.release,
-        companion: roamQualification.companion,
-      },
-      async () => accountlessQualificationKeychain()
-    )
-      .then((candidate) => {
-        if (qualificationQuitRequested || roamStopping) {
-          candidate?.dispose()
-          return
-        }
-        roamReadPilot = candidate
-        const status = candidate ? 'ready' : 'unavailable'
-        shellLog(`desktop shell: Roam qualification read composition ${status}`)
-      })
-      .catch(() => shellLog('desktop shell: Roam qualification read composition unavailable'))
-  })
 }
 identity.onBindingChanged((reason) => {
   shellLog(`desktop shell: the identity is now the ${identity.identityKind()} one (${reason})`)
@@ -3149,7 +2966,7 @@ identity.onBindingChanged((reason) => {
   appWindows.reloadAll()
   recomposeHost()
   queueBootSteps()
-  localAgent?.messaging?.refresh()
+  localAgent.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
   void roamOwner?.apply()
   // A workspace switch keeps other scopes' shells (they return when that workspace is opened
@@ -3187,7 +3004,7 @@ function launchScript(bootstrap: string | undefined, windowId?: string): string 
     ...(bootstrap ? { __ADEA_LAUNCH_BOOTSTRAP__: bootstrap } : {}),
     ...(bootstrap && windowId ? { __ADEA_APP_WINDOW__: windowId } : {}),
     // The page starts sign-in with this app's own callback (see AUTH_CALLBACK_URL).
-    ...(agentOwner === 'roam' ? {} : { __ADEA_DESKTOP_AUTH_CALLBACK__: AUTH_CALLBACK_URL }),
+    __ADEA_DESKTOP_AUTH_CALLBACK__: AUTH_CALLBACK_URL,
   }
   return Object.entries(values)
     .map(([name, value]) => `window.${name}=${JSON.stringify(value)}`)

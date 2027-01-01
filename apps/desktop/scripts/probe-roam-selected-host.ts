@@ -6,8 +6,8 @@ import { ACTIVE_DESKTOP_PROFILE, desktopDataDir } from '../shell/src/desktop-pro
 import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
 import { windowsSystemEnv } from '../shell/src/env-path'
 import { createDesktopRoamHost } from '../shell/src/pi-device/roam-desktop-host'
-import type { LocalRoamHostBinding } from '../shell/src/pi-device/roam-identity-binding'
 import { roamDirectoryPort } from '../shell/src/pi-device/roam-private-directory'
+import type { LocalRoamHostBinding } from '../shell/src/pi-device/roam-selected-host'
 import { captureOutput } from '../shell/src/supervision/capture'
 import { buildComponentEnv } from '../shell/src/supervision/process-adapter'
 

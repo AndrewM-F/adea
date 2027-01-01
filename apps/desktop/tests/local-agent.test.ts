@@ -10,7 +10,6 @@ import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createCommandSurface } from '../shell/src/commands'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { createLocalAgent } from '../shell/src/local-agent/service'
-import { createBoundRoamPilotPort } from '../shell/src/local-agent/roam-pilot'
 import type { DirectChoice } from '../shell/src/pi-device/direct-machines'
 import {
   localAgentStorePath,
@@ -322,89 +321,6 @@ test('every Roam request is answered on this machine, as off while Roam is not i
   expect(
     await local.request({ method: 'POST', path: `${base}/roam/call`, body: { id: '1', op: 'a.b' } })
   ).toEqual({ handled: true, status: 200, body: { error: { code: 'off' } } })
-})
-
-describe('the reserved Roam pilot route', () => {
-  test('is unavailable by default and never falls through to a legacy or hosted request', async () => {
-    const local = agent()
-    const unavailable = {
-      handled: true,
-      status: 503,
-      body: { code: 'workspace_unavailable' },
-    }
-    for (const path of [
-      `${base}/roam-pilot/sessions`,
-      `${base}/roam-pilot/../channels`,
-      `${base}/%72oam-pilot/sessions`,
-      `${base}/%72oam-pilot/../channels`,
-      `${base}/roam-pilot%2Fsessions`,
-    ]) {
-      expect(await local.request({ method: 'GET', path })).toEqual(unavailable)
-    }
-    expect(await local.request({ method: 'POST', path: `${base}/roam-pilot/session` })).toEqual(
-      unavailable
-    )
-    expect(await call(local, 'GET', '/channels')).toMatchObject({ status: 200 })
-    expect(await local.request({ method: 'GET', path: '/v1/me' })).toEqual({ handled: false })
-  })
-
-  test('only an explicitly bound local reader can serve the two read routes', async () => {
-    const scope = {
-      accountId: 'fixture-account',
-      workspaceId: WORKSPACE,
-      runtimeNodeId: 'fixture-runtime',
-    }
-    const host = { instanceId: 'fixture-host', generation: 'one', port: 12345, scope }
-    const person = { personId: 'fixture-person', signInId: 'fixture-sign-in', owner: false }
-    let active = true
-    let nativeCalls = 0
-    const pilot = createBoundRoamPilotPort({
-      enabled: () => active,
-      workspaceId: WORKSPACE,
-      currentScope: () => scope,
-      currentMapping: () => ({
-        instanceId: host.instanceId,
-        scope,
-        nativeWorkspaceId: 'fixture-workspace',
-        revision: 'one',
-      }),
-      identity: {
-        read: async (signal, read) => {
-          const result = await read(host, 'fixture-credential', signal)
-          return result ? { kind: 'available', value: result.value } : { kind: 'unavailable' }
-        },
-      },
-      discover: async (_port, _credential, under) => {
-        expect(under).toBe('fixture-workspace')
-        nativeCalls++
-        return { identity: person, value: { kind: 'sessions', value: ['example-session'] } }
-      },
-      readSelected: async () => {
-        nativeCalls++
-        return { identity: person, value: { kind: 'page', value: { entries: [] } } }
-      },
-    })
-    const local = createDeviceLocalAgent({
-      dataDir: tempDir(),
-      credentialStore: createInMemoryVaultKeyStore(),
-      host: () => undefined,
-      roamTurns: standInEngine(),
-      roamPilot: pilot,
-    })
-    expect(await call(local, 'GET', '/roam-pilot/sessions')).toMatchObject({
-      status: 200,
-      body: ['example-session'],
-    })
-    expect(
-      await call(local, 'GET', '/roam-pilot/session?session=example-session&query=%7B%7D')
-    ).toMatchObject({ status: 200, body: { entries: [] } })
-    expect((await call(local, 'GET', '/roam-pilot?query=%7B%7D')).status).toBe(503)
-    expect((await call(local, 'POST', '/roam-pilot/session', {})).status).toBe(503)
-    active = false
-    expect((await call(local, 'GET', '/roam-pilot/sessions')).status).toBe(503)
-    expect(nativeCalls).toBe(2)
-    expect(await call(local, 'GET', '/channels')).toMatchObject({ status: 200 })
-  })
 })
 
 describe('the local agent routes', () => {

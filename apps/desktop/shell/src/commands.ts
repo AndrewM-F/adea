@@ -79,9 +79,8 @@ import {
 } from './cortana-add-on/host'
 import { credentialStoreRefusal } from './bun/boot-credential-store'
 import type { KeyringProblem } from './dev-runtime/vault'
-import type { LocalAgent, LocalAgentRequest, LocalAgentResponse } from './local-agent/service'
+import type { LocalAgent, LocalAgentRequest } from './local-agent/service'
 import type { KeptStore } from './store-good-copy'
-import { roamPilotUnavailable } from './local-agent/roam-pilot'
 import { ExternalAgentRefusal } from './local-agent/external-agents'
 
 /** What the window may ask of the signed-in workspace's external agent links. */
@@ -676,10 +675,6 @@ export function createCommandSurface(
     localAgent?: LocalAgent
     /** Which piece of this computer's keyring the boot found missing (Linux). */
     keyringProblem?: KeyringProblem | null
-    /** Exclusive nonshipping local read owner. Requests outside its read contract refuse. */
-    exclusiveLocalAgentRequest?: (
-      request: LocalAgentRequest
-    ) => Promise<LocalAgentResponse> | undefined
     /**
      * Plan usage left per subscription (`usage_limits_*`, usage-limits.ts): Home's Usage left
      * and Settings › Providers. Absent, the read answers an empty list and changes are refused.
@@ -713,8 +708,7 @@ export function createCommandSurface(
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
-  // An exclusive read owner cannot accidentally expose legacy writes through another command.
-  const localAgent = options?.exclusiveLocalAgentRequest ? undefined : options?.localAgent
+  const localAgent = options?.localAgent
 
   const automationsCommand = async (args: Record<string, unknown> | undefined) => {
     const operation = String(args?.operation ?? '')
@@ -1885,29 +1879,17 @@ export function createCommandSurface(
     // The personal workspace's conversations, served by this machine (local-agent/service.ts).
     local_agent_request: async (args) => {
       const agent = localAgent
-      const exclusive = options?.exclusiveLocalAgentRequest
-      if (!agent && !exclusive) return { handled: false }
+      if (!agent) return { handled: false }
       const method = args?.method
       const path = args?.path
-      if (typeof method !== 'string' || typeof path !== 'string' || path.length > 4096) {
-        if (exclusive) return roamPilotUnavailable()
+      if (typeof method !== 'string' || typeof path !== 'string' || path.length > 4096)
         throw new Error('local_agent_invalid')
-      }
       const request: LocalAgentRequest = {
         method,
         path,
         ...(isStringRecord(args?.headers) ? { headers: args.headers } : {}),
         ...(args?.body === undefined ? {} : { body: args.body }),
       }
-      if (exclusive) {
-        try {
-          const response = await exclusive(request)
-          return response?.handled ? response : roamPilotUnavailable()
-        } catch {
-          return roamPilotUnavailable()
-        }
-      }
-      if (!agent) return { handled: false }
       try {
         return await agent.request(request)
       } catch (error) {

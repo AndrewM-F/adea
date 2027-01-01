@@ -106,8 +106,6 @@ export function createDeviceLocalAgent(
     credentialStore: VaultKeyStore
     messagingSecrets?: DesktopAuthKeychainPort
     trustedTaskWorkspaceId?: () => string | undefined
-    /** Backend-only disposable Roam pilot; normal startup does not install one. */
-    roamPilot?: LocalAgentOptions['roamPilot']
     /** This computer's Pi Roam, for the window's own chats. */
     roam?: LocalAgentOptions['roam']
     /** Runs ADEA's own turns in this computer's Pi Roam. */
@@ -165,7 +163,6 @@ export function createDeviceLocalAgent(
     store,
     messagingSecrets: options.messagingSecrets,
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
-    roamPilot: options.roamPilot,
     ...(options.roam ? { roam: options.roam } : {}),
     roamTurns: options.roamTurns,
     authorizeMessaging: options.authorizeMessaging,

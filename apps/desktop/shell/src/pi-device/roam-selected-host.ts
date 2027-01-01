@@ -11,9 +11,17 @@ import type { DesktopIdentityAuthority, Scope } from '../dev-runtime/channel/ide
 import { windowsSystemEnv } from '../env-path'
 import { captureOutput, type Captured } from '../supervision/capture'
 import { buildComponentEnv } from '../supervision/process-adapter'
-import type { LocalRoamHostBinding } from './roam-identity-binding'
 import { roamDirectoryPort } from './roam-private-directory'
 import { probeRoamRelease, roamReleaseCommand, type StagedRoamRelease } from './roam-release'
+
+export type LocalRoamHostBinding = Readonly<{
+  // Trusted shell's verified instance identity and current launch generation;
+  // the port alone cannot identify an instance.
+  instanceId: string
+  generation: string
+  port: number
+  scope: Scope
+}>
 
 type Run = (argv: readonly string[]) => Promise<Captured>
 type LocalIdentity = Pick<
@@ -43,7 +51,7 @@ type Observation =
 type Discovery = Readonly<{ name: string; state: Observation['kind'] }>
 const unavailable = { kind: 'unavailable' } as const
 
-export function sameScope(a: Scope, b: Scope): boolean {
+function sameScope(a: Scope, b: Scope): boolean {
   return (
     a.accountId === b.accountId &&
     a.workspaceId === b.workspaceId &&
