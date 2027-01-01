@@ -32,6 +32,7 @@ import {
 import { resolveSkillRoots, type SkillPathRule, type SkillRoot } from './paths'
 import { readSkillHead } from './read-head'
 import { parseSkillFrontmatter } from './scan'
+import { skillFolderName } from './targets'
 
 export type SkillInventoryLimits = Readonly<{
   /** Folder entries read per directory. */
@@ -80,17 +81,6 @@ export type SkillInventoryInput = Readonly<{
 
 const SKILL_FILE = 'SKILL.md'
 const SKIPPED = new Set(['node_modules', '.git'])
-
-/** Upstream's folder name for a skill name. */
-function skillFolderName(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9._]+/g, '-')
-      .replace(/^[.-]+|[.-]+$/g, '')
-      .slice(0, 255) || 'unnamed-skill'
-  )
-}
 
 const idFor = (path: string) => createHash('sha256').update(path).digest('hex')
 const code = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code
