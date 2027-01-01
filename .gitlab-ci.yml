@@ -1765,8 +1765,9 @@ octy-android:
       when: manual
     - when: never
 
-# The signed APT and DNF repositories for the Stable release the feed serves (adea#291), built and
-# published by scripts/release/linux-package-feeds.sh. It runs in Fedora, which has rpmbuild,
+# The signed APT, DNF and pacman repositories for the Stable release the feed serves (adea#291), built
+# and published by scripts/release/linux-package-feeds.sh, and the signed Flatpak repository
+# (adea#501) by scripts/release/flatpak-repository.sh. It runs in Fedora, which has rpmbuild,
 # createrepo_c and dpkg-deb together. A repository uploads only once its channel is live in
 # channel-rollout.json with ADEA_CHANNELS_PUBLISH=1; until then the job builds, signs and checks it.
 # It follows a release merge by itself, after the Stable promotion when the pipeline has one; any
@@ -1795,6 +1796,8 @@ linux-package-feeds:
     MISE_DATA_DIR: $CI_BUILDS_DIR/.fedora-tools/mise
     MISE_CACHE_DIR: $CI_BUILDS_DIR/.fedora-tools/mise-cache
     BUN_INSTALL_CACHE_DIR: $CI_BUILDS_DIR/.fedora-tools/bun-cache
+    # On this job only: desktop-github-stable would open Scoop and WinGet with the same flag.
+    ADEA_CHANNELS_PUBLISH: '1'
   needs: []
   rules:
     - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1" || $STABLE_PROMOTION_HELD == "true"
@@ -1810,7 +1813,7 @@ linux-package-feeds:
     - when: never
   before_script:
     - !reference [.adea-linux-tmp, script]
-    - dnf -y -q install awscli2 createrepo_c dpkg fakeroot git-core gnupg2 libatomic pacman rpm-build rpm-sign tar unzip xz zstd
+    - dnf -y -q install awscli2 createrepo_c dpkg fakeroot flatpak git-core gnupg2 libatomic ostree pacman python3 rpm-build rpm-sign tar unzip xz zstd
     - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
     - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
     - mkdir -p -- "${MISE_DATA_DIR:?}" || exit 1; flock -x -w 300 -o "$MISE_DATA_DIR/.adea-mise-install.lock" mise install --yes node bun
@@ -1818,8 +1821,9 @@ linux-package-feeds:
     - bun install --frozen-lockfile
   script:
     - !reference [.adea-qualification-guard, script]
-    - rm -rf "$CI_PROJECT_DIR/linux-package-feeds"
+    - rm -rf "$CI_PROJECT_DIR/linux-package-feeds" "$CI_PROJECT_DIR/linux-package-feeds-flatpak"
     - bash scripts/release/linux-package-feeds.sh "$CI_PROJECT_DIR/linux-package-feeds"
+    - bash scripts/release/flatpak-repository.sh "$CI_PROJECT_DIR/linux-package-feeds-flatpak"
   artifacts:
     when: always
     expire_in: 30 days
@@ -1830,6 +1834,7 @@ linux-package-feeds:
       - linux-package-feeds/makepkg.log
       - linux-package-feeds/arch/adea/x86_64/adea.db*
       - linux-package-feeds/apt/adea/dists/
+      - linux-package-feeds-flatpak/upload-plan-flatpak.json
       - linux-package-feeds/rpm/adea/stable/x86_64/repodata/
 
 # octy.ink follows main: every merge asks test-suite to make octy.ink match main's newest commit, its
