@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
-import { flush } from 'solid-js'
+import { createEffect, createRoot, flush } from 'solid-js'
 import { findApp } from '@adea-ai/app-sdk/registry'
 import { appPackageFailureCopy } from '@adea-ai/workspace-ui/app-packages'
 import { createDesktopAppPackages } from '../src/lib/desktop-app-packages'
@@ -128,6 +128,37 @@ test('an app installed while its App Library was closed is handed to the rail to
   await service.load()
   flush()
   expect(service.justInstalled!()).toEqual([])
+})
+
+test('an app installed again is handed to the rail again, though the list of ids is the same', async () => {
+  const served = [{ ...loadable('1.0.0'), justInstalled: true }]
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (command: string) => (command === 'app_packages_loadable' ? served : undefined),
+      listen: async () => () => undefined,
+    },
+  }
+  ;(globalThis as { document?: unknown }).document = { head: { querySelectorAll: () => [] } }
+  const service = createDesktopAppPackages({} as DevRuntimeService)
+  const shown: string[] = []
+  const dispose = createRoot((stop) => {
+    createEffect(
+      () => service.justInstalled!(),
+      (ids) => void shown.push(...ids)
+    )
+    return stop
+  })
+  const load = async () => {
+    await service.load()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    flush()
+  }
+
+  await load()
+  await load()
+  dispose()
+
+  expect(shown).toEqual(['dev.me.notes', 'dev.me.notes'])
 })
 
 test('an app given Full access, or taken back into its sandbox, or allowed more, runs that way at once', async () => {

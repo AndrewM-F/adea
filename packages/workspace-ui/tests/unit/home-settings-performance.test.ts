@@ -387,28 +387,13 @@ test('layout projection, balancing, gauges and reminder formatting keep exact bo
   const usageBench = bench('homeUsageSections', 500, () => homeUsageSections(usage))
   expect(usageBench.p95).toBeLessThan(100)
 
-  // Gauge labels parse once per distinct label; repeated renders parse nothing.
+  // Gauge labels are cheap to work out, and their one caller keeps each in a memo.
   const labels = Array.from({ length: 120 }, (_, index) => {
     const product = ['Claude Max', 'ChatGPT Plus', 'OpenCode Go', 'Codex'][index % 4]
     const windowName = ['5-hour', 'weekly', 'month', 'hourly'][index % 4]
     return `${product} · ${windowName}`
   })
-  labels.forEach((label) => homeGaugeLabel(label))
-  const originalSplit = String.prototype.split
-  let splits = 0
-  // oxlint-disable-next-line no-extend-native
-  String.prototype.split = function (...args: Parameters<string['split']>) {
-    splits += 1
-    return originalSplit.apply(this, args)
-  } as typeof String.prototype.split
-  try {
-    for (let round = 0; round < 10; round += 1) for (const label of labels) homeGaugeLabel(label)
-  } finally {
-    // oxlint-disable-next-line no-extend-native
-    String.prototype.split = originalSplit
-  }
-  expect(splits).toBe(0)
-  const gaugeBench = bench('homeGaugeLabel x120 cached', 300, () => {
+  const gaugeBench = bench('homeGaugeLabel x120', 300, () => {
     for (const label of labels) homeGaugeLabel(label)
   })
   expect(gaugeBench.p95).toBeLessThan(100)

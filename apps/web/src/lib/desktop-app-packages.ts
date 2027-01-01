@@ -42,7 +42,6 @@ let sharedExposed: Promise<void> | undefined
 let listening = false
 const changeListeners = new Set<() => void>()
 const [justInstalled, setJustInstalled] = createSignal<readonly string[]>([])
-let lastJustInstalled: readonly string[] = []
 // How this window's first load of each app goes. Undefined until the shell has said which apps there
 // are; an app that loaded leaves the map, one that didn't stays in it as failed. The map is updated
 // in place behind a revision signal, so settling each app in a large catalog costs O(1).
@@ -361,19 +360,10 @@ async function startLoads(): Promise<AppLoads> {
   void Promise.all(loads.values()).then(
     () => {
       if (wanted !== apps) return
+      // An event, not state: the same app can be installed again (after it was turned off, or
+      // uninstalled), and the rail must show it again. So every load sets a new list.
       const installed: string[] = []
       for (const app of apps) if (app.justInstalled) installed.push(app.id)
-      let same = installed.length === lastJustInstalled.length
-      if (same) {
-        for (let i = 0; i < installed.length; i++) {
-          if (installed[i] !== lastJustInstalled[i]) {
-            same = false
-            break
-          }
-        }
-      }
-      if (same) return
-      lastJustInstalled = installed
       setJustInstalled(installed)
     },
     () => undefined
