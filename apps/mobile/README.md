@@ -76,6 +76,17 @@ GitLab, `octy-android-check` keeps those pictures in its artifacts. The same `Gl
 emulator or a phone with `./gradlew connectedDebugAndroidTest` in `android/`. The iOS side has no test;
 check it on a real iPhone.
 
+## App lock
+
+On Android, Settings › Security and privacy › App lock asks for a fingerprint, a face or the phone's own
+screen lock when Octy starts, and again after a minute in the background. The app covers the page and
+keeps the setting itself, so the page can ask for a change but the person has to confirm it on the
+phone. While the lock is on, the app switcher shows no picture of Octy. The lock is not encryption, and
+it turns off when the phone's screen lock is removed.
+
+`AppLockStateTest` runs with `android:test` and answers the phone's question itself. `AppLockTest` asks the
+real one: run it on an emulator without a screen lock, because it sets a PIN and removes it again.
+
 ## Versions
 
 The app adds `OctyShell/<bridge version> (<channel>)`, with `; push` when the build can register for

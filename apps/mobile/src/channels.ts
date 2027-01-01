@@ -12,7 +12,7 @@ type Channel = (typeof CHANNELS)[number]
  * a change the web client has to know about, and raise the web client's minimum
  * (`apps/web/src/lib/native/shell.ts`) only once every channel's stores carry that version.
  */
-const BRIDGE_VERSION = 2
+const BRIDGE_VERSION = 3
 
 const IDENTITY = {
   dev: { appId: 'dev.adea.octy.dev', appName: 'Octy Dev', scheme: 'octy-dev' },

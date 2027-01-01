@@ -73,12 +73,15 @@ android.testOptions.unitTests {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.biometric:biometric:$androidxBiometricVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core:$androidxCoreVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     // The push plugin's own library, which OctyMessagingService extends.
     implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    // An empty activity for AppLockTest, in debug builds only.
+    debugImplementation "androidx.fragment:fragment-testing-manifest:$androidxFragmentVersion"
     testImplementation "junit:junit:$junitVersion"
     testImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     testImplementation "org.robolectric:robolectric:$robolectricVersion"
