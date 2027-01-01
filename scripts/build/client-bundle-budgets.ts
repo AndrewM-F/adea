@@ -1338,7 +1338,9 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // ffc8c5e73, 800c27e6c, ba843535b): each passed within headroom alone and combined on main
   // dd00e71e8 to total 10,007,253 / 3,473,186 / 904, Virtual 160,847 / 63,292, Chat 360,600 /
   // 139,423, and Dev utility panes 645,114 / 232,828 on Linux. Only those three caps grow (~1%).
-  total: { rawBytes: 10_110_000, gzipBytes: 3_495_000, fileCount: 911 },
+  // Everything merged since dd00e71e8, measured on Linux over main 2c3110bf9: total 10,075,525 /
+  // 3,498,497 / 903; startup 1,428,201 / 526,106. Only the total gzip cap grows, under 0.5% over it.
+  total: { rawBytes: 10_110_000, gzipBytes: 3_510_000, fileCount: 911 },
   startup: { rawBytes: 1_463_000, gzipBytes: 533_800 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads

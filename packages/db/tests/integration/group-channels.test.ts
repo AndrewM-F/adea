@@ -3429,7 +3429,7 @@ describe('durable binding, fences and shared read boundary', () => {
       const selection = {
         attemptId,
         executionId,
-        expiresAt: '2027-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         intentId,
         preparationRef: `prep_${'e'.repeat(32)}`,
         selectionRef: `msel_${'e'.repeat(32)}`,
@@ -3557,7 +3557,7 @@ describe('durable binding, fences and shared read boundary', () => {
       const selection = {
         attemptId,
         executionId,
-        expiresAt: '2027-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         intentId,
         preparationRef: `prep_${'e'.repeat(32)}`,
         selectionRef: `msel_${'e'.repeat(32)}`,
@@ -3697,7 +3697,7 @@ describe('durable binding, fences and shared read boundary', () => {
         const selection = {
           attemptId,
           executionId,
-          expiresAt: '2027-01-01T00:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           intentId,
           preparationRef: `prep_${'e'.repeat(32)}`,
           selectionRef: `msel_${'e'.repeat(32)}`,
@@ -3917,7 +3917,7 @@ describe('durable binding, fences and shared read boundary', () => {
         const selection = {
           attemptId,
           executionId,
-          expiresAt: '2027-01-01T00:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           intentId,
           preparationRef: `prep_${'e'.repeat(32)}`,
           selectionRef: `msel_${'e'.repeat(32)}`,
@@ -4339,7 +4339,7 @@ describe('durable binding, fences and shared read boundary', () => {
       const selection = {
         attemptId,
         executionId,
-        expiresAt: '2027-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         intentId,
         preparationRef: `prep_${'e'.repeat(32)}`,
         selectionRef: `msel_${'e'.repeat(32)}`,
@@ -4456,7 +4456,7 @@ describe('durable binding, fences and shared read boundary', () => {
       const selection = {
         attemptId,
         executionId,
-        expiresAt: '2027-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         intentId,
         preparationRef: `prep_${'e'.repeat(32)}`,
         selectionRef: `msel_${'e'.repeat(32)}`,
