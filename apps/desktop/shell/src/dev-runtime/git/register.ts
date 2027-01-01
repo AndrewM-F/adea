@@ -61,6 +61,7 @@ import {
 } from './status-watcher'
 import { sha256Text } from '../sha256-text'
 import { devError } from '../dev-error'
+import { isBranchName } from './branch-name'
 
 const NUL = '\u0000'
 const CHECKPOINT_REF_PREFIX = 'refs/adea/checkpoints/'
@@ -867,20 +868,6 @@ type PushPlanEntry = {
   expiresAt: number
 }
 
-/** A branch name as `git check-ref-format` allows it (`fix/#123`, `deps/@types/node`, `añadir`),
- *  and no refs/ prefix. What git forbids is also all of its revision and refspec syntax. */
-function isBranchName(ref: string): boolean {
-  return (
-    ref.length > 0 &&
-    ref.length <= 255 &&
-    ref !== '@' &&
-    !ref.startsWith('-') &&
-    !ref.startsWith('refs/') &&
-    // oxlint-disable-next-line no-control-regex -- git refuses control characters in a ref
-    !/[\u0000-\u0020\u007f~^:?*[\\]|\.\.|@\{|\.$/.test(ref) &&
-    ref.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
-  )
-}
 const PUSH_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
 export function registerGitRuntime(input: GitRegistrarInput): {
