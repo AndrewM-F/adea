@@ -25,6 +25,7 @@ import {
   type AttachmentIdentity,
   type AttachmentPort,
   type AttachmentTrayView,
+  type TrayItem,
 } from './model'
 
 /**
@@ -121,6 +122,58 @@ export function attachmentsVisible(binding: AttachmentsBinding | undefined): boo
 }
 
 const LIMITS_ID = 'dev-chat-attach-limits'
+const ATTACHMENT_ACCEPT = [
+  ...ATTACHMENT_EXTENSIONS,
+  'text/plain',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+].join(',')
+const ATTACH_TOOLTIP = `Attach a file. ${ATTACHMENT_LIMIT_TEXT}`
+
+type AttachmentNotice = Readonly<{ key: string; message: string; tone: 'error' | 'warning' }>
+type AttachmentProjection = Readonly<{
+  hasStored: boolean
+  notices: readonly AttachmentNotice[]
+}>
+const NO_NOTICE = Symbol('no-attachment-notice')
+const noticeByItem = new WeakMap<TrayItem, AttachmentNotice | typeof NO_NOTICE>()
+const projectionByItems = new WeakMap<readonly TrayItem[], AttachmentProjection>()
+
+/** One pass over the tray's immutable items: whether a stored line is shown and the toasts. */
+function attachmentProjection(items: readonly TrayItem[]): AttachmentProjection {
+  const cached = projectionByItems.get(items)
+  if (cached !== undefined) return cached
+  let hasStored = false
+  const notices: AttachmentNotice[] = []
+  for (const item of items) {
+    const state = item.state
+    if (state === 'stored') hasStored = true
+    const known = noticeByItem.get(item)
+    if (known === NO_NOTICE) continue
+    if (known !== undefined) {
+      notices.push(known)
+      continue
+    }
+    if (state !== 'uploading' && state !== 'removing') {
+      const message = item.message
+      if (message) {
+        const notice: AttachmentNotice = {
+          key: `chat-attachment-${item.id}`,
+          message,
+          tone: state === 'failed' ? 'error' : 'warning',
+        }
+        noticeByItem.set(item, notice)
+        notices.push(notice)
+        continue
+      }
+    }
+    noticeByItem.set(item, NO_NOTICE)
+  }
+  const projection = { hasStored, notices }
+  projectionByItems.set(items, projection)
+  return projection
+}
 
 /**
  * The control that opens the system file chooser. The limits are stated here, before a file is
@@ -139,13 +192,7 @@ export function ChatAttachButton(props: {
         class="sr-only"
         aria-label="Choose files to attach"
         multiple
-        accept={[
-          ...ATTACHMENT_EXTENSIONS,
-          'text/plain',
-          'image/png',
-          'image/jpeg',
-          'image/webp',
-        ].join(',')}
+        accept={ATTACHMENT_ACCEPT}
         data-chat-attach-input=""
         tabindex={-1}
         onChange={(event) => {
@@ -161,7 +208,7 @@ export function ChatAttachButton(props: {
         size="icon-sm"
         aria-label="Attach a file"
         aria-describedby={LIMITS_ID}
-        tooltip={`Attach a file. ${ATTACHMENT_LIMIT_TEXT}`}
+        tooltip={ATTACH_TOOLTIP}
         disabled={props.disabled}
         data-chat-attach-button=""
         onClick={() => picker()?.click()}
@@ -181,18 +228,24 @@ export function ChatAttachButton(props: {
  */
 export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Element {
   const view = props.binding.view
+  const items = createMemo(() => view().items)
+  const projection = createMemo(() => attachmentProjection(items()))
   // Each file's own words are a toast, one per file, so the tray keeps its layout.
-  const itemNotices = createMemo(() =>
-    view()
-      .items.filter(
-        (item) => item.message && item.state !== 'uploading' && item.state !== 'removing'
-      )
-      .map((item) => ({
-        key: `chat-attachment-${item.id}`,
-        message: item.message!,
-        tone: item.state === 'failed' ? ('error' as const) : ('warning' as const),
-      }))
-  )
+  const itemNotices = createMemo<readonly AttachmentNotice[]>((previous) => {
+    const next = projection().notices
+    if (
+      previous !== undefined &&
+      previous.length === next.length &&
+      previous.every((notice, index) => {
+        const other = next[index]!
+        return (
+          notice.key === other.key && notice.message === other.message && notice.tone === other.tone
+        )
+      })
+    )
+      return previous
+    return next
+  })
   const shown = new Map<string, string>()
   createEffect(itemNotices, (notices) => {
     const current = new Set<string>()
@@ -208,75 +261,79 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
         dismissNotice(key)
       }
   })
+  const hasStored = () => projection().hasStored
   return (
     <div class="flex max-w-full min-w-0 flex-col gap-1" data-chat-attachments="">
-      <Show when={view().items.length > 0}>
+      <Show when={items().length > 0}>
         <AttachmentList aria-label="Attached files">
-          <For each={view().items}>
-            {(item) => (
-              <li class="min-w-0">
-                <Attachment
-                  name={item.name}
-                  kind={item.previewSrc ? 'image' : 'text'}
-                  variant={item.previewSrc ? 'card' : 'chip'}
-                  {...(item.previewSrc ? { previewSrc: item.previewSrc } : {})}
-                  size={item.byteLength}
-                  status={
-                    item.state === 'uploading' || item.state === 'removing'
-                      ? 'uploading'
-                      : item.state === 'stored'
-                        ? 'ready'
-                        : 'error'
-                  }
-                  statusLabel={
-                    item.state === 'failed'
-                      ? 'Not stored'
-                      : item.state === 'unconfirmed' || item.state === 'unreconciled'
-                        ? 'Not confirmed'
-                        : item.state === 'removalUnconfirmed'
-                          ? 'Removal not confirmed'
-                          : undefined
-                  }
-                  removeLabel={
-                    item.state === 'failed' || item.state === 'unreconciled'
-                      ? `Dismiss ${item.name}`
-                      : `Remove ${item.name}`
-                  }
-                  {...(item.state === 'stored' ||
-                  item.state === 'removalUnconfirmed' ||
-                  item.state === 'failed' ||
-                  item.state === 'unreconciled'
-                    ? { onRemove: () => void props.binding.remove(item.id) }
-                    : {})}
-                />
-                <Show when={item.state === 'unconfirmed' && item.retryable}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void props.binding.retry(item.id)}
-                  >
-                    Try again
-                  </Button>
-                </Show>
-              </li>
-            )}
+          <For each={items()}>
+            {(item) => {
+              const id = item.id
+              const name = item.name
+              const byteLength = item.byteLength
+              const previewSrc = item.previewSrc
+              const state = item.state
+              const kind = previewSrc ? 'image' : 'text'
+              const variant = previewSrc ? 'card' : 'chip'
+              const status =
+                state === 'uploading' || state === 'removing'
+                  ? 'uploading'
+                  : state === 'stored'
+                    ? 'ready'
+                    : 'error'
+              const statusLabel =
+                state === 'failed'
+                  ? 'Not stored'
+                  : state === 'unconfirmed' || state === 'unreconciled'
+                    ? 'Not confirmed'
+                    : state === 'removalUnconfirmed'
+                      ? 'Removal not confirmed'
+                      : undefined
+              const removeLabel =
+                state === 'failed' || state === 'unreconciled'
+                  ? `Dismiss ${name}`
+                  : `Remove ${name}`
+              const removable =
+                state === 'stored' ||
+                state === 'removalUnconfirmed' ||
+                state === 'failed' ||
+                state === 'unreconciled'
+              const onRemove = removable ? () => void props.binding.remove(id) : undefined
+              const canRetry = state === 'unconfirmed' && item.retryable
+              return (
+                <li class="min-w-0">
+                  <Attachment
+                    name={name}
+                    kind={kind}
+                    variant={variant}
+                    previewSrc={previewSrc}
+                    size={byteLength}
+                    status={status}
+                    statusLabel={statusLabel}
+                    removeLabel={removeLabel}
+                    onRemove={onRemove}
+                  />
+                  <Show when={canRetry}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void props.binding.retry(id)}
+                    >
+                      Try again
+                    </Button>
+                  </Show>
+                </li>
+              )
+            }}
           </For>
         </AttachmentList>
         <p
           role="status"
-          class={
-            view().items.some((item) => item.state === 'stored')
-              ? 'm-0 px-1 text-xs text-muted-foreground'
-              : 'sr-only'
-          }
-          data-chat-attachments-status={
-            view().items.some((item) => item.state === 'stored') ? '' : undefined
-          }
+          class={hasStored() ? 'm-0 px-1 text-xs text-muted-foreground' : 'sr-only'}
+          data-chat-attachments-status={hasStored() ? '' : undefined}
         >
-          <Show when={view().items.some((item) => item.state === 'stored')}>
-            {ATTACHMENT_STORED_TEXT}
-          </Show>
+          <Show when={hasStored()}>{ATTACHMENT_STORED_TEXT}</Show>
         </p>
       </Show>
     </div>
