@@ -189,7 +189,7 @@ describe.skipIf(!connectionUrl)('group lead-turn reads (#1825)', () => {
     const selection = {
       attemptId: ids.attemptId,
       executionId: ids.executionId,
-      expiresAt: '2027-01-01T00:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       intentId: turn.intentId,
       preparationRef: `prep_${'c'.repeat(32)}`,
       selectionRef: `msel_${'c'.repeat(32)}`,
