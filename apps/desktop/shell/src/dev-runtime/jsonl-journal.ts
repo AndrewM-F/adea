@@ -303,7 +303,14 @@ export function createJsonlJournal<L>(options: {
       closeSync(handle)
     }
     syncWriteHandle(stats)
-    if (read !== buffer.length || !buffer.subarray(0, from.guard.length).equals(from.guard))
+    // An append or replacement during the read can make the final stat describe different bytes.
+    if (
+      stats.dev !== from.dev ||
+      stats.ino !== from.ino ||
+      stats.size !== BigInt(size) ||
+      read !== buffer.length ||
+      !buffer.subarray(0, from.guard.length).equals(from.guard)
+    )
       return undefined
     const appended = buffer.subarray(from.guard.length)
     const lastNewline = appended.lastIndexOf(0x0a)
@@ -371,7 +378,9 @@ export function createJsonlJournal<L>(options: {
         bytes.length >= GUARD_BYTES
           ? bytes.subarray(bytes.length - GUARD_BYTES)
           : Buffer.concat([from.guard, bytes]).subarray(-GUARD_BYTES)
-      remember(stats, from.end + bytes.length, Buffer.from(guard))
+      const end = from.end + bytes.length
+      // A peer may have appended during the sync. Leave the view unknown so its line is reloaded.
+      if (stats.size === BigInt(end)) remember(stats, end, Buffer.from(guard))
       if (keepWriteHandle) closeWhenIdle()
       else closeWriteHandle()
     } catch (error) {
@@ -422,12 +431,15 @@ export function createJsonlJournal<L>(options: {
     const temporary = join(directory, `${prefix}${process.pid}-${randomBytes(6).toString('hex')}`)
     const text = Buffer.from(`${[header, ...lines].join('\n')}\n`, 'utf8')
     const handle = openSync(temporary, 'wx', 0o600)
+    let stats
     try {
       try {
         let written = 0
         while (written < text.length)
           written += writeSync(handle, text, written, text.length - written)
         fsyncSync(handle)
+        // Record this file before publishing it: the path can change again after rename.
+        stats = fstatSync(handle, { bigint: true })
       } finally {
         closeSync(handle)
       }
@@ -444,7 +456,6 @@ export function createJsonlJournal<L>(options: {
     }
     // Persist the rename itself so a crash cannot bring back the replaced file.
     syncDirectory()
-    const stats = statSync(file, { bigint: true })
     remember(stats, text.length, guardOf(text, text.length))
   }
 
