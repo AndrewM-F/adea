@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
 import { formatDuration } from '@adea-ai/ui/components/composites/reasoning'
@@ -37,6 +37,7 @@ import {
 } from './model/results'
 import { terminalSgrText } from './model/terminal-style'
 import { terminalEnding } from './model/work-view'
+import { cachedByObject, cachedByObjectLive } from './chat-render-projections'
 
 const RESULT_KINDS: Record<ChatResult['type'], string> = {
   checkpoint: 'checkpoint.observed',
@@ -93,13 +94,75 @@ const stoppedWord = (status: ChatResultStatus | ChatWorkStatus, live: boolean) =
 /** `2026-10-14T10:00:00.000Z` → `2026-10-14 10:00 UTC`: the same clock for everyone. */
 function utcTime(iso: string): string {
   const date = new Date(iso)
-  return Number.isNaN(date.getTime())
-    ? iso
-    : `${date.toISOString().slice(0, 10)} ${date.toISOString().slice(11, 16)} UTC`
+  if (Number.isNaN(date.getTime())) return iso
+  const text = date.toISOString()
+  return `${text.slice(0, 10)} ${text.slice(11, 16)} UTC`
 }
 
+type ChatCheckpointResult = Extract<ChatResult, { type: 'checkpoint' }>
+
+const utcTimeFor = cachedByObject((checkpoint: ChatCheckpointResult) =>
+  utcTime(checkpoint.createdAt)
+)
+const checkpointLabelFor = cachedByObject((checkpoint: ChatCheckpointResult) => checkpoint.name)
+const stackTextFor = cachedByObject((failure: ChatResultFailure) => stackText(failure))
+const failureDescriptionFor = cachedByObject((failure: ChatResultFailure) => {
+  const message = failure.message
+  const lineEnd = message.indexOf('\n')
+  return (lineEnd === -1 ? message : message.slice(0, lineEnd)).slice(0, 120)
+})
+const terminalEndingFor = cachedByObject((terminal: ChatTerminalResult) => terminalEnding(terminal))
+const terminalTitleFor = cachedByObject(
+  (terminal: ChatTerminalResult) => terminal.command ?? 'Terminal output'
+)
+const terminalNotesFor = cachedByObject((terminal: ChatTerminalResult) => ({
+  cut: terminal.cut,
+  interleaved: terminal.streams.includes('stdout') && terminal.streams.includes('stderr'),
+}))
+const terminalTraceStatusFor = cachedByObjectLive(
+  (terminal: ChatTerminalResult, live: boolean): TraceStatus | undefined => {
+    switch (terminal.status) {
+      case 'succeeded':
+        return 'success'
+      case 'failed': {
+        const ending = terminalEndingFor(terminal)
+        return ending === undefined ? 'error' : ending.type === 'answer' ? 'success' : undefined
+      }
+      case 'cancelled':
+        return 'cancelled'
+      case 'running':
+        return live ? 'running' : undefined
+      default:
+        return undefined
+    }
+  }
+)
+const terminalStateFor = cachedByObjectLive(
+  (terminal: ChatTerminalResult, live: boolean): TerminalStatus | undefined => {
+    if (terminal.status === 'running') return live ? { state: 'running' } : undefined
+    if (terminal.status === 'cancelled') return { state: 'cancelled' }
+    return terminal.exitCode === undefined || terminalEndingFor(terminal) !== undefined
+      ? undefined
+      : { state: 'exited', code: terminal.exitCode }
+  }
+)
+const terminalMetaFor = cachedByObjectLive(
+  (terminal: ChatTerminalResult, live: boolean): string | undefined => {
+    const ending = terminalEndingFor(terminal)
+    return (
+      [
+        terminal.status === 'running' && !live ? 'not finished' : undefined,
+        ending?.words,
+        terminal.durationMs !== undefined ? formatDuration(terminal.durationMs / 1000) : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · ') || undefined
+    )
+  }
+)
+
 function FailureBlock(props: { failure: ChatResultFailure }): JSX.Element {
-  const stack = () => stackText(props.failure)
+  const stack = () => stackTextFor(props.failure)
   return (
     <TraceDetail data-result-failure={props.failure.failureId}>
       <Show when={props.failure.name}>
@@ -116,84 +179,60 @@ function TerminalResult(props: {
   live: boolean
   common: Record<string, string>
 }): JSX.Element {
-  const ending = () => terminalEnding(props.terminal)
-  const status = (): TraceStatus | undefined => {
-    switch (props.terminal.status) {
-      case 'succeeded':
-        return 'success'
-      case 'failed':
-        return ending() === undefined
-          ? 'error'
-          : ending()!.type === 'answer'
-            ? 'success'
-            : undefined
-      case 'cancelled':
-        return 'cancelled'
-      case 'running':
-        return props.live ? 'running' : undefined
-      default:
-        return undefined
-    }
-  }
+  const terminal = createMemo(() => props.terminal)
+  const live = createMemo(() => props.live)
+  const status = () => terminalTraceStatusFor(terminal(), live())
   // Only a reported exit code is a terminal status; a command that "succeeded" with
   // no code makes the shared terminal say nothing about how it ended.
-  const terminalStatus = (): TerminalStatus | undefined => {
-    const t = props.terminal
-    if (t.status === 'running') return props.live ? { state: 'running' } : undefined
-    if (t.status === 'cancelled') return { state: 'cancelled' }
-    return t.exitCode === undefined || ending() !== undefined
-      ? undefined
-      : { state: 'exited', code: t.exitCode }
-  }
+  const terminalStatus = () => terminalStateFor(terminal(), live())
   const line = createLineOpen(() => false)
-  const output = () => terminalSgrText(props.terminal.text, props.terminal.spans)
-  const meta = () =>
-    [
-      props.terminal.status === 'running' && !props.live ? 'not finished' : undefined,
-      ending()?.words,
-      props.terminal.durationMs !== undefined
-        ? formatDuration(props.terminal.durationMs / 1000)
-        : undefined,
-    ]
-      .filter(Boolean)
-      .join(' · ') || undefined
+  const meta = () => terminalMetaFor(terminal(), live())
+  const title = () => terminalTitleFor(terminal())
+  const notes = () => terminalNotesFor(terminal())
   return (
     <TraceLine
       {...props.common}
-      title={props.terminal.command ?? 'Terminal output'}
+      title={title()}
       status={status()}
       meta={meta()}
       open={line.open()}
       onOpenChange={line.set}
     >
-      {() => (
-        <>
-          <Terminal
-            output={output()}
-            status={terminalStatus()}
-            size="sm"
-            wrap
-            // The shared terminal copies the string it draws, colour codes included.
-            // The colour lives in the rendering only, so a copy is replaced at once by
-            // the plain text the reader sees. `unknown`: the prop's type also takes the
-            // element's own clipboard handler, though the terminal calls it with a boolean.
-            onCopy={(copied: unknown) => {
-              if (copied === true && output() !== props.terminal.text)
-                void writeClipboardText(props.terminal.text).catch(() => undefined)
-            }}
-          />
-          <Show when={props.terminal.cut}>
-            <TraceDetail>Later output is not shown.</TraceDetail>
-          </Show>
-          <Show
-            when={
-              props.terminal.streams.includes('stdout') && props.terminal.streams.includes('stderr')
-            }
-          >
-            <TraceDetail>Standard output and error are interleaved.</TraceDetail>
-          </Show>
-        </>
-      )}
+      {() => {
+        let lastTerminal: ChatTerminalResult | undefined
+        let lastOutput: string | undefined
+        const output = createMemo(() => {
+          const current = terminal()
+          if (current === lastTerminal) return lastOutput!
+          lastTerminal = current
+          lastOutput = terminalSgrText(current.text, current.spans)
+          return lastOutput
+        })
+        return (
+          <>
+            <Terminal
+              output={output()}
+              status={terminalStatus()}
+              size="sm"
+              wrap
+              // The shared terminal copies the string it draws, colour codes included.
+              // The colour lives in the rendering only, so a copy is replaced at once by
+              // the plain text the reader sees. `unknown`: the prop's type also takes the
+              // element's own clipboard handler, though the terminal calls it with a boolean.
+              onCopy={(copied: unknown) => {
+                if (copied === true && output() !== terminal().text)
+                  void writeClipboardText(terminal().text).catch(() => undefined)
+              }}
+            />
+            <Show when={notes().cut}>
+              <TraceDetail>Later output is not shown.</TraceDetail>
+            </Show>
+            <Show when={notes().interleaved}>
+              <TraceDetail>Standard output and error are interleaved.</TraceDetail>
+            </Show>
+          </>
+        )
+      }}
     </TraceLine>
   )
 }
@@ -214,9 +253,22 @@ const TEST_STATUS: Partial<Record<ChatResultStatus, TestCaseStatus>> = {
 function testSuites(run: ChatTestRunResult, live: boolean): readonly TestSuite[] {
   const failures = new Map(run.failures.map((failure) => [failure.failureId, failure]))
   const attach = (test: ChatTestRunResult['tests'][number], failureIds?: readonly string[]) => {
-    const linked = (failureIds ?? [])
-      .map((id) => failures.get(id))
-      .filter((failure): failure is ChatResultFailure => failure !== undefined)
+    const linked: ChatResultFailure[] = []
+    if (failureIds !== undefined) {
+      for (const id of failureIds) {
+        const failure = failures.get(id)
+        if (failure !== undefined) linked.push(failure)
+      }
+    }
+    let stack: string | undefined
+    if (linked.length > 0) {
+      const texts: string[] = []
+      for (const failure of linked) {
+        const text = stackTextFor(failure)
+        if (text !== undefined) texts.push(text)
+      }
+      stack = texts.join('\n') || undefined
+    }
     return {
       id: test.testId,
       name: test.name,
@@ -230,11 +282,7 @@ function testSuites(run: ChatTestRunResult, live: boolean): readonly TestSuite[]
       ...(linked.length > 0
         ? {
             message: linked.map((failure) => failure.message).join('\n\n'),
-            stack:
-              linked
-                .map(stackText)
-                .filter((text): text is string => text !== undefined)
-                .join('\n') || undefined,
+            stack,
           }
         : {}),
     } satisfies TestCase
@@ -243,7 +291,12 @@ function testSuites(run: ChatTestRunResult, live: boolean): readonly TestSuite[]
   const bySuite = new Map<string | undefined, TestCase[]>()
   for (const test of run.tests) {
     const key = test.suiteId !== undefined && listed.has(test.suiteId) ? test.suiteId : undefined
-    bySuite.set(key, [...(bySuite.get(key) ?? []), attach(test, test.failureIds)])
+    let group = bySuite.get(key)
+    if (group === undefined) {
+      group = []
+      bySuite.set(key, group)
+    }
+    group.push(attach(test, test.failureIds))
   }
   const suites: TestSuite[] = run.suites.map((suite) => ({
     id: suite.suiteId,
@@ -268,6 +321,27 @@ function suiteStatusWord(status: ChatResultStatus, live: boolean): string | unde
   return SUITE_WORDS[status]
 }
 
+type ReportedSuite = Readonly<{ suiteId: string; name: string; word: string }>
+
+function reportedSuites(run: ChatTestRunResult, live: boolean): readonly ReportedSuite[] {
+  const reported: ReportedSuite[] = []
+  for (const suite of run.suites) {
+    const word = suiteStatusWord(suite.status, live)
+    if (word !== undefined) reported.push({ suiteId: suite.suiteId, name: suite.name, word })
+  }
+  return reported
+}
+
+/** A failure no test names still has to be read. */
+function unattachedFailures(run: ChatTestRunResult): readonly ChatResultFailure[] {
+  const named = new Set<string>()
+  for (const test of run.tests) {
+    const ids = test.failureIds
+    if (ids !== undefined) for (const id of ids) named.add(id)
+  }
+  return run.failures.filter((failure) => !named.has(failure.failureId))
+}
+
 function TestRunResult(props: {
   run: ChatTestRunResult
   live: boolean
@@ -275,54 +349,122 @@ function TestRunResult(props: {
   open?: boolean
 }): JSX.Element {
   const line = createLineOpen(() => props.open === true)
-  // A failure no test names still has to be read.
-  const unattached = () => {
-    const named = new Set(props.run.tests.flatMap((test) => test.failureIds ?? []))
-    return props.run.failures.filter((failure) => !named.has(failure.failureId))
-  }
-  const reportedSuites = () =>
-    props.run.suites.flatMap((suite) => {
-      const word = suiteStatusWord(suite.status, props.live)
-      return word === undefined ? [] : [{ suiteId: suite.suiteId, name: suite.name, word }]
-    })
+  const run = createMemo(() => props.run)
+  const live = createMemo(() => props.live)
   return (
     <TraceLine
       {...props.common}
       title="Test run"
-      status={runStatus(props.run.status, props.live)}
-      meta={stoppedWord(props.run.status, props.live)}
+      status={runStatus(run().status, live())}
+      meta={stoppedWord(run().status, live())}
       open={line.open()}
       onOpenChange={line.set}
     >
-      {() => (
-        <>
-          <TestResults
-            suites={testSuites(props.run, props.live)}
-            summary={props.run.summary}
-            running={props.live && props.run.status === 'running'}
-          />
-          <Show when={reportedSuites().length > 0}>
-            <TraceDetail data-suite-status="">
-              <p class="m-0">Suite status as the producer reported it:</p>
-              <ul class="m-0 list-none p-0">
-                <For each={reportedSuites()}>
-                  {(suite) => (
-                    <li class="wrap-anywhere" data-suite-id={suite.suiteId}>
-                      {suite.name}: {suite.word}
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </TraceDetail>
-          </Show>
-          <For each={unattached()}>{(failure) => <FailureBlock failure={failure} />}</For>
-          <Show when={props.run.complete === false}>
-            <TraceDetail>The producer marked this report incomplete.</TraceDetail>
-          </Show>
-        </>
-      )}
+      {() => {
+        let suitesRun: ChatTestRunResult | undefined
+        let suitesLive = false
+        let suitesValue: readonly TestSuite[] = []
+        const suites = createMemo(() => {
+          const currentRun = run()
+          const currentLive = live()
+          if (currentRun === suitesRun && currentLive === suitesLive) return suitesValue
+          suitesRun = currentRun
+          suitesLive = currentLive
+          suitesValue = testSuites(currentRun, currentLive)
+          return suitesValue
+        })
+        let reportedRun: ChatTestRunResult | undefined
+        let reportedLive = false
+        let reportedValue: readonly ReportedSuite[] = []
+        const reported = createMemo(() => {
+          const currentRun = run()
+          const currentLive = live()
+          if (currentRun === reportedRun && currentLive === reportedLive) return reportedValue
+          reportedRun = currentRun
+          reportedLive = currentLive
+          reportedValue = reportedSuites(currentRun, currentLive)
+          return reportedValue
+        })
+        let unattachedRun: ChatTestRunResult | undefined
+        let unattachedValue: readonly ChatResultFailure[] = []
+        const unattached = createMemo(() => {
+          const currentRun = run()
+          if (currentRun === unattachedRun) return unattachedValue
+          unattachedRun = currentRun
+          unattachedValue = unattachedFailures(currentRun)
+          return unattachedValue
+        })
+        return (
+          <>
+            <TestResults
+              suites={suites()}
+              summary={run().summary}
+              running={live() && run().status === 'running'}
+            />
+            <Show when={reported().length > 0}>
+              <TraceDetail data-suite-status="">
+                <p class="m-0">Suite status as the producer reported it:</p>
+                <ul class="m-0 list-none p-0">
+                  <For each={reported()}>
+                    {(suite) => (
+                      <li class="wrap-anywhere" data-suite-id={suite.suiteId}>
+                        {suite.name}: {suite.word}
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </TraceDetail>
+            </Show>
+            <For each={unattached()}>{(failure) => <FailureBlock failure={failure} />}</For>
+            <Show when={run().complete === false}>
+              <TraceDetail>The producer marked this report incomplete.</TraceDetail>
+            </Show>
+          </>
+        )
+      }}
     </TraceLine>
   )
+}
+
+const filesSummaryFor = cachedByObject((files: ChatFilesResult) => {
+  const listed = files.files.length
+  const summary = files.summary
+  // A total, an addition count and a deletion count are the producer's claims: each is
+  // drawn only if it was sent, and the length of the list is never presented as a total.
+  const count =
+    summary?.files !== undefined
+      ? `${summary.files} ${summary.files === 1 ? 'file' : 'files'}${
+          listed < summary.files ? ` (${listed} listed)` : ''
+        }`
+      : files.complete === true
+        ? `${listed} ${listed === 1 ? 'file' : 'files'}`
+        : `${listed} listed`
+  const lines = [
+    summary?.additions !== undefined ? `+${summary.additions}` : undefined,
+    summary?.deletions !== undefined ? `−${summary.deletions}` : undefined,
+  ].filter(Boolean)
+  const description = lines.length > 0 ? `${count} · ${lines.join(' ')}` : count
+  const partial =
+    files.complete === false || (summary?.files !== undefined && listed < summary.files)
+  const unstated = files.complete === undefined && summary?.files === undefined
+  return { description, partial, unstated }
+})
+
+function mappedFiles(files: ChatFilesResult) {
+  return files.files.map((file) => ({
+    path: file.path,
+    // `copied` and `untracked` have no mark in the shared tree; the file is
+    // listed and nothing more is said about it.
+    ...(file.change === 'added' ||
+    file.change === 'modified' ||
+    file.change === 'deleted' ||
+    file.change === 'renamed'
+      ? { change: file.change }
+      : {}),
+    ...(file.previousPath !== undefined ? { renamedFrom: file.previousPath } : {}),
+    ...(file.additions !== undefined ? { additions: file.additions } : {}),
+    ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
+  }))
 }
 
 function FilesResult(props: {
@@ -330,65 +472,38 @@ function FilesResult(props: {
   common: Record<string, string>
 }): JSX.Element {
   const line = createLineOpen(() => false)
-  const listed = () => props.files.files.length
-  // A total, an addition count and a deletion count are the producer's claims: each is
-  // drawn only if it was sent, and the length of the list is never presented as a total.
-  const description = () => {
-    const summary = props.files.summary
-    const count =
-      summary?.files !== undefined
-        ? `${summary.files} ${summary.files === 1 ? 'file' : 'files'}${
-            listed() < summary.files ? ` (${listed()} listed)` : ''
-          }`
-        : props.files.complete === true
-          ? `${listed()} ${listed() === 1 ? 'file' : 'files'}`
-          : `${listed()} listed`
-    const lines = [
-      summary?.additions !== undefined ? `+${summary.additions}` : undefined,
-      summary?.deletions !== undefined ? `−${summary.deletions}` : undefined,
-    ].filter(Boolean)
-    return lines.length > 0 ? `${count} · ${lines.join(' ')}` : count
-  }
-  const partial = () =>
-    props.files.complete === false ||
-    (props.files.summary?.files !== undefined && listed() < props.files.summary.files)
-  const unstated = () =>
-    props.files.complete === undefined && props.files.summary?.files === undefined
+  const files = createMemo(() => props.files)
+  const summary = createMemo(() => filesSummaryFor(files()))
   return (
     <TraceLine
       {...props.common}
       title="Changed files"
-      description={description()}
+      description={summary().description}
       open={line.open()}
       onOpenChange={line.set}
     >
-      {() => (
-        <>
-          <FileTree
-            showSummary={false}
-            files={props.files.files.map((file) => ({
-              path: file.path,
-              // `copied` and `untracked` have no mark in the shared tree; the file is
-              // listed and nothing more is said about it.
-              ...(file.change === 'added' ||
-              file.change === 'modified' ||
-              file.change === 'deleted' ||
-              file.change === 'renamed'
-                ? { change: file.change }
-                : {}),
-              ...(file.previousPath !== undefined ? { renamedFrom: file.previousPath } : {}),
-              ...(file.additions !== undefined ? { additions: file.additions } : {}),
-              ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
-            }))}
-          />
-          <Show when={partial()}>
-            <TraceDetail>Only part of the change set is listed.</TraceDetail>
-          </Show>
-          <Show when={unstated()}>
-            <TraceDetail>The producer did not say whether this list is complete.</TraceDetail>
-          </Show>
-        </>
-      )}
+      {() => {
+        let lastFiles: ChatFilesResult | undefined
+        let lastMapped: ReturnType<typeof mappedFiles> = []
+        const listed = createMemo(() => {
+          const current = files()
+          if (current === lastFiles) return lastMapped
+          lastFiles = current
+          lastMapped = mappedFiles(current)
+          return lastMapped
+        })
+        return (
+          <>
+            <FileTree showSummary={false} files={listed()} />
+            <Show when={summary().partial}>
+              <TraceDetail>Only part of the change set is listed.</TraceDetail>
+            </Show>
+            <Show when={summary().unstated}>
+              <TraceDetail>The producer did not say whether this list is complete.</TraceDetail>
+            </Show>
+          </>
+        )
+      }}
     </TraceLine>
   )
 }
@@ -421,50 +536,71 @@ const WORK_WORDS: Partial<Record<ChatWorkStatus, string>> = {
 const workWord = (status: ChatWorkStatus, live: boolean): string | undefined =>
   status === 'in_progress' ? (live ? 'in progress' : 'not finished') : WORK_WORDS[status]
 
+const planTitleFor = cachedByObject((plan: ChatPlanResult) => plan.title ?? 'Plan')
+const planNoteFor = cachedByObject((plan: ChatPlanResult) => {
+  // "k of n steps done" is derived from the steps passed in, so it is only true when the
+  // list is the whole plan. When the producer did not say so, the steps carry their own
+  // words and no progress is computed.
+  if (plan.complete === true) return undefined
+  const listed = plan.items.length
+  const total = plan.summary?.total
+  const counted = total !== undefined ? ` The producer counts ${total} steps.` : ''
+  return plan.complete === false
+    ? `The producer marked this plan incomplete: ${listed} ${listed === 1 ? 'step is' : 'steps are'} listed, so no progress is computed.${counted}`
+    : `The producer did not say whether this list is complete, so no progress is computed.${counted}`
+})
+const planMetaFor = cachedByObjectLive((plan: ChatPlanResult, live: boolean) => {
+  const whole = plan.complete === true
+  return (
+    [workWord(plan.status, live), whole ? undefined : `${plan.items.length} listed`]
+      .filter(Boolean)
+      .join(' · ') || undefined
+  )
+})
+const planStepsFor = cachedByObjectLive((plan: ChatPlanResult, live: boolean) => {
+  const whole = plan.complete === true
+  return plan.items.map((item) => {
+    const itemStatus = item.status
+    const status = whole ? STEP_STATUS(itemStatus, live) : undefined
+    const first = whole ? undefined : workWord(itemStatus, live)
+    const description =
+      first !== undefined && first.length > 0
+        ? item.description !== undefined && item.description.length > 0
+          ? `${first} — ${item.description}`
+          : first
+        : (item.description ?? '')
+    return {
+      id: item.id,
+      label: item.title,
+      ...(description.length > 0 ? { description } : {}),
+      ...(status !== undefined ? { status } : {}),
+    }
+  })
+})
+
 function PlanResult(props: {
   plan: ChatPlanResult
   live: boolean
   common: Record<string, string>
 }): JSX.Element {
-  const listed = () => props.plan.items.length
-  // "k of n steps done" is derived from the steps passed in, so it is only true when the
-  // list is the whole plan. When the producer did not say so, the steps carry their own
-  // words and no progress is computed.
-  const whole = () => props.plan.complete === true
-  const claimed = () => props.plan.summary?.total
-  const note = () => {
-    if (whole()) return undefined
-    const counted = claimed() !== undefined ? ` The producer counts ${claimed()} steps.` : ''
-    return props.plan.complete === false
-      ? `The producer marked this plan incomplete: ${listed()} ${listed() === 1 ? 'step is' : 'steps are'} listed, so no progress is computed.${counted}`
-      : `The producer did not say whether this list is complete, so no progress is computed.${counted}`
-  }
-  const meta = () =>
-    [workWord(props.plan.status, props.live), whole() ? undefined : `${listed()} listed`]
-      .filter(Boolean)
-      .join(' · ') || undefined
+  const plan = createMemo(() => props.plan)
+  const live = createMemo(() => props.live)
+  const steps = createMemo(() => planStepsFor(plan(), live()))
   return (
     <Plan
       {...props.common}
-      title={props.plan.title ?? 'Plan'}
-      meta={meta()}
-      steps={props.plan.items.map((item) => {
-        const word = workWord(item.status, props.live)
-        const status = whole() ? STEP_STATUS(item.status, props.live) : undefined
-        const description = [!whole() ? word : undefined, item.description]
-          .filter(Boolean)
-          .join(' — ')
-        return {
-          id: item.id,
-          label: item.title,
-          ...(description.length > 0 ? { description } : {}),
-          ...(status !== undefined ? { status } : {}),
-        }
-      })}
-      description={note()}
+      title={planTitleFor(plan())}
+      meta={planMetaFor(plan(), live())}
+      steps={steps()}
+      description={planNoteFor(plan())}
     />
   )
 }
+
+const taskStepStatusFor = cachedByObjectLive(
+  (item: ChatTaskResult['todos'][number], live: boolean): TaskItemStatus | undefined =>
+    STEP_STATUS(item.status, live) as TaskItemStatus | undefined
+)
 
 function TaskResult(props: {
   task: ChatTaskResult
@@ -472,28 +608,34 @@ function TaskResult(props: {
   common: Record<string, string>
 }): JSX.Element {
   const line = createLineOpen(() => false)
+  const task = createMemo(() => props.task)
+  const live = createMemo(() => props.live)
   return (
     <TraceLine
       open={line.open()}
       onOpenChange={line.set}
       {...props.common}
-      title={props.task.title}
-      description={props.task.description}
-      status={workStatus(props.task.status, props.live)}
-      meta={stoppedWord(props.task.status, props.live)}
+      title={task().title}
+      description={task().description}
+      status={workStatus(task().status, live())}
+      meta={stoppedWord(task().status, live())}
     >
       {() => (
         <>
-          <Show when={props.task.todos.length > 0}>
-            <TaskItemList label={`${props.task.title} items`}>
-              <For each={props.task.todos}>
-                {(item) => (
-                  <TaskItemRow
-                    text={item.title}
-                    description={item.description}
-                    status={STEP_STATUS(item.status, props.live) as TaskItemStatus | undefined}
-                  />
-                )}
+          <Show when={task().todos.length > 0}>
+            <TaskItemList label={`${task().title} items`}>
+              <For each={task().todos}>
+                {(item) => {
+                  const text = item.title
+                  const description = item.description
+                  return (
+                    <TaskItemRow
+                      text={text}
+                      description={description}
+                      status={taskStepStatusFor(item, live())}
+                    />
+                  )
+                }}
               </For>
             </TaskItemList>
           </Show>
@@ -516,15 +658,32 @@ export function ResultLine(props: {
     checkpointEventId: string
   }) => void | Promise<void>
 }): JSX.Element {
-  const result = () => props.entry().result
-  const common = () => ({
-    'data-entry-id': props.entry().id,
-    'data-event-id': props.entry().id,
-    'data-kind': RESULT_KINDS[result().type],
-    'data-result': result().type,
-  })
-  const as = <T extends ChatResult['type']>(type: T) =>
-    result().type === type ? (result() as Extract<ChatResult, { type: T }>) : undefined
+  const entry = createMemo(() => props.entry())
+  const result = createMemo(() => entry().result)
+  const common = createMemo<Record<string, string>>(
+    () => {
+      const current = entry()
+      const value = result()
+      const id = current.id
+      return {
+        'data-entry-id': id,
+        'data-event-id': id,
+        'data-kind': RESULT_KINDS[value.type],
+        'data-result': value.type,
+      }
+    },
+    {
+      equals: (left, right) =>
+        left['data-entry-id'] === right['data-entry-id'] &&
+        left['data-event-id'] === right['data-event-id'] &&
+        left['data-kind'] === right['data-kind'] &&
+        left['data-result'] === right['data-result'],
+    }
+  )
+  const as = <T extends ChatResult['type']>(type: T) => {
+    const value = result()
+    return value.type === type ? (value as Extract<ChatResult, { type: T }>) : undefined
+  }
   return (
     <>
       <Show when={as('terminal')}>
@@ -539,14 +698,14 @@ export function ResultLine(props: {
           // whether it could be returned to.
           <li {...common()}>
             <Checkpoint
-              label={checkpoint().name}
-              time={utcTime(checkpoint().createdAt)}
+              label={checkpointLabelFor(checkpoint())}
+              time={utcTimeFor(checkpoint())}
               {...(checkpoint().restorable && props.onRestoreCheckpoint
                 ? {
                     onRestore: () =>
                       props.onRestoreCheckpoint!({
                         checkpointId: checkpoint().checkpointId,
-                        checkpointEventId: props.entry().id,
+                        checkpointEventId: entry().id,
                       }),
                     consequence: CHECKPOINT_RESTORE_CONSEQUENCE,
                   }
@@ -567,7 +726,7 @@ export function ResultLine(props: {
             <TraceLine
               {...common()}
               title={failure().name ?? 'Failure'}
-              description={failure().message.split('\n')[0]?.slice(0, 120)}
+              description={failureDescriptionFor(failure())}
               status="error"
               open={line.open()}
               onOpenChange={line.set}
