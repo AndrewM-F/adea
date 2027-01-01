@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ApiModelConnectionsResponse } from '@adea-ai/api-client/model-connections'
 
-import {
-  modelCostLatencyHint,
-  rankSelectableModels,
-  type CostLatencyPreference,
-} from '../../src/lead-model-ranking'
+import { modelCostLatencyHint, rankSelectableModels } from '../../src/lead-model-ranking'
 import { projectSelectableModels, type SelectableModel } from '../../src/lead-model-state'
 
 const connectionRef = `mconn_${'a'.repeat(32)}`
@@ -41,52 +37,26 @@ const set = [
 ]
 
 describe('rankSelectableModels', () => {
-  test('cost puts the cheapest first and breaks price ties on latency', () => {
-    expect(ids(rankSelectableModels(set, 'cost'))).toEqual(['small', 'mid', 'fast-pricey', 'big'])
-    expect(ids(rankSelectableModels([m('a', 5, 900), m('b', 5, 100)], 'cost'))).toEqual(['b', 'a'])
+  test('ranks by scaled price times scaled latency', () => {
+    expect(ids(rankSelectableModels(set))).toEqual(['small', 'mid', 'fast-pricey', 'big'])
   })
 
-  test('latency puts the fastest first', () => {
-    expect(ids(rankSelectableModels(set, 'latency'))).toEqual([
-      'fast-pricey',
-      'small',
-      'mid',
-      'big',
-    ])
-  })
-
-  test('balanced ranks scaled price times scaled latency', () => {
-    expect(ids(rankSelectableModels(set, 'balanced'))).toEqual([
-      'small',
-      'mid',
-      'fast-pricey',
-      'big',
-    ])
-  })
-
-  test('quality tier, then the model, break a tie the preference cannot separate', () => {
+  test('quality tier, then the model, break a tie price and speed cannot separate', () => {
     const tied = [m('b', 10, 100, 1), m('a', 10, 100, 1), m('c', 10, 100, 4)]
-    for (const preference of ['cost', 'balanced', 'latency'] as CostLatencyPreference[])
-      expect(ids(rankSelectableModels(tied, preference))).toEqual(['c', 'a', 'b'])
+    expect(ids(rankSelectableModels(tied))).toEqual(['c', 'a', 'b'])
   })
 
   test('a model with no price on record follows the ranked ones in the order listed', () => {
     const mixed = [m('unknown-1'), m('big', 15000, 4000, 3), m('unknown-2'), m('small', 250, 600)]
-    for (const preference of ['cost', 'balanced', 'latency'] as CostLatencyPreference[])
-      expect(ids(rankSelectableModels(mixed, preference))).toEqual([
-        'small',
-        'big',
-        'unknown-1',
-        'unknown-2',
-      ])
+    expect(ids(rankSelectableModels(mixed))).toEqual(['small', 'big', 'unknown-1', 'unknown-2'])
   })
 
   test('does not change its input and handles an empty or unranked list', () => {
     const before = ids(set)
-    rankSelectableModels(set, 'cost')
+    rankSelectableModels(set)
     expect(ids(set)).toEqual(before)
-    expect(rankSelectableModels([], 'balanced')).toEqual([])
-    expect(ids(rankSelectableModels([m('x'), m('y')], 'cost'))).toEqual(['x', 'y'])
+    expect(rankSelectableModels([])).toEqual([])
+    expect(ids(rankSelectableModels([m('x'), m('y')]))).toEqual(['x', 'y'])
   })
 })
 

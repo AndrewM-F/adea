@@ -45,7 +45,6 @@ import {
 import { type JSX } from '@solidjs/web'
 
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
-import { readCostLatencyPreference } from './cost-latency-preference'
 import { canManageGroup, outsideAgentNotice } from './group-audience-model'
 import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
@@ -389,9 +388,7 @@ export function NewConversationSurface(props: {
   const selectableModels = createMemo<readonly SelectableModel[]>((previous) =>
     reconcileSelectableModels(previous, projectSelectableModels(inventoryData()))
   )
-  const models = createMemo(() =>
-    rankSelectableModels(selectableModels(), readCostLatencyPreference())
-  )
+  const models = createMemo(() => rankSelectableModels(selectableModels()))
   // Why the lead has no model (Pi Roam isn't running, no provider yet), with its one-click fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
   const setupFooter = createMemo(

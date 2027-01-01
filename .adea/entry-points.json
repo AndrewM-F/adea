@@ -397,7 +397,6 @@
         "./roam/keep-place": "client",
         "./launch-selection-memory": "client",
         "./lead-child-jobs-state": "client",
-        "./cost-latency-preference": "client",
         "./account-storage": "client",
         "./account-profile": "client",
         "./local-profile": "client",

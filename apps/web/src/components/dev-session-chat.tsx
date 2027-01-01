@@ -60,7 +60,6 @@ import {
   resolveDesktopFirstRun,
   type DesktopFirstRunWorktree,
 } from '../lib/desktop-first-run-chat'
-import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
 import { leadChildCancelMessage } from '@adea-ai/workspace-ui/lead-child-jobs-state'
 import {
   launchSelectionMemory,
@@ -706,7 +705,6 @@ export function DevSessionChat(
       model: chatModel,
       conversation: current,
       workspaceId: props.workspaceId,
-      costLatencyPreference: readCostLatencyPreference,
       effort: () => untrack(launchSelection).effort,
       loadFacts: () => loadLaunchFacts(current),
       onLaunched: (launched) => props.onLaunched?.(launched),

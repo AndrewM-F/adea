@@ -386,25 +386,13 @@ test('a Control Plane refusal is final: this machine does not override it', asyn
   )
 })
 
-test('the launch asks with the preference chosen when it was requested, Balanced by default', async () => {
+test('the launch asks for the same Balanced order the model pickers show', async () => {
   const sent: Record<string, unknown>[] = []
-  let preference: 'cost' | 'balanced' | 'latency' = 'cost'
-  const decision = decide({
-    client: recorder(sent),
-    costLatencyPreference: () => preference,
-  })
-  const first = decision.decisionRequest({ mode: 'auto', objective: 'one', explicitPins: {} })
-  expect((first as Record<string, unknown>).costLatencyPreference).toBe('cost')
-  // Changing the preference afterwards does not change a launch already asked for.
-  preference = 'latency'
-  await decision.decisionConsumer.client.resolve(first).catch(() => {})
-  expect((sent[0]!.parameters as Record<string, unknown>).costLatencyPreference).toBe('cost')
-  const second = decision.decisionRequest({ mode: 'auto', objective: 'two', explicitPins: {} })
-  await decision.decisionConsumer.client.resolve(second).catch(() => {})
-  expect((sent[1]!.parameters as Record<string, unknown>).costLatencyPreference).toBe('latency')
-  const plain = decide({ client: recorder(sent) })
-  const bare = plain.decisionRequest({ mode: 'auto', objective: 'three', explicitPins: {} })
-  expect((bare as Record<string, unknown>).costLatencyPreference).toBe('balanced')
+  const decision = decide({ client: recorder(sent) })
+  const request = decision.decisionRequest({ mode: 'auto', objective: 'one', explicitPins: {} })
+  expect(request.costLatencyPreference).toBe('balanced')
+  await decision.decisionConsumer.client.resolve(request).catch(() => {})
+  expect((sent[0]!.parameters as Record<string, unknown>).costLatencyPreference).toBe('balanced')
 })
 
 const resolved = (request: { requestId: string }, harnessId: string, model: unknown) =>
