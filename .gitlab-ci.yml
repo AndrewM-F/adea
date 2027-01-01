@@ -237,6 +237,38 @@ unit:
     max: 1
     when: [runner_system_failure]
 
+# The coverage run on every ready merge request, as test-suite's adea:unit-coverage runs it each night:
+# the auth, db, infra and script suites, with bunfig.toml's per-file coverage limits. New code with
+# too few tests stops here, before it merges, instead of stopping the night's release. Everything
+# else in the unit lane stays nightly. Qualification, scheduled and manual runs leave it out.
+unit-coverage:
+  extends: .adea-linux
+  stage: test
+  needs: []
+  timeout: 20m
+  cache: *adea-vp-task-cache
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train" && ($CI_MERGE_REQUEST_EVENT_TYPE != "detached" || $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID || $CI_MERGE_REQUEST_PROJECT_ID != $CI_PROJECT_ID || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME != $CI_DEFAULT_BRANCH || $CI_MERGE_REQUEST_DRAFT == "true")
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    # The same values as adea:unit-coverage in test-suite, so both runs measure the same thing.
+    ADEA_UNIT_PART: coverage
+    ADEA_TEST_TIMEOUT_MS: '30000'
+    ADEA_TEST_CONCURRENCY: '2'
+    ADEA_TMPFS_TMPDIR: '1'
+    ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
+  script:
+    - bun install --frozen-lockfile
+    - mkdir -p "$ADEA_JUNIT_DIR"
+    - bun run test:unit:qualification
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: junit-reports/*.xml
+
 # Bundled pins (Herdr Core, the Pi host) move only through bump MRs that rewrite their checksums
 # too. When a pin changes, every target is downloaded again and its checksum compared with the pin
 # and with upstream's own (Herdr's release feed): a version whose checksums disagree fails here.

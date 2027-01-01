@@ -297,8 +297,12 @@ user-visible change" box instead.
 ## Tests
 
 Adea's tests live in [adea-ai/misc/test-suite](https://gitlab.com/adea-ai/misc/test-suite), and this
-repository's merge request pipelines run no test suites: the nightly test-suite run does.
+repository's merge request pipelines run one of its suites: `unit-coverage`, the coverage run
+(`bun run test:coverage`) with the per-file limits in `bunfig.toml`. The nightly test-suite run runs
+them all.
 
+- If `unit-coverage` fails on a file under the limit, add tests for that file here, in the same
+  merge request. Never lower the limit or add the file to `coveragePathIgnorePatterns`.
 - Before writing, moving or fixing a test, read test-suite's `AGENTS.md` and its `adea-testing`
   skill (`.agents/skills/adea-testing/SKILL.md`). It decides where a test goes and how to write it.
 - End-to-end, integration, smoke, browser, packed, release and script tests go in test-suite under
