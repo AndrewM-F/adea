@@ -373,30 +373,6 @@ test('a current shell is asked by the new command, and its renamed answer is rea
   expect(commands).toEqual(['automations:list'])
 })
 
-test('an older shell is asked by the old command after refusing the new one', async () => {
-  const commands: string[] = []
-  ;(globalThis as { window?: unknown }).window = {
-    __adeaDesktop: {
-      invoke: async (cmd: string, args?: Record<string, unknown>) => {
-        commands.push(`${cmd}:${String(args?.operation)}:${JSON.stringify(args?.input ?? {})}`)
-        // A shell from before adea#445 knows only `user_workflows`.
-        if (cmd !== 'user_workflows') throw new Error(`unknown command: ${cmd}`)
-        if (args?.operation === 'list') return { workflows: [stored] }
-        return { workflow: stored }
-      },
-      listen: async () => () => undefined,
-    },
-  }
-  const [automation] = await desktopAutomationsService.list('w')
-  expect(automation!.automationId).toBe(stored.workflowId)
-  await desktopAutomationsService.approve('w', stored.workflowId, 2, 'unattended')
-  expect(commands).toEqual([
-    'automations:list:{}',
-    'user_workflows:list:{}',
-    `user_workflows:approve:{"workflowId":"${stored.workflowId}","version":2,"grant":"unattended"}`,
-  ])
-})
-
 test('a delete names the automation and the version shown (adea#529)', async () => {
   const asked: unknown[] = []
   ;(globalThis as { window?: unknown }).window = {

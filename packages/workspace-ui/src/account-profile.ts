@@ -1,14 +1,7 @@
 import type { AgentHqApiClient, ApiAccountProfile } from '@adea-ai/api-client'
 import { createSignal } from 'solid-js'
 
-import {
-  clearLegacyLocalProfile,
-  isProfilePhoto,
-  normalizeProfileName,
-  profilePhotoBlob,
-  type LocalProfile,
-  takeLegacyLocalProfile,
-} from './local-profile'
+import { isProfilePhoto, normalizeProfileName, profilePhotoBlob } from './local-profile'
 
 /**
  * The signed-in account's profile photo and name (Settings › Account). They belong to the account:
@@ -22,9 +15,6 @@ export type AccountProfileClient = Pick<
 >
 
 export type AccountProfileBinding = Readonly<{ principalId: string; client: AccountProfileClient }>
-
-/** Offered once after sign-in when this device kept a photo or name and the account has neither. */
-export type LegacyProfileOffer = (legacy: LocalProfile, move: () => Promise<boolean>) => void
 
 type State = Readonly<{
   binding: AccountProfileBinding | null
@@ -85,13 +75,9 @@ function apply(binding: AccountProfileBinding, token: number, profile: ApiAccoun
 
 /**
  * Binds the profile to the signed-in account, or (`null`) to no one. A new account reads its
- * profile; signing out forgets it at once, and deletes any copy an earlier version kept on this
- * device. Binding the same account again does nothing.
+ * profile; signing out forgets it at once. Binding the same account again does nothing.
  */
-export function bindAccountProfile(
-  next: AccountProfileBinding | null,
-  offer?: LegacyProfileOffer
-): Promise<void> {
+export function bindAccountProfile(next: AccountProfileBinding | null): Promise<void> {
   const previous = state().binding
   if (
     next &&
@@ -103,39 +89,13 @@ export function bindAccountProfile(
   const token = ++generation
   if (!next) {
     setState(signedOut)
-    if (previous) clearLegacyLocalProfile()
     return Promise.resolve()
   }
   // The same account through a new client (another workspace) keeps showing its photo meanwhile.
   const kept = previous?.principalId === next.principalId ? state() : signedOut
   setState({ ...kept, binding: next, read: false })
   return next.client.getAccountProfile().then(
-    ({ profile }) => {
-      if (!current(next, token)) return
-      apply(next, token, profile)
-      const legacy = takeLegacyLocalProfile()
-      const accountEmpty = !profile.name && !profile.photo
-      if (!accountEmpty || (!legacy.name && !legacy.photo) || !offer) return
-      offer(legacy, async () => {
-        // Moved into whichever client the same account is bound through now: a workspace switch
-        // rebinds it, and the offer stays good. Another account, or none, gets nothing.
-        const binding = state().binding
-        if (binding?.principalId !== next.principalId) return false
-        const now = generation
-        try {
-          if (legacy.photo) await uploadPhoto(binding, now, legacy.photo)
-          if (legacy.name)
-            apply(
-              binding,
-              now,
-              (await binding.client.updateAccountProfile({ name: legacy.name })).profile
-            )
-          return true
-        } catch {
-          return false
-        }
-      })
-    },
+    ({ profile }) => apply(next, token, profile),
     // Unreachable account service: the default icon, nothing cached.
     () => undefined
   )

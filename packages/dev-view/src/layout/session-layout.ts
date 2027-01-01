@@ -12,23 +12,16 @@ export type DevSessionLayout = 'vertical' | 'horizontal'
 export const DEFAULT_DEV_SESSION_LAYOUT: DevSessionLayout = 'horizontal'
 
 export const DEV_SESSION_LAYOUT_STORAGE_KEY = 'adea.dev-sessions.layout.v1'
-/** The earlier Tabs switch; on meant tabs above the panes, which is now the horizontal layout. */
-const LEGACY_TABS_KEY = 'adea.dev-tabs.enabled.v1'
 
-type LayoutStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+type LayoutStorage = Pick<Storage, 'getItem'>
 
-/** Reads the saved layout, carrying the old Tabs switch over once. */
+/** Reads the saved layout. */
 export function readDevSessionLayout(
   storage: LayoutStorage | undefined = browserStorage()
 ): DevSessionLayout {
   try {
     const saved = storage?.getItem(DEV_SESSION_LAYOUT_STORAGE_KEY)
     if (saved === 'vertical' || saved === 'horizontal') return saved
-    if (storage?.getItem(LEGACY_TABS_KEY) === 'true') {
-      storage.setItem(DEV_SESSION_LAYOUT_STORAGE_KEY, 'horizontal')
-      storage.removeItem(LEGACY_TABS_KEY)
-      return 'horizontal'
-    }
   } catch {
     // Blocked storage reads as the default.
   }
@@ -75,11 +68,9 @@ export function setDevSessionLayout(next: DevSessionLayout): void {
   listen()
   setLayout(next)
   try {
-    const storage = browserStorage()
     // Both choices are stored: an absent key reads as the default, so removing it for the
     // non-default choice would silently undo the person's pick on the next load.
-    storage?.setItem(DEV_SESSION_LAYOUT_STORAGE_KEY, next)
-    storage?.removeItem(LEGACY_TABS_KEY)
+    browserStorage()?.setItem(DEV_SESSION_LAYOUT_STORAGE_KEY, next)
   } catch {
     // The choice still applies for this page load.
   }

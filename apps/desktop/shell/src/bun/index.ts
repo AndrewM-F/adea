@@ -80,7 +80,6 @@ import {
 } from '../auth-callback'
 import { ADEA_REPOSITORY, createCommandSurface, type BridgeResult } from '../commands'
 import { createDesktopUpdater, createUpdater } from '@adea-ai/app-framework/desktop-updater'
-import { migrateRetiredUpdateChannel } from '../update-channel-migration'
 import { settleUpdateLaunch } from '../update-launch'
 import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
 import desktopPackage from '../../../package.json'
@@ -1232,8 +1231,6 @@ function installedChangelog(entryDirectory: string): string {
   }
 }
 
-// A choice of the retired dev channel moves to Daily before the updater reads it.
-if (agentOwner !== 'roam') migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-state'))
 const releasesUrl = 'https://github.com/AndrewM-F/adea/releases'
 // An updater that cannot start must not stop the shell: it reports updates as
 // unavailable for this run instead.

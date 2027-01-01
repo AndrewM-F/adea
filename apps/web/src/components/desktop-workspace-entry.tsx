@@ -77,7 +77,6 @@ import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
 import { createDesktopVoice } from '../lib/desktop-voice'
 import { createVoiceDictation } from '@adea-ai/workspace-ui/voice-dictation'
-import { migrateLegacyDictationPreferences } from '../lib/app-voice'
 import { followOtherWindowSettings } from '../lib/other-window-settings'
 import {
   desktopAppIconService,
@@ -1417,7 +1416,6 @@ function DesktopWorkspace(props: {
   // Dictation and read aloud over the shell's voice services. The controls ask the shell what can
   // run here and stay disabled, with the reason, when nothing can.
   const voice = createDesktopVoice()
-  onSettled(() => void migrateLegacyDictationPreferences(voice, desktopSettingsProvider))
   onSettled(() => followOtherWindowSettings(voice))
   // Installed apps load from this machine's app store (no network); each verifies before it's served.
   // Shift held while ADEA opens turns safe mode on for this start, before or after they load.

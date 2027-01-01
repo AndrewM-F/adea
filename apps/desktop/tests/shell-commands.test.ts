@@ -181,20 +181,14 @@ describe('desktop shell command surface', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const bare = createCommandSurface(dataDir)
-      for (const [command, unsupported] of [
-        ['automations', 'automations_unsupported'],
-        // The pre-rename command (adea#445) answers with the code older windows know.
-        ['user_workflows', 'user_workflows_unsupported'],
-      ] as const) {
-        expect(await bare(command, { workspaceId: 'w', operation: 'available' })).toEqual({
-          ok: true,
-          value: { available: false },
-        })
-        expect(await bare(command, { workspaceId: 'w', operation: 'list' })).toEqual({
-          ok: false,
-          error: unsupported,
-        })
-      }
+      expect(await bare('automations', { workspaceId: 'w', operation: 'available' })).toEqual({
+        ok: true,
+        value: { available: false },
+      })
+      expect(await bare('automations', { workspaceId: 'w', operation: 'list' })).toEqual({
+        ok: false,
+        error: 'automations_unsupported',
+      })
       const asked: unknown[] = []
       const wired = createCommandSurface(dataDir, {
         automations: {
@@ -207,26 +201,20 @@ describe('desktop shell command surface', () => {
           },
         },
       })
-      for (const command of ['automations', 'user_workflows']) {
-        expect(
-          await wired(command, { workspaceId: 'w', operation: 'list', input: { a: 1 } })
-        ).toEqual({ ok: true, value: { workflows: [] } })
-        expect(await wired(command, { workspaceId: 'w', operation: 'cancel' })).toEqual({
-          ok: false,
-          error: 'USER_WORKFLOW_RUN_SETTLED',
-        })
-        expect(await wired(command, { workspaceId: 'w', operation: 'available' })).toEqual({
-          ok: true,
-          value: { available: false },
-        })
-      }
+      expect(
+        await wired('automations', { workspaceId: 'w', operation: 'list', input: { a: 1 } })
+      ).toEqual({ ok: true, value: { workflows: [] } })
+      expect(await wired('automations', { workspaceId: 'w', operation: 'cancel' })).toEqual({
+        ok: false,
+        error: 'USER_WORKFLOW_RUN_SETTLED',
+      })
+      expect(await wired('automations', { workspaceId: 'w', operation: 'available' })).toEqual({
+        ok: true,
+        value: { available: false },
+      })
       expect(await wired('automations', { workspaceId: 'w', operation: 'runs' })).toEqual({
         ok: false,
         error: 'automations_outdated',
-      })
-      expect(await wired('user_workflows', { workspaceId: 'w', operation: 'runs' })).toEqual({
-        ok: false,
-        error: 'user_workflows_outdated',
       })
       expect(asked[0]).toEqual(['w', 'list', { a: 1 }])
     } finally {

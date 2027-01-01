@@ -34,6 +34,7 @@ import {
 import { readJsonRequest } from './bounded-request-body'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
+import { isRecord } from './is-record'
 
 type Params = Readonly<{ workspaceId: string; agentId: string }>
 
@@ -42,8 +43,6 @@ const BODY_LIMIT = 64 * 1024
 /** A turn files at most this many proposals at once (the machine records at most 5 per turn). */
 const PROPOSALS_PER_REQUEST = 5
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const exactKeys = (value: Record<string, unknown>, required: string[], optional: string[] = []) =>
   required.every((key) => key in value) &&
   Object.keys(value).every((key) => required.includes(key) || optional.includes(key))
@@ -54,7 +53,7 @@ const revisionOf = (value: unknown) =>
 function sealedEntry(
   value: unknown
 ): { id: string; textSealed: SealedAgentMemoryText } | undefined {
-  if (!record(value) || !exactKeys(value, ['id', 'textSealed'])) return undefined
+  if (!isRecord(value) || !exactKeys(value, ['id', 'textSealed'])) return undefined
   if (typeof value.id !== 'string' || !UUID.test(value.id)) return undefined
   const textSealed = parseSealedAgentMemoryText(value.textSealed, value.id)
   return textSealed ? { id: value.id.toLowerCase(), textSealed } : undefined
@@ -70,7 +69,7 @@ type AgentMemorySaveRequest =
 
 /** A fact the person typed (`{ id, textSealed }`), or a turn's proposals for their review. */
 export function parseAgentMemorySave(value: unknown): AgentMemorySaveRequest | undefined {
-  if (!record(value)) return undefined
+  if (!isRecord(value)) return undefined
   if ('proposals' in value) {
     if (!exactKeys(value, ['intentId', 'proposals'])) return undefined
     if (typeof value.intentId !== 'string' || !UUID.test(value.intentId)) return undefined
@@ -82,7 +81,7 @@ export function parseAgentMemorySave(value: unknown): AgentMemorySaveRequest | u
       return undefined
     const proposals: { key: string; id: string; textSealed: SealedAgentMemoryText }[] = []
     for (const proposal of value.proposals) {
-      if (!record(proposal) || !exactKeys(proposal, ['key', 'id', 'textSealed'])) return undefined
+      if (!isRecord(proposal) || !exactKeys(proposal, ['key', 'id', 'textSealed'])) return undefined
       if (
         typeof proposal.key !== 'string' ||
         !/^[\x21-\x7e]{1,128}$/.test(proposal.key) ||
@@ -108,7 +107,7 @@ export function parseAgentMemoryReview(
   value: unknown,
   entryId: string
 ): AgentMemoryReviewRequest | undefined {
-  if (!record(value)) return undefined
+  if (!isRecord(value)) return undefined
   const expectedRevision = revisionOf(value.expectedRevision)
   if (expectedRevision === undefined) return undefined
   if (value.decision === 'reject')
@@ -130,7 +129,7 @@ export function parseAgentMemoryEdit(
   value: unknown,
   entryId: string
 ): Readonly<{ textSealed: SealedAgentMemoryText; expectedRevision: number }> | undefined {
-  if (!record(value) || !exactKeys(value, ['textSealed', 'expectedRevision'])) return undefined
+  if (!isRecord(value) || !exactKeys(value, ['textSealed', 'expectedRevision'])) return undefined
   const expectedRevision = revisionOf(value.expectedRevision)
   const textSealed = parseSealedAgentMemoryText(value.textSealed, entryId)
   return expectedRevision !== undefined && textSealed ? { textSealed, expectedRevision } : undefined
@@ -295,7 +294,7 @@ export const agentMemoryResetProgram = (request: Request, params: Params) =>
   memoryProgram(request, params, () =>
     Effect.gen(function* () {
       yield* body(request, (value) =>
-        record(value) && exactKeys(value, ['scope']) && value.scope === 'agent' ? true : undefined
+        isRecord(value) && exactKeys(value, ['scope']) && value.scope === 'agent' ? true : undefined
       )
       return ((database, scope) => resetAgentMemory(database, scope)) satisfies Operation
     })

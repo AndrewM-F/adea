@@ -1,7 +1,5 @@
 // The profile photo and name belong to the signed-in account (Settings › Account): read from it
-// and saved to it, shown only while signed in, and forgotten on sign-out. A copy an earlier version
-// kept on this device is never shown; it is offered to an empty account once on sign-in, then
-// deleted. The DOM is registered before the components load because Solid's browser build decides
+// and saved to it, shown only while signed in, and forgotten on sign-out. The DOM is registered before the components load because Solid's browser build decides
 // what it is when it is imported.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -10,14 +8,8 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
-const {
-  centerSquare,
-  LOCAL_PROFILE_STORAGE_KEY,
-  normalizeLocalProfile,
-  profilePhotoBlob,
-  readLocalProfile,
-  takeLegacyLocalProfile,
-} = await import('../../src/local-profile')
+const { centerSquare, isProfilePhoto, normalizeProfileName, profilePhotoBlob } =
+  await import('../../src/local-profile')
 const {
   accountEmail,
   accountPhoto,
@@ -90,36 +82,18 @@ function account(
   return { client, calls, profile }
 }
 
-const memory = (initial?: string) => {
-  const items = new Map<string, string>()
-  if (initial !== undefined) items.set(LOCAL_PROFILE_STORAGE_KEY, initial)
-  return {
-    items,
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-    removeItem: (key: string) => void items.delete(key),
-  }
-}
-
-describe('device copy from earlier versions', () => {
-  test('is read normalized, then taken: read once and deleted', () => {
-    const storage = memory(JSON.stringify({ name: '  Andrew   M ', photo: PHOTO }))
-    expect(readLocalProfile(storage)).toEqual({ name: 'Andrew M', photo: PHOTO })
-    expect(takeLegacyLocalProfile(storage)).toEqual({ name: 'Andrew M', photo: PHOTO })
-    expect(storage.items.has(LOCAL_PROFILE_STORAGE_KEY)).toBe(false)
-    expect(takeLegacyLocalProfile(storage)).toEqual({ name: '', photo: '' })
-  })
-
-  test('drops a photo that is not a small inline png, jpeg or webp, and caps the name', () => {
+describe('profile photo and name helpers', () => {
+  test('refuses a photo that is not a small inline png, jpeg or webp, and caps the name', () => {
     for (const photo of [
       'https://example.com/me.png',
       'data:image/svg+xml;base64,PHN2Zz4=',
       'javascript:alert(1)',
       `data:image/png;base64,${'A'.repeat(350_001)}`,
     ])
-      expect(normalizeLocalProfile({ photo }).photo).toBe('')
-    expect(normalizeLocalProfile({ name: 'x'.repeat(80) }).name).toHaveLength(40)
-    expect(readLocalProfile(memory('not json'))).toEqual({ name: '', photo: '' })
+      expect(isProfilePhoto(photo)).toBe(false)
+    expect(isProfilePhoto(PHOTO)).toBe(true)
+    expect(normalizeProfileName('x'.repeat(80))).toHaveLength(40)
+    expect(normalizeProfileName('  Andrew   M ')).toBe('Andrew M')
   })
 
   test('crops the centered square of a wide or tall image', () => {
@@ -135,33 +109,27 @@ describe('device copy from earlier versions', () => {
 })
 
 describe('account profile', () => {
-  test('signed in shows the account photo; never the device copy; signed out shows none', async () => {
-    localStorage.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify({ name: 'dev', photo: OTHER }))
-    // Signed out: the device copy is not shown, and stays for the sign-in offer.
+  test('signed in shows the account photo; signed out shows none', async () => {
     await bindAccountProfile(null)
     expect(accountPhoto()).toBeUndefined()
     expect(accountProfileAvailable()).toBe(false)
-    expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).not.toBeNull()
 
     const { client } = account({ name: 'Octy', photo: PHOTO })
     await bindAccountProfile({ principalId: 'user-1', client })
     expect(accountPhoto()).toBe(PHOTO)
     expect(accountProfileName()).toBe('Octy')
-    // The account already has a profile: the device copy is deleted without an offer.
-    expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
+    expect(localStorage.length).toBe(0)
   })
 
-  test('sign-out forgets the photo and name at once and deletes the device copy', async () => {
+  test('sign-out forgets the photo and name at once', async () => {
     const { client } = account({ name: 'Octy', photo: PHOTO })
     await bindAccountProfile({ principalId: 'user-1', client })
     expect(accountPhoto()).toBe(PHOTO)
-    // An earlier version's copy written meanwhile (another window of an old build).
-    localStorage.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify({ name: 'x', photo: PHOTO }))
     await bindAccountProfile(null)
     expect(accountPhoto()).toBeUndefined()
     expect(accountProfileName()).toBe('')
     expect(accountProfileAvailable()).toBe(false)
-    expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
+    expect(localStorage.length).toBe(0)
   })
 
   test('a late answer for an account that signed out is dropped', async () => {
@@ -196,28 +164,6 @@ describe('account profile', () => {
     await bindAccountProfile({ principalId: 'user-1', client: account({}, { fail: true }).client })
     expect(accountPhoto()).toBeUndefined()
     expect(accountProfileAvailable()).toBe(true)
-  })
-
-  test('a device copy is offered once to an empty account and moves on request', async () => {
-    localStorage.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify({ name: 'dev', photo: PHOTO }))
-    const { client, calls } = account()
-    const offers: Array<() => Promise<boolean>> = []
-    await bindAccountProfile({ principalId: 'user-1', client }, (legacy, move) => {
-      expect(legacy).toEqual({ name: 'dev', photo: PHOTO })
-      offers.push(move)
-    })
-    expect(offers).toHaveLength(1)
-    // Deleted when offered, so it is never offered again, moved or not.
-    expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
-    expect(accountPhoto()).toBeUndefined()
-    expect(await offers[0]!()).toBe(true)
-    expect(calls).toEqual(['get', 'upload image/webp', 'update {"name":"dev"}'])
-    expect(accountPhoto()).toBe(OTHER)
-    expect(accountProfileName()).toBe('dev')
-
-    await bindAccountProfile(null)
-    await bindAccountProfile({ principalId: 'user-1', client }, () => offers.push(async () => true))
-    expect(offers).toHaveLength(1)
   })
 })
 
@@ -271,7 +217,7 @@ describe('ProfileSettings', () => {
     expect(accountPhoto()).toBeUndefined()
     expect(button(host, 'Upload')).toBeDefined()
     expect(calls).toEqual(['get', 'upload image/webp', 'update {"photo":null}'])
-    expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
+    expect(localStorage.length).toBe(0)
   })
 
   test('says so when the image cannot be read and keeps the account photo', async () => {
@@ -349,7 +295,7 @@ describe('ProfileSettings', () => {
     flush()
     expect(accountProfileName()).toBe('octy')
     expect(profile.name).toBe('octy')
-    expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
+    expect(localStorage.length).toBe(0)
   })
 
   test('a name that could not be saved stays in the field to try again', async () => {
@@ -399,13 +345,5 @@ describe('ProfileSettings', () => {
     expect(accountProfileName()).toBe('Sam Carter')
     expect(input.value).toBe('Sam Carter')
     expect(calls).toEqual(['get', 'update {"name":"Sam"}', 'update {"name":null}'])
-  })
-
-  test('a sign-up name does not stop the offer to move what this device kept', async () => {
-    localStorage.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify({ name: 'dev', photo: PHOTO }))
-    const { client } = account({}, { signUpName: 'Sam Carter' })
-    let offers = 0
-    await bindAccountProfile({ principalId: 'user-1', client }, () => offers++)
-    expect(offers).toBe(1)
   })
 })

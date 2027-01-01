@@ -156,10 +156,9 @@ import {
   type TurnPromptGroup,
   type TurnPromptMessage,
 } from './turn-prompt'
+import { isRecord } from '../is-record'
 
 type Json = Record<string, unknown>
-const isRecord = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export type LocalAgentRequest = Readonly<{
   method: string

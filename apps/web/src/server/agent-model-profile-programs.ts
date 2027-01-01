@@ -35,20 +35,18 @@ import {
 } from './effect/workspace-route'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
+import { isRecord } from './is-record'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const BODY_LIMIT = 4096
 const REF = /^[\x21-\x7e]{1,200}$/
-
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** A profile as the person typed it: a name, a model on the machine, and an optional effort. */
 export function parseAgentModelProfileInput(
   value: unknown,
   extraKeys: readonly string[] = []
 ): AgentModelProfileInput | undefined {
-  if (!record(value)) return undefined
+  if (!isRecord(value)) return undefined
   const allowed = ['name', 'connectionRef', 'providerModel', 'thinkingLevel', ...extraKeys]
   if (Object.keys(value).some((key) => !allowed.includes(key))) return undefined
   const name = typeof value.name === 'string' ? value.name.trim() : ''
@@ -74,7 +72,7 @@ export function parseAgentModelProfileUpdate(
   value: unknown
 ): (AgentModelProfileInput & { expectedRevision: number }) | undefined {
   const input = parseAgentModelProfileInput(value, ['expectedRevision'])
-  if (!input || !record(value)) return undefined
+  if (!input || !isRecord(value)) return undefined
   const expected = value.expectedRevision
   return typeof expected === 'number' && Number.isSafeInteger(expected) && expected >= 1
     ? { ...input, expectedRevision: expected }
@@ -83,7 +81,7 @@ export function parseAgentModelProfileUpdate(
 
 /** `{ modelProfileId }`: a profile of this workspace, or null for the workspace default. */
 export function parseAgentModelProfilePick(value: unknown): string | null | undefined {
-  if (!record(value) || Object.keys(value).join() !== 'modelProfileId') return undefined
+  if (!isRecord(value) || Object.keys(value).join() !== 'modelProfileId') return undefined
   if (value.modelProfileId === null) return null
   return typeof value.modelProfileId === 'string' && UUID.test(value.modelProfileId)
     ? value.modelProfileId.toLowerCase()

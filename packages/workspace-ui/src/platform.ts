@@ -229,12 +229,6 @@ export type WorkspacePreferences = Readonly<{
    */
   appIcon: AppIconVariant
   /**
-   * @deprecated Migration only. The dictation language moved to the per-device Voice settings
-   * (`stt.locale`); the app folds a stored value in once at startup and never reads it again. Kept
-   * so stored preferences written by older builds still round-trip.
-   */
-  dictationLocale: string
-  /**
    * Native desktop notifications, one switch per event: a turn finished, a session needs approval,
    * a session needs input, a run failed. `notificationSound` lets them play the system sound.
    */
@@ -331,7 +325,6 @@ export type CapabilityProvider = Readonly<{
 
 export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   appIcon: 'white',
-  dictationLocale: '',
   ...defaultNotificationPreferences,
   windowOpacity: 'system',
   windowTransparency: null,

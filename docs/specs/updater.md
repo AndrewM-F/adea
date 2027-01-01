@@ -44,10 +44,8 @@ validates and persists it.
 | Stable (default) | stable          | the promoted daily                   | `stable-<platform>.json` |
 | Pre-release      | daily           | `v<version>` Release Please releases | `daily-<platform>.json`  |
 
-There are no dev releases. An installation that chose the retired Dev channel
-moves to Pre-release (Daily) at startup (`update-channel-migration.ts` rewrites
-`update-channel.json` before the updater reads it), and a stored `dev` choice in
-the CLI config reads as `daily`.
+There are no dev releases. A stored `dev` choice in the CLI config reads as
+`daily`.
 
 `<platform>` is `macos-arm64`, `windows-x64` or `linux-x64`; any other host
 reports updates as `unavailable`. Releases are published to the release feed

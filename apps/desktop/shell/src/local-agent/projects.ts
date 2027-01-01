@@ -6,6 +6,7 @@ import { isWorkspaceAccent, type ProjectSummary } from '../../../../../packages/
 import type { DesktopIdentityAuthority } from '../dev-runtime/channel/identity'
 import type { LocalAgentResponse } from './service'
 import type { LocalAgentStore } from './store'
+import { isRecord } from '../is-record'
 
 /** Admission returns a synchronous fence: no await may separate it from a store operation. */
 export type LocalProjectAuthorization = (workspaceId: string) => Promise<() => void>
@@ -38,8 +39,6 @@ const response = (status: number, body: unknown): LocalAgentResponse => ({
   body,
 })
 const invalid = () => response(400, { code: 'invalid_request' })
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown) =>
   typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 80
     ? value.trim()
@@ -97,7 +96,7 @@ export async function localProjectRequest(input: {
           .filter((p) => input.includeArchived || p.lifecycleState === 'active')
       )
     if (segments.length === 0 && method === 'POST') {
-      if (!isObject(body)) return invalid()
+      if (!isRecord(body)) return invalid()
       const name = text(body.name),
         iconKey = text(body.iconKey)
       if (
@@ -144,7 +143,7 @@ export async function localProjectRequest(input: {
     const current = record.summary
     if (segments.length === 1 && method === 'GET') return response(200, { project: current })
     if (segments.length === 1 && method === 'PATCH') {
-      if (!isObject(body)) return invalid()
+      if (!isRecord(body)) return invalid()
       const patch: Partial<Pick<ProjectSummary, 'name' | 'iconKey' | 'accent' | 'sourceKind'>> = {}
       for (const field of ['name', 'iconKey'] as const) {
         if (!(field in body)) continue
@@ -176,7 +175,7 @@ export async function localProjectRequest(input: {
       return response(200, { archived: true })
     }
     if (action === 'restore' && method === 'POST') {
-      if (!isObject(body) || body.confirmed !== true || !Number.isInteger(body.expectedVersion))
+      if (!isRecord(body) || body.confirmed !== true || !Number.isInteger(body.expectedVersion))
         return invalid()
       if (body.expectedVersion !== current.version || current.lifecycleState !== 'archived')
         return response(409, { code: 'version_conflict' })

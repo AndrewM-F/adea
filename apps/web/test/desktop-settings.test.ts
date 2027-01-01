@@ -279,7 +279,6 @@ describe('desktop workspace preferences boundary', () => {
     const provider = createDesktopSettingsProvider(
       shell({
         appIcon: 'violet',
-        dictationLocale: ' es-PR ',
         notifyApprovals: false,
         notifyFinished: 'yes',
         privateNotificationPreviews: true,
@@ -289,7 +288,6 @@ describe('desktop workspace preferences boundary', () => {
     )
     expect(await provider.load()).toEqual({
       appIcon: 'violet',
-      dictationLocale: 'es-PR',
       notifyFinished: true,
       notifyApprovals: false,
       notifyInput: true,
@@ -319,11 +317,11 @@ describe('desktop workspace preferences boundary', () => {
     const stale = await provider.load()
     const first = provider.updateWindowOpacity('glassy')
     const second = provider.updateWindowOpacity('opaque')
-    const settings = provider.save({ ...stale, dictationLocale: ' es-PR ', notifyErrors: false })
+    const settings = provider.save({ ...stale, appIcon: 'violet', notifyErrors: false })
     await Promise.all([first, second, settings])
     expect(service.value()).toMatchObject({
       windowOpacity: 'opaque',
-      dictationLocale: 'es-PR',
+      appIcon: 'violet',
       notifyErrors: false,
     })
   })

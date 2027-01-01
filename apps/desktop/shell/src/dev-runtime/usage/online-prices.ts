@@ -12,6 +12,7 @@ import type {
   UsageReportRow,
   UsageTokenCounts,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { isRecord } from '../../is-record'
 
 const MODELS_DEV_URL = 'https://models.dev/api.json'
 const CATALOG_MAX_AGE_MS = 24 * 60 * 60_000
@@ -30,9 +31,6 @@ type ModelPrice = Readonly<{
 
 export type PriceLookup = (model: string) => ModelPrice | undefined
 
-type Json = Record<string, unknown>
-const isObject = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const rate = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 
@@ -79,14 +77,14 @@ const MAKERS = [
 export function catalogPrices(catalog: unknown): PriceLookup {
   const prices = new Map<string, ModelPrice>()
   const fromMaker = new Set<string>()
-  if (isObject(catalog))
+  if (isRecord(catalog))
     for (const [providerId, provider] of [
       ...MAKERS.map((id) => [id, catalog[id]] as const),
       ...Object.entries(catalog),
     ]) {
-      if (!isObject(provider) || !isObject(provider.models)) continue
+      if (!isRecord(provider) || !isRecord(provider.models)) continue
       for (const [id, model] of Object.entries(provider.models)) {
-        if (!isObject(model) || !isObject(model.cost)) continue
+        if (!isRecord(model) || !isRecord(model.cost)) continue
         const input = rate(model.cost.input)
         const output = rate(model.cost.output)
         if (input === undefined || output === undefined || input + output === 0) continue

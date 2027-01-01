@@ -26,11 +26,6 @@ export type WorkspaceSearch = {
   /** Development-only ChatView visual fixture selector (#536 evidence lane). */
   chatE2e?: string
   chatState?: string
-  /**
-   * Legacy account-directory links. The frame normalizes these into the
-   * existing Chat Agents or Conversations surface, then removes the key.
-   */
-  directory?: 'agents' | 'inbox'
   /** Dev View deep links: deterministic project/session selection. */
   devProject?: string
   devSession?: string

@@ -18,6 +18,7 @@ import type { DiscoveryEnv } from './probe'
 import type { HarnessModelSource } from './families'
 import type { HarnessCandidate } from './types'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { isRecord } from '../../is-record'
 
 const LISTING_TIMEOUT_MS = 15_000
 // Codex's catalog carries each model's instructions and runs near 750 KB.
@@ -176,34 +177,32 @@ export function parseModelLines(text: string): ListedModel[] {
 }
 
 type Json = Record<string, unknown>
-const isObject = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
  * The models an ACP `session/new` answer offers: the session's `model` config option (its values,
  * flattened when grouped), else the older `models.availableModels`. Junk entries are dropped.
  */
 export function parseAcpSessionModels(result: unknown): ListedModel[] {
-  if (!isObject(result)) return []
+  if (!isRecord(result)) return []
   const rows: { id: unknown; displayName: unknown }[] = []
   const options = result['configOptions']
   if (Array.isArray(options)) {
-    const model = options.find((option) => isObject(option) && option['category'] === 'model')
-    const values = isObject(model) ? model['options'] : undefined
+    const model = options.find((option) => isRecord(option) && option['category'] === 'model')
+    const values = isRecord(model) ? model['options'] : undefined
     if (Array.isArray(values))
       for (const entry of values) {
-        if (!isObject(entry)) continue
+        if (!isRecord(entry)) continue
         const grouped = entry['options']
         for (const value of Array.isArray(grouped) ? grouped : [entry])
-          if (isObject(value)) rows.push({ id: value['value'], displayName: value['name'] })
+          if (isRecord(value)) rows.push({ id: value['value'], displayName: value['name'] })
       }
   }
   if (rows.length === 0) {
     const models = result['models']
-    const available = isObject(models) ? models['availableModels'] : undefined
+    const available = isRecord(models) ? models['availableModels'] : undefined
     if (Array.isArray(available))
       for (const entry of available)
-        if (isObject(entry)) rows.push({ id: entry['modelId'], displayName: entry['name'] })
+        if (isRecord(entry)) rows.push({ id: entry['modelId'], displayName: entry['name'] })
   }
   return keepModels(rows)
 }
@@ -279,7 +278,7 @@ const spawnAcpModelProbe: AcpModelProbe = (executable, argv, env) =>
         } catch {
           continue
         }
-        if (!isObject(message)) continue
+        if (!isRecord(message)) continue
         if (message['id'] === 1) {
           if (message['error'] !== undefined) return finish(null)
           send({ id: 2, method: 'session/new', params: { cwd, mcpServers: [] } })

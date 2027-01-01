@@ -73,6 +73,7 @@ import {
   peerUsageSnapshot,
   type PeerUsageSnapshot,
 } from '../../../../packages/types/src/peer-usage-limits'
+import { isRecord } from './is-record'
 
 /** How much of a Codex rollout file one backwards read takes. */
 const CODEX_ROLLOUT_CHUNK_BYTES = 256 * 1024
@@ -342,8 +343,6 @@ const ACCEPTS_KEY: ReadonlySet<UsageLimitProvider> = new Set([
 // ---------- small parsing helpers ----------
 
 type Json = Record<string, unknown>
-const isObject = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const numberOf = (value: unknown): number | undefined => {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined
@@ -401,7 +400,7 @@ function readJsonFile(path: string, memo?: ReadMemo): Json | undefined {
   } catch {
     parsed = undefined
   }
-  const value = isObject(parsed) ? parsed : undefined
+  const value = isRecord(parsed) ? parsed : undefined
   memo?.json.set(path, value)
   return value
 }
@@ -412,7 +411,7 @@ function readAuthFileKeys(path: string, names: readonly string[], memo?: ReadMem
   const found: string[] = []
   for (const name of names) {
     const entry = auth[name]
-    if (isObject(entry)) {
+    if (isRecord(entry)) {
       const key = first(entry, ['key', 'apiKey', 'api_key', 'token'])
       if (typeof key === 'string' && key.trim()) found.push(key.trim())
     } else if (typeof entry === 'string' && entry.trim()) {
@@ -426,7 +425,7 @@ function readAuthFileKeys(path: string, names: readonly string[], memo?: ReadMem
 
 /** api.anthropic.com/api/oauth/usage: `utilization` is a percent (0–100). */
 export function parseClaudeUsage(body: unknown): UsageLimitWindow[] {
-  if (!isObject(body)) return []
+  if (!isRecord(body)) return []
   // Claude's windows have fixed lengths; the Opus and Sonnet weeks meter that family alone.
   const lanes: readonly [string, string, string, number, string?][] = [
     ['five_hour', '5h', '5-hour', FIVE_HOURS],
@@ -437,7 +436,7 @@ export function parseClaudeUsage(body: unknown): UsageLimitWindow[] {
   const windows: UsageLimitWindow[] = []
   for (const [key, id, label, seconds, modelFamily] of lanes) {
     const lane = body[key]
-    if (!isObject(lane)) continue
+    if (!isRecord(lane)) continue
     const used = numberOf(lane.utilization)
     if (used === undefined) continue
     const resetsAt = isoOf(lane.resets_at)
@@ -460,7 +459,7 @@ function codexWindow(
   now: number,
   keys: { seconds: readonly string[]; minutes: readonly string[] }
 ): UsageLimitWindow | undefined {
-  if (!isObject(lane)) return undefined
+  if (!isRecord(lane)) return undefined
   const used = numberOf(first(lane, ['used_percent', 'usedPercent']))
   if (used === undefined) return undefined
   const minutes = numberOf(first(lane, keys.minutes))
@@ -482,8 +481,8 @@ function codexWindow(
 
 /** chatgpt.com/backend-api/wham/usage. */
 export function parseCodexUsage(body: unknown, now: number): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  const limits = isObject(body.rate_limit) ? body.rate_limit : {}
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const limits = isRecord(body.rate_limit) ? body.rate_limit : {}
   const keys = {
     seconds: ['limit_window_seconds'],
     minutes: ['window_minutes'],
@@ -498,7 +497,7 @@ export function parseCodexUsage(body: unknown, now: number): Reading {
 
 /** A Codex session log's `token_count` event (`payload.rate_limits`). */
 export function parseCodexRateLimits(limits: unknown, now: number): UsageLimitWindow[] {
-  if (!isObject(limits)) return []
+  if (!isRecord(limits)) return []
   // Codex also logs separately metered limits (one model's own); a missing id is the plan's.
   if (typeof limits.limit_id === 'string' && limits.limit_id !== 'codex') return []
   const keys = { seconds: ['window_seconds'], minutes: ['window_minutes'] }
@@ -510,8 +509,8 @@ export function parseCodexRateLimits(limits: unknown, now: number): UsageLimitWi
 
 /** opencode.ai/zen/go/v1/usage: rolling (5-hour), weekly and monthly windows. */
 export function parseOpenCodeUsage(body: unknown, now: number): UsageLimitWindow[] {
-  if (!isObject(body)) return []
-  const usage = isObject(body.usage) ? body.usage : body
+  if (!isRecord(body)) return []
+  const usage = isRecord(body.usage) ? body.usage : body
   const lanes: readonly [string[], string, string][] = [
     [['rolling', 'rollingUsage', 'fiveHour'], '5h', '5-hour'],
     [['weekly', 'weeklyUsage', 'week'], 'week', 'Week'],
@@ -520,7 +519,7 @@ export function parseOpenCodeUsage(body: unknown, now: number): UsageLimitWindow
   const windows: UsageLimitWindow[] = []
   for (const [keys, id, label] of lanes) {
     const lane = first(usage, keys)
-    if (!isObject(lane)) continue
+    if (!isRecord(lane)) continue
     let used = numberOf(first(lane, ['percent', 'usagePercent', 'usedPercent', 'used_percent']))
     if (used === undefined) {
       const spent = numberOf(first(lane, ['used', 'usedMicroCents', 'usage', 'consumed']))
@@ -570,7 +569,7 @@ function antigravityBucketRank(bucket: Json): number {
  * `reset_time` (ISO).
  */
 export function parseAntigravityUsage(body: unknown): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
   const status = typeof body.status === 'string' ? body.status.toUpperCase() : undefined
   if (status !== undefined && status !== 'SUCCESS') {
     const detail =
@@ -587,17 +586,17 @@ export function parseAntigravityUsage(body: unknown): Reading {
       windows: [],
     }
   }
-  const command = isObject(body.command) ? body.command : undefined
-  const data = command && isObject(command.data) ? command.data : undefined
+  const command = isRecord(body.command) ? body.command : undefined
+  const data = command && isRecord(command.data) ? command.data : undefined
   const groups = data && Array.isArray(data.groups) ? data.groups : undefined
   if (!groups) return { state: 'error', message: 'Unexpected Antigravity usage reply', windows: [] }
 
   const windows: UsageLimitWindow[] = []
   for (const group of groups) {
-    if (!isObject(group) || !Array.isArray(group.buckets)) continue
+    if (!isRecord(group) || !Array.isArray(group.buckets)) continue
     const prefix = typeof group.name === 'string' ? antigravityGroupPrefix(group.name) : ''
     const ordered = group.buckets
-      .filter(isObject)
+      .filter(isRecord)
       .toSorted((left, right) => antigravityBucketRank(left) - antigravityBucketRank(right))
     for (const bucket of ordered) {
       const remaining = numberOf(bucket.remaining_fraction)
@@ -639,7 +638,7 @@ export function parseGrokUsage(body: unknown): Reading {
     message: 'Unexpected Grok Build usage reply',
     windows: [],
   }
-  if (!isObject(body)) return unexpected
+  if (!isRecord(body)) return unexpected
   switch (body.status) {
     case 'ok':
       break
@@ -680,10 +679,10 @@ export function parseGrokUsage(body: unknown): Reading {
  * windows, percents as `"8%"` and times in milliseconds; a refused key is a 200 with its code.
  */
 export function parseMiniMaxUsage(body: unknown, now: number): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  if (isObject(body.base_resp) && numberOf(body.base_resp.status_code) === 1016)
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  if (isRecord(body.base_resp) && numberOf(body.base_resp.status_code) === 1016)
     return { state: 'expired', message: 'MiniMax no longer accepts this key', windows: [] }
-  const pool = Array.isArray(body.model_remains) ? body.model_remains.find(isObject) : undefined
+  const pool = Array.isArray(body.model_remains) ? body.model_remains.find(isRecord) : undefined
   if (pool) {
     const lane = (id: string, label: string, key: string, end: string, left: string) => {
       const percent = (value: unknown) =>
@@ -714,7 +713,7 @@ export function parseMiniMaxUsage(body: unknown, now: number): Reading {
       ],
     }
   }
-  const data = isObject(body.data) ? body.data : body
+  const data = isRecord(body.data) ? body.data : body
   const remains = numberOf(
     first(data, ['remains_percent', 'remaining_percent', 'remain_percent', 'remains'])
   )
@@ -741,8 +740,8 @@ export function parseMiniMaxUsage(body: unknown, now: number): Reading {
 
 /** https://api.deepseek.com/user/balance */
 export function parseDeepSeekBalance(body: unknown): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  const infos = Array.isArray(body.balance_infos) ? body.balance_infos.filter(isObject) : []
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const infos = Array.isArray(body.balance_infos) ? body.balance_infos.filter(isRecord) : []
   const usd = infos.find((entry) => entry.currency === 'USD')
   const funded = (entry: Json | undefined) => (numberOf(entry?.total_balance) ?? 0) > 0
   // Dollars first, unless they are empty and another currency still holds money.
@@ -761,8 +760,8 @@ export function parseDeepSeekBalance(body: unknown): Reading {
 
 /** https://openrouter.ai/api/v1/key — key-scoped limit & usage. */
 export function parseOpenRouterKey(body: unknown): Reading | undefined {
-  if (!isObject(body)) return undefined
-  const data = isObject(body.data) ? body.data : body
+  if (!isRecord(body)) return undefined
+  const data = isRecord(body.data) ? body.data : body
   const limit = numberOf(data.limit)
   const remaining = numberOf(data.limit_remaining)
   const spent = numberOf(data.usage)
@@ -790,8 +789,8 @@ export function parseOpenRouterKey(body: unknown): Reading | undefined {
 
 /** https://openrouter.ai/api/v1/credits — account credit pool. */
 export function parseOpenRouterCredits(body: unknown): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  const data = isObject(body.data) ? body.data : body
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isRecord(body.data) ? body.data : body
   const total = numberOf(data.total_credits)
   const spent = numberOf(data.total_usage)
   if (total === undefined || spent === undefined)
@@ -812,8 +811,8 @@ export function parseOpenRouterCredits(body: unknown): Reading {
 
 /** https://api.moonshot.ai/v1/users/me/balance */
 export function parseMoonshotBalance(body: unknown): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  const data = isObject(body.data) ? body.data : body
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isRecord(body.data) ? body.data : body
   const available = numberOf(first(data, ['available_balance', 'cash_balance']))
   if (available === undefined)
     return { state: 'error', message: 'Moonshot returned no balance', windows: [] }
@@ -826,8 +825,8 @@ export function parseMoonshotBalance(body: unknown): Reading {
 
 /** https://api.kilo.ai/api/profile/balance */
 export function parseKiloBalance(body: unknown): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  const data = isObject(body.data) ? body.data : body
+  if (!isRecord(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const data = isRecord(body.data) ? body.data : body
   const remaining = numberOf(first(data, ['balance', 'credits', 'remaining']))
   if (remaining === undefined)
     return { state: 'error', message: 'Kilo returned no balance', windows: [] }
@@ -942,7 +941,7 @@ const readingTime = (reading: Reading, fetchedAt: number) =>
   reading.observedAt !== undefined ? Math.min(reading.observedAt, fetchedAt) : fetchedAt
 
 const isReading = (value: unknown): value is Reading =>
-  isObject(value) && typeof value.state === 'string' && Array.isArray(value.windows)
+  isRecord(value) && typeof value.state === 'string' && Array.isArray(value.windows)
 
 /**
  * What one poll has already read. Home asks for every provider's rows every 30 seconds while their
@@ -1199,12 +1198,12 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const stored = readJsonFile(cachePath)
     for (const provider of USAGE_LIMIT_PROVIDERS) {
       const entry = stored?.[provider]
-      if (!isObject(entry) || !isReading(entry.reading)) continue
+      if (!isRecord(entry) || !isReading(entry.reading)) continue
       const fetchedAt = numberOf(entry.fetchedAt)
       if (fetchedAt === undefined) continue
       const failures = numberOf(entry.failures)
       const good =
-        isObject(entry.good) && isReading(entry.good.reading)
+        isRecord(entry.good) && isReading(entry.good.reading)
           ? { reading: entry.good.reading, fetchedAt: numberOf(entry.good.fetchedAt) }
           : undefined
       cache.set(provider, {
@@ -1388,7 +1387,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const auth = readJsonFile(openCodeAuth(), memo)
     for (const name of ['opencode-go', 'opencode']) {
       const entry = auth?.[name]
-      if (isObject(entry)) add(entry.key)
+      if (isRecord(entry)) add(entry.key)
     }
     return keys
   }
@@ -1403,7 +1402,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     const auth = readJsonFile(openCodeAuth(), memo)
     for (const name of ['opencode-go', 'opencode']) {
       const entry = auth?.[name]
-      if (isObject(entry) && typeof entry.key === 'string' && entry.key.trim()) return true
+      if (isRecord(entry) && typeof entry.key === 'string' && entry.key.trim()) return true
     }
     return false
   }
@@ -1489,7 +1488,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     let oauth: Json | undefined
     try {
       const parsed: unknown = JSON.parse(secret)
-      oauth = isObject(parsed) && isObject(parsed.claudeAiOauth) ? parsed.claudeAiOauth : undefined
+      oauth = isRecord(parsed) && isRecord(parsed.claudeAiOauth) ? parsed.claudeAiOauth : undefined
     } catch {
       oauth = undefined
     }
@@ -1525,7 +1524,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         'anthropic-beta': 'oauth-2025-04-20',
       }).catch(() => undefined)
       const body = profile?.body
-      const org = isObject(body) && isObject(body.organization) ? body.organization : undefined
+      const org = isRecord(body) && isRecord(body.organization) ? body.organization : undefined
       plan = claudePlanName(org?.organization_type, org?.rate_limit_tier)
     }
     return {
@@ -1608,9 +1607,9 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       if (!line.includes('"rate_limits"')) continue
       try {
         const event: unknown = JSON.parse(line)
-        const payload = isObject(event) && isObject(event.payload) ? event.payload : undefined
+        const payload = isRecord(event) && isRecord(event.payload) ? event.payload : undefined
         // The line's own time: a reset given in seconds counts from it, not from now.
-        const logged = isObject(event) ? Date.parse(String(event.timestamp)) : Number.NaN
+        const logged = isRecord(event) ? Date.parse(String(event.timestamp)) : Number.NaN
         const at = Number.isFinite(logged) ? Math.min(logged, now()) : Math.min(fileTime, now())
         const windows = parseCodexRateLimits(payload?.rate_limits, at)
         // A window that already reset says nothing about now.
@@ -1634,7 +1633,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   /** Codex's ChatGPT sign-in in one `CODEX_HOME`, falling back to that home's session logs. */
   async function readCodexAt(authPath: string, sessionsDir: string, since = 0): Promise<Reading> {
     const auth = readJsonFile(authPath)
-    const tokens = isObject(auth?.tokens) ? auth.tokens : undefined
+    const tokens = isRecord(auth?.tokens) ? auth.tokens : undefined
     const token = typeof tokens?.access_token === 'string' ? tokens.access_token : undefined
     const account = typeof tokens?.account_id === 'string' ? tokens.account_id : undefined
     // The newest session log's limits, else why ChatGPT could not be read. Only a refused token

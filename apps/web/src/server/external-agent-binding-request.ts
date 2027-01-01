@@ -27,6 +27,7 @@ import { isConversationUuid } from './conversation-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { readLimitedJson } from './strict-json-body'
 import { workspaceJsonResponse } from './workspace-response'
+import { isRecord } from './is-record'
 
 /** The store calls the handlers make, already bound to the request's database. */
 export type ExternalAgentBindingStore = Readonly<{
@@ -73,9 +74,6 @@ const invalid = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 400, { code: 'invalid_request', message: 'Invalid request' })
 const missing = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 404, { code: 'not_found', message: 'Not found' })
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).every((key) => keys.includes(key))

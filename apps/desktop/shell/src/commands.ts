@@ -716,18 +716,11 @@ export function createCommandSurface(
   // An exclusive read owner cannot accidentally expose legacy writes through another command.
   const localAgent = options?.exclusiveLocalAgentRequest ? undefined : options?.localAgent
 
-  const automationsCommand = async (
-    args: Record<string, unknown> | undefined,
-    caller: 'current' | 'legacy'
-  ) => {
+  const automationsCommand = async (args: Record<string, unknown> | undefined) => {
     const operation = String(args?.operation ?? '')
-    const refuse = (code: string, cause?: unknown) =>
-      new Error(caller === 'legacy' ? code.replace(/^automations_/, 'user_workflows_') : code, {
-        cause,
-      })
     if (!options?.automations) {
       if (operation === 'available') return { available: false }
-      throw refuse('automations_unsupported')
+      throw new Error('automations_unsupported')
     }
     try {
       return await options.automations.call(
@@ -737,7 +730,9 @@ export function createCommandSurface(
       )
     } catch (error) {
       if (operation === 'available') return { available: false }
-      throw refuse(error instanceof AutomationRefusal ? error.code : 'pi_device_unavailable', error)
+      throw new Error(error instanceof AutomationRefusal ? error.code : 'pi_device_unavailable', {
+        cause: error,
+      })
     }
   }
   const standingRulesCommand = async (args: Record<string, unknown> | undefined) => {
@@ -1372,10 +1367,7 @@ export function createCommandSurface(
     },
     // Settings › Machines › Octy › Automations (adea#400, adea#445): one operation on this
     // machine's Pi host. A refusal reaches the window as its diagnostic code only.
-    automations: (args) => automationsCommand(args, 'current'),
-    // TODO(#445): the pre-rename name, for windows from before it; remove after one release. It
-    // answers with the pre-rename codes those windows know.
-    user_workflows: (args) => automationsCommand(args, 'legacy'),
+    automations: (args) => automationsCommand(args),
     // An agent's standing rules (#448): one operation on this machine's Pi host. A refusal reaches
     // the window as its diagnostic code only.
     standing_rules: (args) => standingRulesCommand(args),

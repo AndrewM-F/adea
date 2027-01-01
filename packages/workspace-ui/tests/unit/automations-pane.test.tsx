@@ -838,20 +838,14 @@ test('history says why a run was skipped and how many due times it stands for', 
   )
 })
 
-test('refusal codes from hosts and shells before the rename read like the renamed ones', () => {
-  for (const [legacy, renamed] of [
-    ['USER_WORKFLOW_NOT_FOUND', 'AUTOMATION_NOT_FOUND'],
-    ['user_workflows_outdated', 'automations_outdated'],
-    ['user_workflows_unsupported', 'automations_unsupported'],
-  ] as const) {
-    expect(model.automationErrorMessage(new Error(legacy))).toBe(
-      model.automationErrorMessage(new Error(renamed))
-    )
-    expect(model.automationErrorMessage(new Error(renamed))).not.toBe(
-      'That did not finish. Try again.'
-    )
-  }
-  expect(model.automationErrorMessage(new Error('user_workflows_unsupported'))).toBe(
+test('refusal codes from hosts before the rename read like the renamed ones', () => {
+  const renamed = model.automationErrorMessage(new Error('AUTOMATION_NOT_FOUND'))
+  expect(model.automationErrorMessage(new Error('USER_WORKFLOW_NOT_FOUND'))).toBe(renamed)
+  expect(renamed).not.toBe('That did not finish. Try again.')
+  expect(model.automationErrorMessage(new Error('automations_outdated'))).not.toBe(
+    'That did not finish. Try again.'
+  )
+  expect(model.automationErrorMessage(new Error('automations_unsupported'))).toBe(
     'The agent host on this computer does not support automations yet.'
   )
 })

@@ -31,13 +31,6 @@ test('the session layout is horizontal until the person picks vertical', () => {
   )
 })
 
-test('the old Tabs switch, when on, carries over once as the horizontal layout', () => {
-  const storage = memoryStorage({ 'adea.dev-tabs.enabled.v1': 'true' })
-  expect(readDevSessionLayout(storage)).toBe('horizontal')
-  expect(storage.map.get(DEV_SESSION_LAYOUT_STORAGE_KEY)).toBe('horizontal')
-  expect(storage.map.has('adea.dev-tabs.enabled.v1')).toBe(false)
-})
-
 test('a kept sidebar split stays between 15% and 50%; none kept is fitted', () => {
   expect(SIDEBAR_SPLIT_DEFAULT).toBe(0.5)
   expect(readSidebarSplit(memoryStorage())).toBeUndefined()

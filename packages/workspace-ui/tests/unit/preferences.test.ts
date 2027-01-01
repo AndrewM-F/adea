@@ -26,7 +26,6 @@ describe('workspace preferences boundary', () => {
     expect(
       normalizeWorkspacePreferences({
         appIcon: 'violet',
-        dictationLocale: ' en-US ',
         notifyApprovals: false,
         notifyFinished: 'yes',
         // Removed: an old saved choice is dropped, whatever it was.
@@ -38,7 +37,6 @@ describe('workspace preferences boundary', () => {
       })
     ).toEqual({
       appIcon: 'violet',
-      dictationLocale: 'en-US',
       notifyFinished: true,
       notifyApprovals: false,
       notifyInput: true,
@@ -70,7 +68,6 @@ describe('workspace preferences boundary', () => {
     })
     const saved = await provider.save({
       appIcon: 'black',
-      dictationLocale: 'es-PR',
       notifyFinished: false,
       notifyApprovals: true,
       notifyInput: true,
@@ -99,22 +96,22 @@ describe('workspace preferences boundary', () => {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => void values.set(key, value),
     })
-    await provider.update!({ dictationLocale: 'es-PR' })
+    await provider.update!({ appIcon: 'black' })
     // Settings shown elsewhere before that saves its own change only.
     await provider.update!({ worktrees: 'off' })
-    expect(await provider.load()).toMatchObject({ dictationLocale: 'es-PR', worktrees: 'off' })
+    expect(await provider.load()).toMatchObject({ appIcon: 'black', worktrees: 'off' })
   })
 
   test('settings that do not read are kept beside the ones that replace them', async () => {
     const key = 'adea:workspace-preferences:v1'
-    const values = new Map([[key, '{"dictationLocale":"es-PR","quietHo']])
+    const values = new Map([[key, '{"appIcon":"black","quietHo']])
     const provider = createBrowserSettingsProvider({
       getItem: (name) => values.get(name) ?? null,
       setItem: (name, value) => void values.set(name, value),
     })
     await provider.save({ ...(await provider.load()), worktrees: 'off' })
     expect(await provider.load()).toMatchObject({ worktrees: 'off' })
-    expect(values.get(`${key}:quarantine:v1`)).toBe('{"dictationLocale":"es-PR","quietHo')
+    expect(values.get(`${key}:quarantine:v1`)).toBe('{"appIcon":"black","quietHo')
   })
 
   test('sandbox code and agents keep known values and drop anything else', () => {

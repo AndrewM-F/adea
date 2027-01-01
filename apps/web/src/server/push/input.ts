@@ -14,6 +14,7 @@ import {
 } from '@adea-ai/types/push'
 
 import { isWebPushEndpoint } from './send'
+import { isRecord } from '../is-record'
 
 export const PUSH_BODY_LIMIT = 8 * 1024
 
@@ -24,9 +25,6 @@ export const isPushId = (value: unknown): value is string =>
 /** APNs tokens are hex; FCM tokens are URL-safe with colons. */
 const IOS_TOKEN = /^[0-9a-fA-F]{64,200}$/
 const ANDROID_TOKEN = /^[A-Za-z0-9_:.-]{32,1024}$/
-
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 function address(body: Record<string, unknown>): PushAddress | undefined {
   const { platform, address: value, channel } = body
@@ -52,12 +50,12 @@ export type PushDeviceInput = PushAddress &
 
 /** What a device sends to register, renew or change its choices; undefined when it is not that. */
 export function pushDeviceInput(value: unknown): PushDeviceInput | undefined {
-  if (!record(value)) return undefined
+  if (!isRecord(value)) return undefined
   const target = address(value)
   if (!target) return undefined
   if (value.deviceId !== undefined && !isPushId(value.deviceId)) return undefined
-  if (value.preferences !== undefined && !record(value.preferences)) return undefined
-  if (value.change !== undefined && !record(value.change)) return undefined
+  if (value.preferences !== undefined && !isRecord(value.preferences)) return undefined
+  if (value.change !== undefined && !isRecord(value.change)) return undefined
   return {
     ...target,
     ...(isPushId(value.deviceId) ? { deviceId: value.deviceId } : {}),
@@ -84,7 +82,7 @@ const EVENT_KEY = /^[A-Za-z0-9_-]{16,128}$/
  * the workspace's ids. Any other field, a title or a path among them, refuses the whole report.
  */
 export function pushActivityInput(value: unknown): PushActivityInput | undefined {
-  if (!record(value)) return undefined
+  if (!isRecord(value)) return undefined
   const { kind, eventKey, workspaceId, channelId, taskId, ...rest } = value
   if (Object.keys(rest).length) return undefined
   if (!isPushNoticeKind(kind) || kind === 'device_request') return undefined

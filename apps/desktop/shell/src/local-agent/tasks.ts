@@ -20,6 +20,7 @@ import {
 } from '../../../../../packages/types/src/index'
 import type { LocalAgentResponse } from './service'
 import { LocalStoreConflict, type LocalAgentStore } from './store'
+import { isRecord } from '../is-record'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PRIORITIES: readonly TaskPriority[] = ['low', 'normal', 'high', 'urgent']
@@ -55,8 +56,6 @@ const response = (status: number, body: unknown): LocalAgentResponse => ({
   body,
 })
 const invalid = () => response(400, { code: 'invalid_request' })
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const header = (headers: Readonly<Record<string, string>> | undefined, name: string) =>
   headers?.[name] ?? headers?.[name.toLowerCase()] ?? undefined
 
@@ -131,7 +130,7 @@ export function localTaskRequest(
     if (!task) return response(404, { code: 'not_found' })
     if (segments.length === 1 && method === 'GET')
       return response(200, { task: withArchived(store, task) })
-    const input = isObject(body) ? body : {}
+    const input = isRecord(body) ? body : {}
     // A keyed write that already ran answers as it did then; the same key for another write is
     // refused. Checked before the version, so a retry whose first response was lost converges.
     const key = header(headers, 'Idempotency-Key')
@@ -232,7 +231,7 @@ function create(
   if (typeof key !== 'string' || !key || key.length > 256) return invalid()
   const existing = context.store.taskByKey(context.workspaceId, key)
   if (existing) return response(200, { task: withArchived(context.store, existing) })
-  if (!isObject(body) || !validTitle(body.title)) return invalid()
+  if (!isRecord(body) || !validTitle(body.title)) return invalid()
   // The machine keeps no linked (sealed) content: a task's objective is its own text.
   if (body.objectiveContentRefId !== undefined || !validObjective(body.objective)) return invalid()
   if (body.priority !== undefined && !PRIORITIES.includes(body.priority as TaskPriority))

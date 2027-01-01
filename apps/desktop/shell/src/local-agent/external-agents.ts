@@ -42,6 +42,7 @@ import {
 import { reportedAgentName } from '@adea-ai/types'
 
 import type { ExternalAgentTables, StoredExternalDelivery, StoredExternalLink } from './store'
+import { isRecord } from '../is-record'
 
 /** What one connect sends: the key pair its replies are sealed to, and the request's own key. */
 const newConnectRequest = async () => ({
@@ -337,9 +338,6 @@ export function isExternalAgentWebhook(value: unknown): value is Webhook {
     return false
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** How long a later part waits for an earlier part of the same answer before it is shown anyway. */
 const PART_WAIT_MS = 15_000

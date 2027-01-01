@@ -27,6 +27,7 @@ import {
   type ExternalAgentPartOrder,
 } from './external-agents'
 import type { ExternalAgentTables, StoredExternalDelivery } from './store'
+import { isRecord } from '../is-record'
 
 type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string; author?: string }>
 
@@ -81,9 +82,6 @@ const HISTORY_MAX = 20
 
 const workspacePath = (workspaceId: string) =>
   `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export function createSignedInExternalAgents(
   options: Readonly<{

@@ -344,7 +344,6 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea.dev-sidebar.files.v1',
   'adea.dev-sidebar.files.v2',
   'adea.dev-sidebar.split.v3',
-  'adea.dev-tabs.enabled.v1',
   'adea.dev.history.scope.v1',
   'adea.dev.sessionSleep.v1',
   'adea.dev.terminal.toolbar.v1',
@@ -363,7 +362,6 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea:composer-send-key:v1',
   'adea:cost-latency-preference:v1',
   'adea:device-local-workspace:v1',
-  'adea:dictation-auto-send:v1',
   'adea:files-editor:v1',
   'adea:files-view:v1',
   'adea:gitbutler:using-toast-shown',
@@ -385,7 +383,6 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   // The buttons a person shows in this window's top bar, and the event that tells its other parts.
   'adea:top-bar-preferences',
   'adea:top-bar-preferences:v1',
-  'adea:voice-legacy-dictation-migrated:v1',
   'adea:workspace-history-maximum:v1',
   'adea:workspace-preferences:v1',
   'adea:workspace-sidebar-width',
