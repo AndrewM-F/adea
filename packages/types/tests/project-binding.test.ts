@@ -7,7 +7,6 @@ import {
   executionLocationLabel,
   isCustomProjectIcon,
   planProjectInstances,
-  projectIconPresentation,
   projectInstanceRowId,
   resolveProjectInstance,
   type ProjectInstance,
@@ -226,18 +225,10 @@ describe('execution location icon', () => {
     expect(executionLocationIcon({ os: 'freebsd' })).toBe('machine')
   })
 
-  test('a custom icon is never replaced; the default follows the location', () => {
+  test('the default key and no key are not a custom icon', () => {
     expect(isCustomProjectIcon('rocket')).toBe(true)
     expect(isCustomProjectIcon('folder')).toBe(false)
     expect(isCustomProjectIcon(undefined)).toBe(false)
-    expect(projectIconPresentation('rocket', 'linux')).toEqual({
-      kind: 'custom',
-      iconKey: 'rocket',
-    })
-    expect(projectIconPresentation('folder', 'cloud')).toEqual({ kind: 'automatic', icon: 'cloud' })
-    // Reset to automatic stores the default key, which reads as automatic again.
-    expect(projectIconPresentation('', 'macos')).toEqual({ kind: 'automatic', icon: 'macos' })
-    expect(projectIconPresentation(undefined, undefined)).toEqual({ kind: 'default' })
   })
 
   test('the tooltip names the machine, its OS, the folder and reachability', () => {

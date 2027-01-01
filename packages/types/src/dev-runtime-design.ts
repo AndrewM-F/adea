@@ -75,28 +75,6 @@ export const emptyDesignState: DesignState = Object.freeze({
 const serverNamePattern = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const canvasIdPattern = /^[A-Za-z0-9_-]{1,64}$/
 
-function hostOf(url: string): string | undefined {
-  try {
-    return new URL(url).hostname.toLowerCase()
-  } catch {
-    return undefined
-  }
-}
-
-function hostIs(host: string, domain: string): boolean {
-  return host === domain || host.endsWith(`.${domain}`)
-}
-
-/** The provider a pasted link belongs to, from its host. */
-export function designProviderForUrl(url: string): DesignProvider {
-  const host = hostOf(url)
-  if (!host) return 'other'
-  if (hostIs(host, 'claude.ai') || hostIs(host, 'claude.com')) return 'claude-design'
-  if (hostIs(host, 'figma.com')) return 'figma'
-  if (hostIs(host, 'canva.com')) return 'canva'
-  return 'other'
-}
-
 /** True for an https link a canvas may open. */
 export function isDesignCanvasUrl(url: string): boolean {
   try {
