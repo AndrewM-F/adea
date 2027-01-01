@@ -53,6 +53,8 @@ test('cert 2.4.1/2.4.3: the skip link is the first tab stop and bypasses the fra
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await openDevView(page)
+  // With the terminal on show, so a pane that takes the keyboard as it opens is caught here.
+  await expect(page.getByRole('region', { name: 'Terminal output' })).toBeVisible()
 
   // The frame's first tabbable element is the bypass link, before the ~21
   // repeated top-bar and rail controls.

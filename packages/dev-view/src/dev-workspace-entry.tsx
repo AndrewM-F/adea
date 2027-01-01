@@ -68,7 +68,7 @@ import {
   type SessionSurface,
 } from './session-surface'
 
-import { createDevKeyboardController, isEditableTarget } from './keyboard'
+import { createDevKeyboardController } from './keyboard'
 import { ToolbarActionButton } from './toolbar-action-button'
 import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
 import {
@@ -113,7 +113,12 @@ import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import type { RunningPane } from './layout/close-running-panes'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
-import { focusPaneFrame, paneTerminalInput, typeInClickedPane } from './layout/pane-keyboard'
+import {
+  focusPaneFrame,
+  panesTakeKeys,
+  paneTerminalInput,
+  typeInClickedPane,
+} from './layout/pane-keyboard'
 import { agentTerminalMarks, paneAgentSurface, paneAgentTerminal } from './layout/pane-agents'
 import type { EndedPaneAgent } from './terminal/toolbar-menus'
 import type { LayoutStorage } from './layout/storage'
@@ -2734,10 +2739,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (shownSessionId !== saved.runtimeSessionId) {
         keepEditorPanes(shownSessionId, editorPanes())
         setEditorPanes(keptEditorPanes(saved.runtimeSessionId))
-        // Its panes can come back as they were left, which takes no focus: the keys go to them, as
-        // they do to a terminal that opens. Someone typing in a field outside the panes stays there.
-        const active = document.activeElement
-        if (active?.closest('[data-pane-id]') || !isEditableTarget(active))
+        if (panesTakeKeys(document.activeElement, shownSessionId))
           focusPaneElement(focusedLeafId, { typing: true })
       }
       setLayout({ ...restored, focusedLeafId })

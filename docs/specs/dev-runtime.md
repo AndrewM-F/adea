@@ -1881,6 +1881,8 @@ focus. A terminal takes the keyboard as it opens only while its pane is the
 focused one, and a terminal that opens after the person moved to another pane
 splits the pane it was asked from. When the pane with the keyboard
 closes or moves, or another session is shown, the keys go to the focused pane.
+The first session a page shows is no such switch: only a terminal that opens
+takes the keyboard, so Tab starts at the skip link and an open menu keeps the keys.
 Float and zoom belong to the session on screen, and a zoom ends when another
 pane takes the focus. Closing the last center leaf has its own rule: when the
 closed terminal leaf carried the session's projected primary terminal
