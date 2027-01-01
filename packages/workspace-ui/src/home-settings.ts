@@ -961,10 +961,6 @@ const GAUGE_WINDOWS: readonly [RegExp, string, string][] = [
   [/^(monthly|month|30[- ]?day)$/i, 'month', 'mo'],
 ]
 const GAUGE_LABEL_MAX = 10
-const GAUGE_LABEL_CACHE_LIMIT = 512
-const GAUGE_LABEL_CACHE_MAX_LENGTH = 256
-const gaugeLabels = new Map<string, string>()
-const fitsGaugeLabel = (text: string) => text.length <= GAUGE_LABEL_MAX
 
 /**
  * The short name under a usage gauge: the plan (or provider) plus its window,
@@ -973,46 +969,22 @@ const fitsGaugeLabel = (text: string) => text.length <= GAUGE_LABEL_MAX
  * the label about nine characters; the full name stays in the tooltip.
  */
 export function homeGaugeLabel(label: string): string {
-  const cached = gaugeLabels.get(label)
-  if (cached !== undefined) return cached
   const [productPart = '', windowPart = ''] = label.split('·', 2)
   const product = productPart.trim()
   const windowName = windowPart.trim()
   const words = product.split(/\s+/).filter(Boolean)
   const last = words.at(-1) ?? ''
   const name = words.length > 1 && GAUGE_PLANS.has(last.toLowerCase()) ? last : (words[0] ?? '')
-  let match: (typeof GAUGE_WINDOWS)[number] | undefined
-  for (const entry of GAUGE_WINDOWS) {
-    if (entry[0].test(windowName)) {
-      match = entry
-      break
-    }
-  }
-  let result: string
+  const fits = (text: string) => text.length <= GAUGE_LABEL_MAX
+  const match = GAUGE_WINDOWS.find(([pattern]) => pattern.test(windowName))
   if (match) {
     const [pattern, long, short] = match
-    const candidate = `${name} ${windowName.replace(pattern, long)}`
-    if (fitsGaugeLabel(candidate)) {
-      result = candidate
-    } else {
-      const shortened = short === long ? candidate : `${name} ${windowName.replace(pattern, short)}`
-      result = fitsGaugeLabel(shortened)
-        ? shortened
-        : fitsGaugeLabel(name)
-          ? name
-          : name.slice(0, GAUGE_LABEL_MAX)
+    for (const form of [long, short]) {
+      const candidate = `${name} ${windowName.replace(pattern, form)}`
+      if (fits(candidate)) return candidate
     }
-  } else {
-    result = fitsGaugeLabel(name) ? name : name.slice(0, GAUGE_LABEL_MAX)
   }
-  if (label.length <= GAUGE_LABEL_CACHE_MAX_LENGTH) {
-    if (gaugeLabels.size >= GAUGE_LABEL_CACHE_LIMIT) {
-      const oldest = gaugeLabels.keys().next().value
-      if (oldest !== undefined) gaugeLabels.delete(oldest)
-    }
-    gaugeLabels.set(label, result)
-  }
-  return result
+  return name.slice(0, GAUGE_LABEL_MAX)
 }
 
 /**

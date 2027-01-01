@@ -302,7 +302,7 @@ const referenceGaugeLabel = (label: string): string => {
   return fits(name) ? name : name.slice(0, 10)
 }
 
-test('gauge labels match the reference on edge and randomized inputs and cache safely', () => {
+test('gauge labels match the reference on edge and randomized inputs', () => {
   const labels = [
     '',
     '   ',
@@ -346,27 +346,6 @@ test('gauge labels match the reference on edge and randomized inputs and cache s
     labels.push(`${product}${random() < 0.9 ? ' · ' : ''}${windowName}`)
   }
   for (const label of labels) expect(homeGaugeLabel(label)).toBe(referenceGaugeLabel(label))
-
-  // Cached hits parse nothing: a split spy sees no work for the warmed labels.
-  const subset = labels.slice(0, 60)
-  const expected = subset.map(referenceGaugeLabel)
-  subset.forEach((label) => homeGaugeLabel(label))
-  const originalSplit = String.prototype.split
-  let splits = 0
-  // oxlint-disable-next-line no-extend-native
-  String.prototype.split = function (...args: Parameters<string['split']>) {
-    splits += 1
-    return originalSplit.apply(this, args)
-  } as typeof String.prototype.split
-  try {
-    for (let round = 0; round < 5; round += 1)
-      for (let index = 0; index < subset.length; index += 1)
-        expect(homeGaugeLabel(subset[index]!)).toBe(expected[index])
-  } finally {
-    // oxlint-disable-next-line no-extend-native
-    String.prototype.split = originalSplit
-  }
-  expect(splits).toBe(0)
 })
 
 test('normalization keeps prototype-named widget keys as own frozen data and caps stored operands', () => {
