@@ -12,7 +12,6 @@ import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composit
 import { ComposerEffortPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { createEffect, createMemo, Show } from 'solid-js'
 import { AgentStatusBadge } from './agent-status'
-import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
 import {
@@ -93,10 +92,7 @@ function LeadTurnModelChoicesForClient(props: {
   const setup = useModelSetup(props.client, () => props.workspaceId)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
   // pick, the workspace defaults and what is admitted do not change with it.
-  const preference = readCostLatencyPreference()
-  const models = createMemo(() =>
-    rankSelectableModels(projectSelectableModels(currentInventory()), preference)
-  )
+  const models = createMemo(() => rankSelectableModels(projectSelectableModels(currentInventory())))
   // With no workspace default the lead can run on (none saved yet, as after adding a provider with
   // many models, or the saved one is not ready), "Default" would send a turn that is refused with
   // "Nothing ran". The pill starts on the first ready model instead, so the next message runs.

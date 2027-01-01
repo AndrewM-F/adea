@@ -590,13 +590,6 @@
       "import": "./dist/lead-child-jobs-state.js",
       "default": "./dist/lead-child-jobs-state.js"
     },
-    "./cost-latency-preference": {
-      "types": "./dist/cost-latency-preference.d.ts",
-      "solid": "./src/cost-latency-preference.ts",
-      "development": "./src/cost-latency-preference.ts",
-      "import": "./dist/cost-latency-preference.js",
-      "default": "./dist/cost-latency-preference.js"
-    },
     "./account-storage": {
       "types": "./dist/account-storage.d.ts",
       "solid": "./src/account-storage.ts",

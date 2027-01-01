@@ -20,7 +20,6 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { harnessFamilyOrder, harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import { harnessDisplayName } from '@adea-ai/dev-view/harness-mark'
-import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
 import {
   defaultEffortLevel,
@@ -562,9 +561,8 @@ type DecisionInput = Readonly<{
   explicitPins: DecisionPins
 }>
 
-/** What one launch asked for: the composer's input and the ordering preference at that moment. */
-type PendingDecision = DecisionInput &
-  Readonly<{ costLatencyPreference: CostLatencyPreference; effort?: string }>
+/** What one launch asked for: the composer's input and the reasoning level at that moment. */
+type PendingDecision = DecisionInput & Readonly<{ effort?: string }>
 
 /** The request for one launch. Auto names the stored model; Customize carries the user's pins. */
 function buildRequest(
@@ -618,7 +616,7 @@ function buildRequest(
     ],
     entitlements: { modelAccess: 'byok', grantedCapabilityNames: [] },
     requiredCapabilities: [],
-    costLatencyPreference: input.costLatencyPreference,
+    costLatencyPreference: 'balanced',
     projectDefaults: input.mode === 'auto' && model ? { model: { modelId: model } } : {},
     profileDefaults: { harness: { harnessId: harnessIds[0]! } },
     explicitPins:
@@ -636,8 +634,6 @@ type ConsumerInput = Readonly<{
   workspaceId: string
   /** Reads this machine's harnesses and the workspace agent. Called only when a launch is asked for. */
   loadFacts(): Promise<LaunchFacts>
-  /** The person's Cost, Balanced or Latency preference, read when a launch is asked for. */
-  costLatencyPreference?: () => CostLatencyPreference
   /** The reasoning level chosen in Customize, read when a launch is asked for. */
   effort?: () => string | undefined
   onLaunched(conversation: ChatConversation): void
@@ -669,11 +665,9 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
       if (Array.from(prompt).length > MAX_PROMPT_CHARS)
         throw new Error('This message is too long to start a session.')
       const requestId = opaqueId('req')
-      const costLatencyPreference = input.costLatencyPreference?.() ?? 'balanced'
       const effort = input.effort?.()
       pending.set(requestId, {
         ...request,
-        costLatencyPreference,
         ...(effort !== undefined ? { effort } : {}),
       })
       return buildComposerDecisionRequest({
@@ -692,7 +686,7 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
         availableRuntimes: [],
         entitlements: { modelAccess: 'byok', grantedCapabilityNames: [] },
         requiredCapabilities: [],
-        costLatencyPreference,
+        costLatencyPreference: 'balanced',
         projectDefaults: {},
         profileDefaults: {},
         explicitPins: request.explicitPins,

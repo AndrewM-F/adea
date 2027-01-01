@@ -360,7 +360,6 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea:agent-threads-width',
   'adea:chat-view:v1',
   'adea:composer-send-key:v1',
-  'adea:cost-latency-preference:v1',
   'adea:device-local-workspace:v1',
   'adea:files-editor:v1',
   'adea:files-view:v1',

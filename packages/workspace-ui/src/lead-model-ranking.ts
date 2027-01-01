@@ -2,22 +2,6 @@ import type { ApiModelCostLatency } from '@adea-ai/api-client/model-connections'
 
 import type { SelectableModel } from './lead-model-state'
 
-/**
- * How Customize orders its model pickers (adea-ai/control-plane#558). The order mirrors the
- * Control Plane's `rankModelCandidates`: price and latency are scaled within the listed set, so
- * one outlier cannot dominate and the result does not depend on units. It only orders models the
- * machine already reported as ready; it never admits one or changes a pick.
- */
-export type CostLatencyPreference = 'cost' | 'balanced' | 'latency'
-
-export const COST_LATENCY_PREFERENCES: ReadonlyArray<
-  Readonly<{ value: CostLatencyPreference; label: string; hint: string }>
-> = [
-  { value: 'cost', label: 'Cost', hint: 'Lowest price first' },
-  { value: 'balanced', label: 'Balanced', hint: 'Best mix of price and speed' },
-  { value: 'latency', label: 'Latency', hint: 'Fastest first' },
-]
-
 type Ranked = SelectableModel & { costLatency: ApiModelCostLatency }
 
 /** Scales a value to [1, 2] within the set; a set with one distinct value scales to 1. */
@@ -31,32 +15,25 @@ const idOf = (model: SelectableModel) =>
   `${model.choice.providerModel}\u0000${model.choice.connectionRef}`
 
 /**
- * Best first by the preference: `cost` by price then latency, `latency` by latency then price,
- * `balanced` by scaled price times scaled latency; quality tier, then the model, break ties.
- * A model with no price on record is never guessed at: it follows every ranked model, in the
- * order the machine listed it.
+ * How the model pickers are ordered: best mix of price and speed first. The order is the
+ * `balanced` one of the Control Plane's `rankModelCandidates`: scaled price times scaled latency,
+ * then quality tier, then the model. Both are scaled within the listed set, so one outlier cannot
+ * dominate and the result does not depend on units. It only orders models the machine already
+ * reported as ready; it never admits one or changes a pick. A model with no price on record is
+ * never guessed at: it follows every ranked model, in the order the machine listed it.
  */
-export function rankSelectableModels(
-  models: readonly SelectableModel[],
-  preference: CostLatencyPreference
-): SelectableModel[] {
+export function rankSelectableModels(models: readonly SelectableModel[]): SelectableModel[] {
   const ranked = models.filter((model): model is Ranked => model.costLatency !== undefined)
   const unranked = models.filter((model) => model.costLatency === undefined)
   const price = normalizer(ranked.map((model) => model.costLatency.priceMicrosPerMillionTokens))
   const latency = normalizer(ranked.map((model) => model.costLatency.latencyMs))
-  const keyed = ranked.map((model) => {
-    const p = price(model.costLatency.priceMicrosPerMillionTokens)
-    const l = latency(model.costLatency.latencyMs)
-    return {
-      model,
-      keys: preference === 'cost' ? [p, l] : preference === 'latency' ? [l, p] : [p * l],
-    }
-  })
+  const keyed = ranked.map((model) => ({
+    model,
+    key:
+      price(model.costLatency.priceMicrosPerMillionTokens) * latency(model.costLatency.latencyMs),
+  }))
   keyed.sort((left, right) => {
-    for (const [index, key] of left.keys.entries()) {
-      const delta = key - (right.keys[index] as number)
-      if (delta !== 0) return delta
-    }
+    if (left.key !== right.key) return left.key - right.key
     const quality = right.model.costLatency.qualityTier - left.model.costLatency.qualityTier
     if (quality !== 0) return quality
     const [a, b] = [idOf(left.model), idOf(right.model)]
