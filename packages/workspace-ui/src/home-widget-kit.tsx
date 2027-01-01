@@ -13,7 +13,6 @@ import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Eye } from '@lucide/solid'
 import {
   createContext,
-  createMemo,
   createSignal,
   For,
   onSettled,
@@ -25,7 +24,6 @@ import {
 import type { JSX } from '@solidjs/web'
 
 import { homeGaugeLabel, type HomeSettingsV1, type HomeWidgetPlacement } from './home-settings'
-import { sameWidgetItem } from './home-widget-row-equality'
 import { keyedRows } from './keyed-rows'
 import { visibleClock } from './visible-interval'
 
@@ -149,6 +147,16 @@ const TONE_FILL: Record<HomeTone, string> = {
   info: 'bg-info',
   neutral: 'bg-muted-foreground',
 }
+/** Bar segments run good to bad, so the bar reads left to right like a grade. */
+const TONE_ORDER: readonly HomeTone[] = [
+  'success',
+  'accent',
+  'info',
+  'warning',
+  'danger',
+  'neutral',
+]
+
 /** A row's state as a dot; a live one pulses. */
 export function Dot(props: { tone?: HomeTone; live?: boolean }) {
   return (
@@ -171,75 +179,18 @@ export function Dot(props: { tone?: HomeTone; live?: boolean }) {
 /** Segments a card has room for at their narrowest; more would run past its edge. */
 const MAX_SEGMENTS = 40
 
-const EMPTY_TONES: readonly HomeTone[] = []
-
-const sameTones = (left: readonly HomeTone[], right: readonly HomeTone[]) => {
-  if (left === right) return true
-  if (left.length !== right.length) return false
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return false
-  return true
-}
-
-const appendTones = (segments: HomeTone[], tone: HomeTone, count: number, share: number) => {
-  const length = Math.ceil(count * share)
-  for (let index = 0; index < length; index += 1) segments.push(tone)
-}
-
-/** One pass over the rows: six filters would scan every row six times on each refresh. */
-const toneSegments = (rows: readonly HomeRow[]): readonly HomeTone[] => {
-  const total = rows.length
-  if (total === 0) return EMPTY_TONES
-  let accent = 0
-  let success = 0
-  let warning = 0
-  let danger = 0
-  let info = 0
-  let neutral = 0
-  for (let index = 0; index < total; index += 1) {
-    const row = rows[index]!
-    switch (row.tone ?? 'neutral') {
-      case 'accent':
-        accent += 1
-        break
-      case 'success':
-        success += 1
-        break
-      case 'warning':
-        warning += 1
-        break
-      case 'danger':
-        danger += 1
-        break
-      case 'info':
-        info += 1
-        break
-      case 'neutral':
-        neutral += 1
-        break
-    }
-  }
-  const share = Math.min(1, MAX_SEGMENTS / total)
-  const segments: HomeTone[] = []
-  // Good to bad, so the bar reads left to right like a grade.
-  appendTones(segments, 'success', success, share)
-  appendTones(segments, 'accent', accent, share)
-  appendTones(segments, 'info', info, share)
-  appendTones(segments, 'warning', warning, share)
-  appendTones(segments, 'danger', danger, share)
-  appendTones(segments, 'neutral', neutral, share)
-  return segments
-}
-
 /**
  * A widget's rows at a glance: one segment per row, colored by its state, good to bad. A long list
  * is drawn in proportion, with at least one segment for each state it has.
  */
 export function ToneBar(props: { rows: readonly HomeRow[]; label: string }) {
-  const tones = createMemo<readonly HomeTone[]>((previous) => {
-    const next = toneSegments(props.rows)
-    return previous !== undefined && sameTones(previous, next) ? previous : next
-  })
+  const tones = () => {
+    const share = Math.min(1, MAX_SEGMENTS / props.rows.length)
+    return TONE_ORDER.flatMap((tone) => {
+      const count = props.rows.filter((row) => (row.tone ?? 'neutral') === tone).length
+      return Array.from({ length: Math.ceil(count * share) }, () => tone)
+    })
+  }
   return (
     <div
       role="img"
@@ -255,53 +206,35 @@ export function ToneBar(props: { rows: readonly HomeRow[]; label: string }) {
 
 /** One state per tone, counted, for a bar's accessible name: "2 Checks passed, 1 Checks failing". */
 export const toneSummary = (rows: readonly HomeRow[]) => {
-  const total = rows.length
-  if (total === 0) return ''
   const counts = new Map<string, number>()
-  for (let index = 0; index < total; index += 1) {
-    const status = rows[index]!.status
-    let name = 'Open'
-    if (status !== undefined && status !== null) {
-      const separator = status.lastIndexOf(' · ')
-      name = separator === -1 ? status : status.slice(separator + 3)
-    }
+  for (const row of rows) {
+    const name = row.status?.split(' · ').at(-1) ?? 'Open'
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
-  let summary = ''
-  for (const [name, count] of counts) {
-    summary = summary ? `${summary}, ${count} ${name}` : `${count} ${name}`
-  }
-  return summary
+  return [...counts].map(([name, count]) => `${count} ${name}`).join(', ')
 }
 
 export function UsageBarRow(row: HomeUsage) {
-  const label = createMemo(() => row.label)
-  const balanceLabel = createMemo(() => row.balanceLabel)
-  const percentLeft = createMemo(() => row.percentLeft)
-  const resets = createMemo(() => row.resets)
-  const shownBalance = () => {
-    const balance = balanceLabel()
-    if (balance !== undefined) return balance
-    const percent = percentLeft()
-    return percent !== undefined ? `${Math.round(percent)}%` : '—'
-  }
   return (
-    <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={resets()}>
+    <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={row.resets}>
       <span class="flex min-w-0 items-baseline gap-2 text-sm">
-        <span class="truncate" title={label()}>
-          {label()}
+        <span class="truncate" title={row.label}>
+          {row.label}
         </span>
-        <span class="ms-auto shrink-0 font-semibold tabular-nums">{shownBalance()}</span>
+        <span class="ms-auto shrink-0 font-semibold tabular-nums">
+          {row.balanceLabel ??
+            (row.percentLeft !== undefined ? `${Math.round(row.percentLeft)}%` : '—')}
+        </span>
       </span>
       {/* The tooltip only shows on hover: when it resets is in the row for a screen reader too. */}
-      <Show when={resets()}>
-        <span class="sr-only">{resets()}</span>
+      <Show when={row.resets}>
+        <span class="sr-only">{row.resets}</span>
       </Show>
-      <Show when={percentLeft() !== undefined}>
+      <Show when={row.percentLeft !== undefined}>
         <Progress
-          aria-label={`${label()} left`}
+          aria-label={`${row.label} left`}
           hideValue
-          value={Math.max(0, Math.min(100, percentLeft() ?? 0))}
+          value={Math.max(0, Math.min(100, row.percentLeft ?? 0))}
         />
       </Show>
     </div>
@@ -313,28 +246,11 @@ export function UsageBarRow(row: HomeUsage) {
  * no percentage denominator) with its short name.
  */
 export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
-  const label = createMemo(() => props.usage.label)
-  const balanceLabel = createMemo(() => props.usage.balanceLabel)
-  const resets = createMemo(() => props.usage.resets)
-  const percentLeft = createMemo(() => props.usage.percentLeft)
-  const hasPercent = () => percentLeft() !== undefined
-  const value = createMemo(() => Math.round(Math.max(0, Math.min(100, percentLeft() ?? 0))))
-  const shortLabel = createMemo(() => homeGaugeLabel(label()))
-  const tooltip = () => {
-    const product = label()
-    const balance = balanceLabel()
-    const reset = resets()
-    let text = product
-    if (balance) text = text ? `${text} · ${balance}` : balance
-    if (reset) text = text ? `${text} · ${reset}` : reset
-    return text
-  }
-  const ariaValueText = () => {
-    const balance = balanceLabel()
-    const valueText = balance ? `${balance} left (${value()}%)` : `${value()}% left`
-    const reset = resets()
-    return reset ? `${valueText}, ${reset}` : valueText
-  }
+  const hasPercent = () => props.usage.percentLeft !== undefined
+  const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft ?? 0)))
+  const shortLabel = () => homeGaugeLabel(props.usage.label)
+  const tooltip = () =>
+    [props.usage.label, props.usage.balanceLabel, props.usage.resets].filter(Boolean).join(' · ')
   // Accent while a quarter is left, warning under it, danger under a tenth.
   return (
     <Button
@@ -353,10 +269,10 @@ export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
             <span
               class={cn(
                 'truncate font-semibold tabular-nums text-foreground',
-                (balanceLabel()?.length ?? 0) > 6 ? 'text-xs' : 'text-sm'
+                (props.usage.balanceLabel?.length ?? 0) > 6 ? 'text-xs' : 'text-sm'
               )}
             >
-              {balanceLabel() ?? '—'}
+              {props.usage.balanceLabel ?? '—'}
             </span>
             <span class="truncate text-2xs text-muted-foreground">{shortLabel()}</span>
           </div>
@@ -369,7 +285,14 @@ export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
           high={24}
           optimum={100}
           label={shortLabel()}
-          aria-valuetext={ariaValueText()}
+          aria-valuetext={[
+            props.usage.balanceLabel
+              ? `${props.usage.balanceLabel} left (${value()}%)`
+              : `${value()}% left`,
+            props.usage.resets,
+          ]
+            .filter(Boolean)
+            .join(', ')}
           title={tooltip()}
           class="my-1.5 w-full"
         />
@@ -452,8 +375,6 @@ export function Empty(props: { icon?: JSX.Element; children: JSX.Element }) {
   )
 }
 
-type HomeRowSlot<T> = Readonly<{ key: string; slot: number; item: T }>
-
 /**
  * A widget's list. Every item renders so its height can be measured; items
  * past `visible` sit out of the flow, invisible, until Home has room for them.
@@ -468,37 +389,20 @@ export function RowList<T>(props: {
 }) {
   // A row belongs to its item: a refresh that moves it or changes what it says (an elapsed time
   // does every minute) updates it in place, with any focus in it. Items are plain data, so equal
-  // JSON means nothing to update. Reusing unchanged slot entries keeps equal refreshes from
-  // allocating rows or waking keyed entries; structural equality avoids two JSON strings per row.
-  const used = new Map<string, number>()
-  const scratch: HomeRowSlot<T>[] = []
-  const projection = createMemo<readonly HomeRowSlot<T>[]>((previous) => {
-    const items = props.items
-    const limit = Math.min(items.length, MAX_ROWS)
-    used.clear()
-    scratch.length = limit
-    let sameOrder = previous !== undefined && previous.length === limit
-    for (let slot = 0; slot < limit; slot += 1) {
-      const item = items[slot]!
-      const base = props.rowKey(item, slot)
-      const repeat = used.get(base) ?? 0
-      used.set(base, repeat + 1)
-      const key = repeat ? `${base}#${repeat}` : base
-      const old = previous?.[slot]
-      const entry: HomeRowSlot<T> =
-        old !== undefined && old.slot === slot && old.key === key && sameWidgetItem(old.item, item)
-          ? old
-          : { key, slot, item }
-      scratch[slot] = entry
-      if (sameOrder && previous![slot] !== entry) sameOrder = false
-    }
-    if (sameOrder) return previous!
-    return scratch.slice(0, limit)
-  })
+  // JSON means nothing to update.
   const slots = keyedRows(
-    () => projection(),
+    () => {
+      const used = new Map<string, number>()
+      return props.items.slice(0, MAX_ROWS).map((item, slot) => {
+        const base = props.rowKey(item, slot)
+        const repeat = used.get(base) ?? 0
+        used.set(base, repeat + 1)
+        return { key: repeat ? `${base}#${repeat}` : base, slot, item }
+      })
+    },
     (entry) => entry.key,
-    (previous, next) => previous === next
+    (previous, next) =>
+      previous.slot === next.slot && JSON.stringify(previous.item) === JSON.stringify(next.item)
   )
   return (
     <div
@@ -525,8 +429,6 @@ export function RowList<T>(props: {
   )
 }
 
-const homeRowKey = (row: HomeRow) => row.id
-
 /** One line per row: state dot, reference, title, muted context, then a figure at the end. */
 export function Rows(props: {
   rows?: readonly HomeRow[]
@@ -536,7 +438,7 @@ export function Rows(props: {
 }) {
   return (
     <Show when={props.rows?.length} fallback={<Empty>{props.empty}</Empty>}>
-      <RowList items={props.rows!} visible={props.visible} rowKey={homeRowKey}>
+      <RowList items={props.rows!} visible={props.visible} rowKey={(row) => row.id}>
         {(row) => (
           <ListRow
             as="button"

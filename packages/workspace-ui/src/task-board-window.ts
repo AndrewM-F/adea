@@ -18,6 +18,35 @@ export type TaskLaneWindow<T> = Readonly<{
   laneEnds: ReadonlySet<string>
 }>
 
+/**
+ * The cards each lane mounts: the first `limit(lane)` of the lane, plus any card `keep` names (the
+ * open task, a card just moved), so a card the person is acting on is never windowed away.
+ */
+export function windowTaskLanes<T extends Pick<TaskSummary, 'id' | 'lifecycleState'>>(
+  tasks: readonly T[],
+  limit: (lane: string) => number,
+  keep: (id: string) => boolean = () => false
+): TaskLaneWindow<T> {
+  const laneTotals = new Map<string, number>()
+  const lastShown = new Map<string, string>()
+  const shownCount = new Map<string, number>()
+  const shown: T[] = []
+  for (const task of tasks) {
+    const lane = task.lifecycleState
+    const index = laneTotals.get(lane) ?? 0
+    laneTotals.set(lane, index + 1)
+    if (index < limit(lane) || keep(task.id)) {
+      shown.push(task)
+      lastShown.set(lane, task.id)
+      shownCount.set(lane, (shownCount.get(lane) ?? 0) + 1)
+    }
+  }
+  const laneEnds = new Set<string>()
+  for (const [lane, total] of laneTotals)
+    if (total > (shownCount.get(lane) ?? 0)) laneEnds.add(lastShown.get(lane)!)
+  return { tasks: shown, laneTotals, laneEnds }
+}
+
 const searchText = new WeakMap<object, string>()
 
 /**

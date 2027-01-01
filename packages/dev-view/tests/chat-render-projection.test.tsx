@@ -1,7 +1,6 @@
-// The chat cards render immutable transcript/tray/queue/usage snapshots. An unchanged
-// refresh must reuse their projections instead of rescanning, reparsing or reformatting
-// every row; a new snapshot must still update exactly once with the same wording,
-// status, controls, focus and accessible names.
+// The chat cards draw immutable transcript, tray, queue and usage snapshots: an unchanged refresh
+// leaves every card as it is, and a new snapshot updates its wording, status, controls, focus and
+// accessible names.
 import { afterAll, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -18,102 +17,6 @@ const { ResultLine } = await import('../src/chat/chat-results')
 const { ChatUsage } = await import('../src/chat/chat-usage')
 
 afterAll(() => GlobalRegistrator.unregister())
-
-type Counters = Record<string, number>
-const counter = (): { counts: Counters; bump(key: string): void; reset(): void } => {
-  const counts: Counters = {}
-  return {
-    counts,
-    bump(key) {
-      counts[key] = (counts[key] ?? 0) + 1
-    },
-    reset() {
-      for (const key of Object.keys(counts)) delete counts[key]
-    },
-  }
-}
-const sum = (counts: Counters, prefix: string) =>
-  Object.entries(counts)
-    .filter(([key]) => key.startsWith(prefix))
-    .reduce((total, [, value]) => total + value, 0)
-
-function countedFields<T extends Record<string, unknown>>(
-  source: T,
-  hit: (key: string) => void,
-  prefix: string,
-  fields: readonly string[]
-): T {
-  const target: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(source)) {
-    if (fields.includes(key)) {
-      Object.defineProperty(target, key, {
-        enumerable: true,
-        get() {
-          hit(`${prefix}.${key}`)
-          return value
-        },
-      })
-    } else target[key] = value
-  }
-  return target as T
-}
-
-function countedArray<T>(
-  values: readonly T[],
-  hit: (key: string) => void,
-  prefix: string
-): readonly T[] {
-  return new Proxy([...values], {
-    get(target, property, receiver) {
-      if (typeof property === 'string' && /^(0|[1-9][0-9]*)$/.test(property))
-        hit(`${prefix}[index]`)
-      else if (property === 'length') hit(`${prefix}.length`)
-      else if (
-        property === 'map' ||
-        property === 'filter' ||
-        property === 'some' ||
-        property === 'flatMap' ||
-        property === 'slice' ||
-        property === 'forEach' ||
-        property === 'every'
-      )
-        hit(`${prefix}.${property}`)
-      else if (property === Symbol.iterator) hit(`${prefix}.iterator`)
-      return Reflect.get(target, property, receiver)
-    },
-  })
-}
-
-function countFormats() {
-  const formats = counter()
-  const RealIntlNumberFormat = Intl.NumberFormat
-  const RealDate = Date
-  class CountingDate extends RealDate {
-    constructor(...args: ConstructorParameters<typeof Date>) {
-      super(...args)
-      if (args.length > 0) formats.bump('date.construct')
-    }
-    override toISOString() {
-      formats.bump('date.toISOString')
-      return super.toISOString()
-    }
-  }
-  const CountingNumberFormat = new Proxy(RealIntlNumberFormat, {
-    construct(target, args, newTarget) {
-      formats.bump('intl.NumberFormat')
-      return Reflect.construct(target, args, newTarget)
-    },
-  })
-  Intl.NumberFormat = CountingNumberFormat as typeof Intl.NumberFormat
-  globalThis.Date = CountingDate as DateConstructor
-  return {
-    formats,
-    restore() {
-      Intl.NumberFormat = RealIntlNumberFormat
-      globalThis.Date = RealDate
-    },
-  }
-}
 
 function mount(node: () => unknown) {
   const host = document.createElement('div')
@@ -137,7 +40,6 @@ const button = (host: HTMLElement, label: string) =>
 // --- Approvals -------------------------------------------------------------
 
 function approvalRow(
-  hit: (key: string) => void,
   index: number,
   overrides: { item?: Record<string, unknown>; outcome?: Record<string, unknown> } = {}
 ) {
@@ -181,32 +83,14 @@ function approvalRow(
           ...overrides.outcome,
         }
       : overrides.outcome
-  return {
-    item: countedFields(item, hit, 'approval.item', [
-      'id',
-      'label',
-      'kind',
-      'text',
-      'requestContext',
-      'requestContextIncomplete',
-      'state',
-      'interaction',
-      'event',
-    ]),
-    outcome:
-      outcome === undefined
-        ? undefined
-        : countedFields(outcome, hit, 'approval.outcome', ['decision', 'decidedAt']),
-  }
+  return { item, outcome }
 }
 
-test('approvals reuse card projections and keep answers, details and dates exact', async () => {
-  const counts = counter()
-  const rows = Array.from({ length: 60 }, (_, index) => approvalRow(counts.bump, index))
+test('approvals keep answers, details and dates exact across refreshes and updates', async () => {
+  const rows = Array.from({ length: 60 }, (_, index) => approvalRow(index))
   const resolvedCalls: Array<{ eventId: string; resolution: string }> = []
   let setTick!: (fn: (value: number) => number) => void
   let setUpdated!: (value: ReturnType<typeof approvalRow> | undefined) => void
-  let restoreFormats: (() => void) | undefined
   const view = mount(() => {
     const [tick, changeTick] = createSignal(0)
     const [updated, changeUpdated] = createSignal<ReturnType<typeof approvalRow> | undefined>()
@@ -248,18 +132,14 @@ test('approvals reuse card projections and keep answers, details and dates exact
     expect(clipped.textContent).toContain('Request preview (incomplete)')
     expect(clipped.textContent).toContain('Request too large to show')
 
-    // Same item/outcome objects on an unchanged refresh: no card operand or date work.
-    const formats = countFormats()
-    restoreFormats = formats.restore
-    counts.reset()
-    formats.formats.reset()
+    // An unchanged refresh changes nothing.
+    const before = view.host.innerHTML
     setTick((value) => value + 1)
     flush()
-    expect(counts.counts).toEqual({})
-    expect(formats.formats.counts).toEqual({})
+    expect(view.host.innerHTML).toBe(before)
 
-    // A changed item/outcome reads and formats once, and the card updates.
-    const next = approvalRow(counts.bump, 0, {
+    // A changed item or outcome updates its card.
+    const next = approvalRow(0, {
       item: {
         label: 'Changed approval',
         requestContext: `Changed ${'long '.repeat(120)}tail`,
@@ -272,23 +152,16 @@ test('approvals reuse card projections and keep answers, details and dates exact
         decidedAt: '2026-10-15T11:22:00.000Z',
       },
     })
-    counts.reset()
-    formats.formats.reset()
     setUpdated(next)
     flush()
-    expect(formats.formats.counts['date.construct']).toBe(1)
-    expect(formats.formats.counts['date.toISOString']).toBe(1)
     const changed = view.host.querySelector('[data-entry-id="approval-0"]')!
     expect(changed.textContent).toContain('Changed approval')
     expect(changed.textContent).toContain('Approved at 2026-10-15 11:22 UTC')
-    restoreFormats?.()
-    restoreFormats = undefined
 
     expect(button(changed as HTMLElement, 'Approve')).toBeUndefined()
     expect(changed.textContent).toContain('Approved')
 
     const actionRow = view.host.querySelector('[data-entry-id="approval-1"]')!
-    counts.reset()
     const approve = button(actionRow as HTMLElement, 'Approve')!
     approve.focus()
     approve.click()
@@ -298,9 +171,7 @@ test('approvals reuse card projections and keep answers, details and dates exact
     expect(button(actionRow as HTMLElement, 'Approve')!.getAttribute('aria-disabled')).toBe('true')
     expect(button(actionRow as HTMLElement, 'Deny')!.getAttribute('aria-disabled')).toBe('true')
     expect(actionRow.textContent).toContain('Answer sent. Waiting for the agent.')
-    expect(counts.counts['approval.item.event']).toBe(1)
   } finally {
-    restoreFormats?.()
     view.dispose()
   }
 })
@@ -325,16 +196,8 @@ const followSnapshot = (version: number, over: Record<string, unknown> = {}) => 
   ...over,
 })
 
-test('follow-ups project a snapshot once and keep removal, pending and wording exact', async () => {
-  const counts = counter()
-  const items = countedArray(
-    followSnapshot(1).items.map((item) =>
-      countedFields(item, counts.bump, 'follow.item', ['id', 'text', 'state'])
-    ),
-    counts.bump,
-    'follow.items'
-  )
-  const snapshot = { ...followSnapshot(1), items }
+test('follow-ups keep removal, pending and wording exact', async () => {
+  const snapshot = followSnapshot(1)
   const removed: string[] = []
   let delivered = 0
   let setView!: (value: Record<string, unknown>) => void
@@ -365,25 +228,20 @@ test('follow-ups project a snapshot once and keep removal, pending and wording e
     const sendNext = button(view.host, 'Send next')!
     expect(sendNext.disabled).toBe(false)
 
-    // A new view wrapper carrying the same snapshot: no item mapping or fixture reads.
-    counts.reset()
+    // A new view of the same snapshot changes nothing.
+    const before = view.host.innerHTML
     setView({ status: 'ready', snapshot, notice: undefined })
     flush()
-    expect(sum(counts.counts, 'follow.')).toBe(0)
+    expect(view.host.innerHTML).toBe(before)
 
-    // A new snapshot maps its items once; a pending change hides removal and disables Send next.
-    counts.reset()
+    // A message being handed over cannot be removed; a pending change hides removal and disables Send next.
     const nextBase = followSnapshot(2)
-    const nextItems = countedArray(
-      nextBase.items.map((item, index) => (index === 1 ? { ...item, state: 'dispatching' } : item)),
-      counts.bump,
-      'follow.next'
+    const nextItems = nextBase.items.map((item, index) =>
+      index === 1 ? { ...item, state: 'dispatching' } : item
     )
     const next = { ...nextBase, items: nextItems }
     setView({ status: 'ready', snapshot: next })
     flush()
-    expect(counts.counts['follow.next.map']).toBe(1)
-    expect(counts.counts['follow.next[index]']).toBeLessThanOrEqual(16 * 4)
     expect(view.host.querySelectorAll('[data-slot="queue-follow-up-remove"]')).toHaveLength(15)
     setView({ status: 'ready', snapshot: next, pending: 'deliver' })
     flush()
@@ -436,12 +294,7 @@ const attachmentStates = [
   'unreconciled',
 ] as const
 
-function attachmentItem(
-  hit: (key: string) => void,
-  index: number,
-  stateOverride?: string,
-  messageOverride?: string
-) {
+function attachmentItem(index: number, stateOverride?: string, messageOverride?: string) {
   const state = (stateOverride ?? attachmentStates[index % attachmentStates.length]) as string
   const source: Record<string, unknown> = {
     id: `att-${index}`,
@@ -458,29 +311,19 @@ function attachmentItem(
           : {}),
     ...(messageOverride !== undefined ? { message: messageOverride } : {}),
   }
-  return countedFields(source, hit, 'att.item', [
-    'id',
-    'name',
-    'byteLength',
-    'state',
-    'previewSrc',
-    'message',
-    'retryable',
-  ])
+  return source
 }
 
-test('attachments scan each tray snapshot once and keep labels, notices and actions exact', () => {
+test('attachments keep labels, notices and actions exact', () => {
   const warning = spyOn(toast, 'warning')
   const error = spyOn(toast, 'error')
   const dismiss = spyOn(toast, 'dismiss')
-  const counts = counter()
-  const items = Array.from({ length: 80 }, (_, index) => attachmentItem(counts.bump, index))
-  const initialItems = countedArray(items, counts.bump, 'att.items')
+  const items = Array.from({ length: 80 }, (_, index) => attachmentItem(index))
   const removed: string[] = []
   const retried: string[] = []
   let setView!: (value: Record<string, unknown>) => void
   const view = mount(() => {
-    const [state, change] = createSignal({ items: initialItems })
+    const [state, change] = createSignal({ items })
     setView = change as never
     return (
       <ChatAttachments
@@ -510,24 +353,16 @@ test('attachments scan each tray snapshot once and keep labels, notices and acti
     expect(button(view.host, 'Try again')).toBeDefined()
     expect(warning.mock.calls.length + error.mock.calls.length).toBeGreaterThan(0)
 
-    // Same items array in a new view wrapper: no rescan or row reads.
-    counts.reset()
-    setView({ items: initialItems })
+    // A new view of the same items changes nothing.
+    const before = view.host.innerHTML
+    setView({ items })
     flush()
-    expect(sum(counts.counts, 'att.')).toBe(0)
+    expect(view.host.innerHTML).toBe(before)
 
-    // One changed item: one state read per item for the stored line, and the changed row only.
-    counts.reset()
-    const next = items.map((item, index) =>
-      index === 5 ? attachmentItem(counts.bump, index, 'stored') : item
-    )
-    setView({ items: countedArray(next, counts.bump, 'att.itemsNext') })
+    // One item changes state.
+    const next = items.map((item, index) => (index === 5 ? attachmentItem(index, 'stored') : item))
+    setView({ items: next })
     flush()
-    expect(counts.counts['att.itemsNext.filter']).toBeUndefined()
-    expect(counts.counts['att.itemsNext.map']).toBeUndefined()
-    expect(counts.counts['att.itemsNext.some']).toBeUndefined()
-    expect(counts.counts['att.item.state']).toBeLessThanOrEqual(items.length + 2)
-    expect(counts.counts['att.item.message'] ?? 0).toBeLessThanOrEqual(2)
 
     const remove = view.host.querySelector<HTMLButtonElement>('[data-attachment-remove]')!
     remove.focus()
@@ -537,7 +372,7 @@ test('attachments scan each tray snapshot once and keep labels, notices and acti
     expect(retried).toEqual(['att-6'])
 
     // All items non-stored: the stored line disappears, leaving its sr-only live region.
-    setView({ items: [attachmentItem(counts.bump, 7, 'failed', 'still refused')] })
+    setView({ items: [attachmentItem(7, 'failed', 'still refused')] })
     flush()
     expect(view.host.querySelector('[data-chat-attachments-status]')).toBeNull()
     expect(view.host.textContent).not.toContain('Stored on this device')
@@ -552,50 +387,28 @@ test('attachments scan each tray snapshot once and keep labels, notices and acti
 
 // --- Usage -----------------------------------------------------------------
 
-function usageFigure(hit: (key: string) => void, index: number, amountOverride?: string) {
-  const breakdown = countedFields(
-    {
-      input: 100 + index,
-      output: 20 + index,
-      cacheRead: 500 + index,
-      cacheWrite: 10,
-      reasoning: 5,
-    },
-    hit,
-    'usage.breakdown',
-    ['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning']
-  )
-  const cost = countedFields(
-    {
-      amount:
-        amountOverride ??
-        (index % 2 === 0 ? (0.001 * (index + 1)).toFixed(6) : (2.5 + index * 0.3).toFixed(2)),
-      currency: 'USD',
-    },
-    hit,
-    'usage.cost',
-    ['amount', 'currency']
-  )
-  const model = countedFields(
-    { providerId: 'anthropic', modelId: `model-${index % 3}` },
-    hit,
-    'usage.model',
-    ['providerId', 'modelId']
-  )
-  return countedFields(
-    { model, used: 1000 + index * 31, total: 200_000, breakdown, cost },
-    hit,
-    'usage',
-    ['used', 'total', 'breakdown', 'cost', 'model']
-  )
+function usageFigure(index: number, amountOverride?: string) {
+  const breakdown = {
+    input: 100 + index,
+    output: 20 + index,
+    cacheRead: 500 + index,
+    cacheWrite: 10,
+    reasoning: 5,
+  }
+  const cost = {
+    amount:
+      amountOverride ??
+      (index % 2 === 0 ? (0.001 * (index + 1)).toFixed(6) : (2.5 + index * 0.3).toFixed(2)),
+    currency: 'USD',
+  }
+  const model = { providerId: 'anthropic', modelId: `model-${index % 3}` }
+  return { model, used: 1000 + index * 31, total: 200_000, breakdown, cost }
 }
 
-test('usage figures and cost keep exact text and skip unchanged refreshes', () => {
-  const counts = counter()
-  const values = Array.from({ length: 12 }, (_, index) => usageFigure(counts.bump, index))
+test('usage figures and cost keep exact text across refreshes and updates', () => {
+  const values = Array.from({ length: 12 }, (_, index) => usageFigure(index))
   let setTick!: (fn: (value: number) => number) => void
   let setUpdated!: (value: { index: number; value: ReturnType<typeof usageFigure> }) => void
-  let restoreFormats: (() => void) | undefined
   const view = mount(() => {
     const [tick, changeTick] = createSignal(0)
     const [updated, changeUpdated] = createSignal<{
@@ -626,30 +439,18 @@ test('usage figures and cost keep exact text and skip unchanged refreshes', () =
     const trigger = view.host.querySelector<HTMLButtonElement>('button[data-slot="context"]')!
     expect(trigger.getAttribute('aria-label')).toMatch(/^\d+% of context used/)
     expect(trigger.textContent).toMatch(/\d+%/)
-
-    const formats = countFormats()
-    restoreFormats = formats.restore
-    counts.reset()
-    formats.formats.reset()
+    const before = view.host.innerHTML
     setTick((value) => value + 1)
     flush()
-    expect(counts.counts).toEqual({})
-    expect(formats.formats.counts).toEqual({})
+    expect(view.host.innerHTML).toBe(before)
 
-    // One changed usage updates its own figures/cost exactly once.
-    const changed = usageFigure(counts.bump, 7, '1.23')
-    counts.reset()
-    formats.formats.reset()
+    // One changed usage updates its own figures and cost.
+    const changed = usageFigure(7, '1.23')
     setUpdated({ index: 0, value: changed })
     flush()
-    expect(counts.counts['usage.cost.amount']).toBeLessThanOrEqual(2)
-    expect(counts.counts['usage.used']).toBeLessThanOrEqual(2)
     expect(view.host.querySelector('[data-usage-cost]')!.textContent).toContain('Cost $1.23')
     expect(view.host.querySelector('[data-usage-cost]')!.getAttribute('title')).toBe('1.23 USD')
-    restoreFormats?.()
-    restoreFormats = undefined
   } finally {
-    restoreFormats?.()
     view.dispose()
   }
 })
@@ -663,192 +464,115 @@ const resultEntry = (result: Record<string, unknown>, id: string) => ({
   result,
 })
 
-const terminalResult = (hit: (key: string) => void, index: number, text?: string) => {
+const terminalResult = (index: number, text?: string) => {
   const spans = Array.from({ length: 40 }, (_, span) => ({
     start: span * 10,
     end: span * 10 + 5,
     style: span % 2 === 0 ? { fg: 2, bold: true as const } : {},
   }))
-  return countedFields(
-    {
-      type: 'terminal',
-      terminalId: `term-${index}`,
-      commandId: `cmd-${index}`,
-      command: `bun test pkg-${index}`,
-      phase: 'finished',
-      status: index % 2 === 0 ? 'failed' : 'succeeded',
-      text: text ?? `output ${index}\n` + 'line\n'.repeat(20),
-      spans: countedArray(spans, hit, 'terminal.spans'),
-      cut: index === 0,
-      exitCode: index % 2 === 0 ? 1 : 0,
-      durationMs: 125_000,
-      streams: index === 0 ? ['stdout', 'stderr'] : ['combined'],
-    },
-    hit,
-    'terminal',
-    ['text', 'spans', 'status', 'command', 'durationMs', 'cut', 'streams', 'exitCode']
-  )
+  return {
+    type: 'terminal',
+    terminalId: `term-${index}`,
+    commandId: `cmd-${index}`,
+    command: `bun test pkg-${index}`,
+    phase: 'finished',
+    status: index % 2 === 0 ? 'failed' : 'succeeded',
+    text: text ?? `output ${index}\n` + 'line\n'.repeat(20),
+    spans,
+    cut: index === 0,
+    exitCode: index % 2 === 0 ? 1 : 0,
+    durationMs: 125_000,
+    streams: index === 0 ? ['stdout', 'stderr'] : ['combined'],
+  }
 }
 
 test('result lines keep output, status, files, plans, tasks and checkpoints exact across updates', () => {
-  const counts = counter()
-  const terminal = resultEntry(terminalResult(counts.bump, 0), 'terminal-0')
+  const terminal = resultEntry(terminalResult(0), 'terminal-0')
   const failure = resultEntry(
-    countedFields(
-      {
-        type: 'failure',
-        failureId: 'failure-0',
-        name: 'Failure 0',
-        message: `boom 0: ${'detail '.repeat(40)}\nsecond line`,
-        frames: countedArray(
-          [0, 1].map((frame) =>
-            countedFields(
-              {
-                functionName: `fn${frame}`,
-                location: `packages/pkg/file-${frame}.ts`,
-                line: frame + 1,
-                column: 2,
-              },
-              counts.bump,
-              'failure.frame',
-              ['functionName', 'location', 'line', 'column']
-            )
-          ),
-          counts.bump,
-          'failure.frames'
-        ),
-      },
-      counts.bump,
-      'failure',
-      ['failureId', 'name', 'message', 'frames']
-    ),
+    {
+      type: 'failure',
+      failureId: 'failure-0',
+      name: 'Failure 0',
+      message: `boom 0: ${'detail '.repeat(40)}\nsecond line`,
+      frames: [0, 1].map((frame) => ({
+        functionName: `fn${frame}`,
+        location: `packages/pkg/file-${frame}.ts`,
+        line: frame + 1,
+        column: 2,
+      })),
+    },
     'failure-0'
   )
   const files = resultEntry(
-    countedFields(
-      {
-        type: 'files',
-        changeSetId: 'change-0',
-        files: countedArray(
-          [
-            { path: 'src/a.ts', change: 'added', additions: 3, deletions: 0 },
-            { path: 'src/b.ts', change: 'modified', additions: 2, deletions: 1 },
-            {
-              path: 'src/c.ts',
-              change: 'renamed',
-              previousPath: 'src/old.ts',
-              additions: 0,
-              deletions: 0,
-            },
-          ].map((file) =>
-            countedFields(file, counts.bump, 'files.file', [
-              'path',
-              'change',
-              'previousPath',
-              'additions',
-              'deletions',
-            ])
-          ),
-          counts.bump,
-          'files.list'
-        ),
-        complete: true,
-        summary: { files: 3, additions: 5, deletions: 1 },
-      },
-      counts.bump,
-      'files',
-      ['files', 'complete', 'summary']
-    ),
+    {
+      type: 'files',
+      changeSetId: 'change-0',
+      files: [
+        { path: 'src/a.ts', change: 'added', additions: 3, deletions: 0 },
+        { path: 'src/b.ts', change: 'modified', additions: 2, deletions: 1 },
+        {
+          path: 'src/c.ts',
+          change: 'renamed',
+          previousPath: 'src/old.ts',
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+      complete: true,
+      summary: { files: 3, additions: 5, deletions: 1 },
+    },
     'files-0'
   )
   const plan = resultEntry(
-    countedFields(
-      {
-        type: 'plan',
-        planId: 'plan-0',
-        status: 'in_progress',
-        title: 'Plan 0',
-        items: countedArray(
-          [
-            { id: 'step-0', title: 'Step 0', status: 'completed', description: 'first' },
-            { id: 'step-1', title: 'Step 1', status: 'in_progress', description: 'second' },
-            { id: 'step-2', title: 'Step 2', status: 'pending' },
-          ].map((item) =>
-            countedFields(item, counts.bump, 'plan.item', ['id', 'title', 'status', 'description'])
-          ),
-          counts.bump,
-          'plan.items'
-        ),
-        complete: true,
-      },
-      counts.bump,
-      'plan',
-      ['status', 'title', 'items', 'complete', 'summary']
-    ),
+    {
+      type: 'plan',
+      planId: 'plan-0',
+      status: 'in_progress',
+      title: 'Plan 0',
+      items: [
+        { id: 'step-0', title: 'Step 0', status: 'completed', description: 'first' },
+        { id: 'step-1', title: 'Step 1', status: 'in_progress', description: 'second' },
+        { id: 'step-2', title: 'Step 2', status: 'pending' },
+      ],
+      complete: true,
+    },
     'plan-0'
   )
   const task = resultEntry(
-    countedFields(
-      {
-        type: 'task',
-        taskId: 'task-0',
-        title: 'Task 0',
-        status: 'in_progress',
-        description: 'Task description',
-        todos: countedArray(
-          [
-            { id: 'todo-0', title: 'Todo 0', status: 'completed', description: 'done' },
-            { id: 'todo-1', title: 'Todo 1', status: 'pending', description: 'next' },
-          ].map((item) =>
-            countedFields(item, counts.bump, 'task.todo', ['id', 'title', 'status', 'description'])
-          ),
-          counts.bump,
-          'task.todos'
-        ),
-      },
-      counts.bump,
-      'task',
-      ['title', 'status', 'description', 'todos']
-    ),
+    {
+      type: 'task',
+      taskId: 'task-0',
+      title: 'Task 0',
+      status: 'in_progress',
+      description: 'Task description',
+      todos: [
+        { id: 'todo-0', title: 'Todo 0', status: 'completed', description: 'done' },
+        { id: 'todo-1', title: 'Todo 1', status: 'pending', description: 'next' },
+      ],
+    },
     'task-0'
   )
   const checkpoint = resultEntry(
-    countedFields(
-      {
-        type: 'checkpoint',
-        checkpointId: 'cp-0',
-        name: 'Checkpoint 0',
-        createdAt: '2026-10-14T10:00:00.000Z',
-        restorable: true,
-      },
-      counts.bump,
-      'checkpoint',
-      ['checkpointId', 'name', 'createdAt', 'restorable']
-    ),
+    {
+      type: 'checkpoint',
+      checkpointId: 'cp-0',
+      name: 'Checkpoint 0',
+      createdAt: '2026-10-14T10:00:00.000Z',
+      restorable: true,
+    },
     'checkpoint-0'
   )
   const planIncomplete = resultEntry(
-    countedFields(
-      {
-        type: 'plan',
-        planId: 'plan-1',
-        status: 'in_progress',
-        title: 'Open plan',
-        items: countedArray(
-          [
-            { id: 'open-0', title: 'Open step', status: 'in_progress', description: 'work' },
-            { id: 'open-1', title: 'Later step', status: 'pending' },
-          ].map((item) =>
-            countedFields(item, counts.bump, 'plan.item', ['id', 'title', 'status', 'description'])
-          ),
-          counts.bump,
-          'plan.items'
-        ),
-      },
-      counts.bump,
-      'plan',
-      ['status', 'title', 'items', 'complete', 'summary']
-    ),
+    {
+      type: 'plan',
+      planId: 'plan-1',
+      status: 'in_progress',
+      title: 'Open plan',
+      items: [
+        { id: 'open-0', title: 'Open step', status: 'in_progress', description: 'work' },
+        { id: 'open-1', title: 'Later step', status: 'pending' },
+      ],
+    },
     'plan-1'
   )
   const entries = [terminal, failure, files, plan, task, checkpoint, planIncomplete]
@@ -917,11 +641,11 @@ test('result lines keep output, status, files, plans, tasks and checkpoints exac
     expect(taskLine.textContent).toContain('Todo 0')
     expect(taskLine.textContent).toContain('Todo 1')
 
-    // Unchanged refresh: no result projection rereads any fixture.
-    counts.reset()
+    // An unchanged refresh changes nothing.
+    const before = view.host.innerHTML
     setTick((value) => value + 1)
     flush()
-    expect(counts.counts).toEqual({})
+    expect(view.host.innerHTML).toBe(before)
 
     // Live changes update in-progress wording and task status.
     setLive(false)
@@ -930,12 +654,8 @@ test('result lines keep output, status, files, plans, tasks and checkpoints exac
     setLive(true)
     flush()
 
-    // Update a terminal result: its new output is built once and rendered.
-    counts.reset()
-    const nextTerminal = resultEntry(
-      terminalResult(counts.bump, 0, 'updated output\n'),
-      'terminal-0'
-    )
+    // Update a terminal result: its new output is rendered.
+    const nextTerminal = resultEntry(terminalResult(0, 'updated output\n'), 'terminal-0')
     setUpdated({ index: 0, entry: nextTerminal })
     flush()
     const terminalLine = view.host.querySelector('[data-result="terminal"]')!
@@ -943,11 +663,8 @@ test('result lines keep output, status, files, plans, tasks and checkpoints exac
     ;(terminalLine.querySelector('button') as HTMLButtonElement).click()
     flush()
     expect(terminalLine.textContent).toContain('updated output')
-    expect(counts.counts['terminal.spans[index]']).toBe(40)
-    counts.reset()
     setTick((value) => value + 1)
     flush()
-    expect(counts.counts['terminal.spans[index]']).toBeUndefined()
 
     // Open failure stacks and file lists keep their exact content.
     ;(failureLine.querySelector('button') as HTMLButtonElement).click()
@@ -994,52 +711,13 @@ test('a large test run projects in linear time with the same counts and failures
     failures: [failure],
     complete: true,
   }
-  const counts = counter()
-  const countedSuites = countedArray(
-    suites.map((suite) =>
-      countedFields(suite, counts.bump, 'suite', ['suiteId', 'name', 'status', 'durationMs'])
-    ),
-    counts.bump,
-    'suites'
-  )
-  const countedTests = countedArray(
-    tests.map((testCase) =>
-      countedFields(testCase, counts.bump, 'test', [
-        'testId',
-        'name',
-        'status',
-        'suiteId',
-        'durationMs',
-      ])
-    ),
-    counts.bump,
-    'tests'
-  )
-  const countedFailure = countedFields(failure, counts.bump, 'failure', [
-    'failureId',
-    'name',
-    'message',
-    'frames',
-  ])
-  const countedResult = countedFields(
-    {
-      ...result,
-      suites: countedSuites,
-      tests: countedTests,
-      failures: countedArray([countedFailure], counts.bump, 'failures'),
-    },
-    counts.bump,
-    'run',
-    ['status', 'summary', 'suites', 'tests', 'failures', 'complete']
-  )
-  const countedEntry = resultEntry(countedResult, 'testrun-0')
+  const entry = resultEntry(result, 'testrun-0')
   const view = mount(() => (
     <Trace>
-      <ResultLine entry={() => countedEntry as never} live={() => true} />
+      <ResultLine entry={() => entry as never} live={() => true} />
     </Trace>
   ))
   try {
-    counts.reset()
     let yields = 0
     const originalIterator = Array.prototype[Symbol.iterator]
     // oxlint-disable-next-line no-extend-native -- count array iteration for the O(n²) guard
@@ -1066,11 +744,8 @@ test('a large test run projects in linear time with the same counts and failures
     expect(view.host.textContent).toContain('400 passed')
     expect(view.host.textContent).toContain('Loose failure')
     expect(view.host.textContent).toContain('no test names this failure')
-    // Four redundant O(n²) suite rebuilds copied tens of thousands of entries; one linear
-    // projection reads each test once plus UI overhead.
+    // Grouping the tests by copying each group would pass tens of thousands of entries.
     expect(yields).toBeLessThan(20_000)
-    expect(counts.counts['tests[index]']).toBeLessThanOrEqual(testCount * 3)
-    expect(counts.counts['run.tests']).toBeLessThanOrEqual(2)
   } finally {
     view.dispose()
   }
@@ -1128,9 +803,8 @@ test('an open test run updates suites and unattached failures when its result ch
   }
 })
 
-test('a folded terminal builds no output until opened and rebuilds once per new result', () => {
-  const counts = counter()
-  const entry = resultEntry(terminalResult(counts.bump, 0, 'unique-output-marker'), 'terminal-0')
+test('a folded terminal builds no output until opened and draws each new result', () => {
+  const entry = resultEntry(terminalResult(0, 'unique-output-marker'), 'terminal-0')
   let setEntry!: (value: ReturnType<typeof resultEntry>) => void
   const view = mount(() => {
     const [current, change] = createSignal(entry)
@@ -1143,19 +817,15 @@ test('a folded terminal builds no output until opened and rebuilds once per new 
   })
   try {
     expect(view.host.textContent).not.toContain('unique-output-marker')
-    expect(counts.counts['terminal.spans[index]']).toBeUndefined()
     const trigger = view.host.querySelector<HTMLButtonElement>(
       '[data-entry-id="terminal-0"] button'
     )!
     trigger.click()
     flush()
     expect(view.host.textContent).toContain('unique-output-marker')
-    expect(counts.counts['terminal.spans[index]']).toBe(40)
-    counts.reset()
-    setEntry(resultEntry(terminalResult(counts.bump, 0, 'second-output'), 'terminal-0'))
+    setEntry(resultEntry(terminalResult(0, 'second-output'), 'terminal-0'))
     flush()
     expect(view.host.textContent).toContain('second-output')
-    expect(counts.counts['terminal.spans[index]']).toBe(40)
   } finally {
     view.dispose()
   }

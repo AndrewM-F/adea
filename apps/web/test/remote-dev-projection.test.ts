@@ -1,6 +1,5 @@
-// Correctness, operation bounds and cache semantics for the remote Dev read/projection hot paths.
-// Projections must equal the previous scans for every ordering edge, unchanged refreshes must not
-// rebuild rows, changed inputs must invalidate, and every input list is scanned once.
+// The remote Dev reads and projections: they match a plain statement of every ordering and fallback
+// rule, each refresh shows what the machine answers now, and one machine's rows never leak to another.
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 
 import type {
@@ -83,27 +82,6 @@ const answer = (value: unknown) => ({
   status: 200,
   body: { ok: true, value },
 })
-type Counter = { reads: number; numeric: number; lengths: number }
-const readCounter = (): Counter => ({ reads: 0, numeric: 0, lengths: 0 })
-function counted<T>(value: T, counter: Counter): T {
-  if (value === null || typeof value !== 'object') return value
-  return new Proxy(value as never, {
-    get(target, property, receiver) {
-      if (typeof property === 'string') {
-        counter.reads += 1
-        if (/^\d+$/.test(property)) counter.numeric += 1
-        if (property === 'length') counter.lengths += 1
-      }
-      return Reflect.get(target, property, receiver)
-    },
-  })
-}
-const countedList = <T extends object>(items: T[], counter: Counter) =>
-  counted(
-    items.map((item) => counted(item, counter)),
-    counter
-  ) as T[]
-
 const agentItem = (id: string, extra: Record<string, unknown> = {}) =>
   ({
     id,
@@ -115,8 +93,8 @@ const agentItem = (id: string, extra: Record<string, unknown> = {}) =>
     ...extra,
   }) as never
 
-// Reference projections from before the indexing and single-pass change. Kept literal so the
-// optimized implementations are checked against the old ordering and fallback rules.
+// Reference projections, kept literal so a change to the real ones is checked against the same
+// ordering and fallback rules.
 function referenceSessions(
   sessions: readonly Session[],
   terminals: readonly Terminal[],
@@ -494,7 +472,7 @@ describe('remote Dev projection equivalence', () => {
     )
   })
 
-  test('checkout paths, branch refs, primary ordering and filtering match the previous split', () => {
+  test('checkout paths, branch refs, primary ordering and filtering match the reference', () => {
     const id = nextId()
     const paths = [
       '/Users/sam/code/web',
@@ -639,7 +617,7 @@ describe('askAll protocol and cancellation', () => {
     expect(items).toEqual(Array.from({ length: 20 }, (_, index) => index + 1))
   })
 
-  test('a failed page stops the walk with the same error and reads the remaining items uninstrumented', async () => {
+  test('a failed page stops the walk with the same error', async () => {
     let calls = 0
     const link = {
       send: async () => {
@@ -667,8 +645,8 @@ describe('askAll protocol and cancellation', () => {
   })
 })
 
-describe('unchanged refresh cache and invalidation', () => {
-  test('reuses the same rows for an unchanged refresh while updating readAt', async () => {
+describe('refreshes', () => {
+  test('an unchanged refresh shows the same rows and updates readAt', async () => {
     const workspaceId = `wsp-${nextId()}`
     const machineId = nextId()
     await prepareLoad(workspaceId, machineId)
@@ -677,7 +655,7 @@ describe('unchanged refresh cache and invalidation', () => {
     const second = await loadRemoteDev(() => 2000)
     const secondMachine = second.workspaces[0]!.machines[0]!
     expect(secondMachine.readAt).toBe(2000)
-    expect(secondMachine.sessions).toBe(firstMachine.sessions)
+    expect(secondMachine.sessions).toEqual(firstMachine.sessions)
     expect(secondMachine.sessions).toEqual(
       referenceSessions(
         fixtures.get(machineId)!.sessions,
@@ -690,11 +668,11 @@ describe('unchanged refresh cache and invalidation', () => {
     fixtures.get(machineId)!.sessions = []
     failReads.set(machineId, new Set(['dev.session.list']))
     const failed = await loadRemoteDev(() => 3000)
-    expect(failed.workspaces[0]!.machines[0]!.sessions).toBe(firstMachine.sessions)
+    expect(failed.workspaces[0]!.machines[0]!.sessions).toEqual(firstMachine.sessions)
     expect(failed.workspaces[0]!.machines[0]!.unavailable).toBe('read failed')
   })
 
-  test('invalidates when any projection input changes and never lets one machine reuse another', async () => {
+  test('shows every changed input and never lets one machine’s rows reach another', async () => {
     const workspaceId = `wsp-${nextId()}`
     const machineA = nextId()
     const machineB = nextId()
@@ -704,9 +682,7 @@ describe('unchanged refresh cache and invalidation', () => {
     addMachine(workspaceId, fixtureB, { machineId: machineB, name: 'B' })
     workspaces.push({ id: workspaceId, name: 'Workspace' })
     const first = await loadRemoteDev()
-    const rowsA = first.workspaces[0]!.machines[0]!.sessions
     const rowsB = first.workspaces[0]!.machines[1]!.sessions
-    expect(rowsA).not.toBe(rowsB)
 
     const mutations: Array<[string, () => void]> = [
       ['session displayName', () => (fixtureA.sessions[0]!.displayName = 'Renamed')],
@@ -738,7 +714,6 @@ describe('unchanged refresh cache and invalidation', () => {
       mutate()
       const next = await loadRemoteDev()
       const nextRowsA = next.workspaces[0]!.machines[0]!.sessions
-      expect(nextRowsA).not.toBe(rowsA)
       expect(nextRowsA).toEqual(
         referenceSessions(
           fixtureA.sessions,
@@ -747,8 +722,8 @@ describe('unchanged refresh cache and invalidation', () => {
           fixtureA.waiting
         )
       )
-      // The other machine's rows stay identical and its data never leaks across.
-      expect(next.workspaces[0]!.machines[1]!.sessions).toBe(rowsB)
+      // The other machine's rows stay as they were and its data never leaks across.
+      expect(next.workspaces[0]!.machines[1]!.sessions).toEqual(rowsB)
       expect(next.workspaces[0]!.machines[1]!.sessions).toEqual(
         referenceSessions(
           fixtureB.sessions,
@@ -760,7 +735,7 @@ describe('unchanged refresh cache and invalidation', () => {
     }
   })
 
-  test('offline and reconnect keep the machine’s own cached sessions', async () => {
+  test('offline and reconnect keep the machine’s own last sessions', async () => {
     const workspaceId = `wsp-${nextId()}`
     const machineId = nextId()
     const { machine } = await prepareLoad(workspaceId, machineId)
@@ -770,11 +745,11 @@ describe('unchanged refresh cache and invalidation', () => {
     const beforeSends = sendLog.length
     const offline = await loadRemoteDev()
     expect(sendLog.length).toBe(beforeSends)
-    expect(offline.workspaces[0]!.machines[0]!.sessions).toBe(rows)
+    expect(offline.workspaces[0]!.machines[0]!.sessions).toEqual(rows)
     expect(offline.workspaces[0]!.machines[0]!.unavailable).toBe('Open ADEA on Studio')
     machine.state = 'online'
     const reconnected = await loadRemoteDev()
-    expect(reconnected.workspaces[0]!.machines[0]!.sessions).toBe(rows)
+    expect(reconnected.workspaces[0]!.machines[0]!.sessions).toEqual(rows)
     expect(reconnected.workspaces[0]!.machines[0]!.unavailable).toBeUndefined()
   })
 })
@@ -860,164 +835,95 @@ describe('auth, refusal and peer link cleanup semantics', () => {
   })
 })
 
-describe('operation bounds', () => {
-  test('large projections read each list once, avoid length rescans, and match reference output', () => {
-    const counts = {
-      sessions: readCounter(),
-      terminals: readCounter(),
-      worktrees: readCounter(),
-      waiting: readCounter(),
-    }
+describe('large accounts', () => {
+  test('sessions match the reference', () => {
     const id = nextId()
-    const sessions = countedList(
-      Array.from({ length: 1200 }, (_, index) =>
-        session(`${id}-s-${index}`, {
-          projectId: `p-${index % 5}`,
-          worktreeId: `${id}-wt-${index % 600}`,
-          lifecycle: (['active', 'ready', 'completed', 'preparing', 'failed'] as const)[index % 5],
-          archived: index % 9 === 0,
-          ...(index % 3 === 0 ? { displayName: `Session ${index}` } : {}),
-          ...(index % 4 === 0 ? { branch: `feat/${index % 20}` } : {}),
-          ...(index % 2 === 0 ? { terminalId: `${id}-t-${index}` } : {}),
-        })
-      ),
-      counts.sessions
+    const sessions = Array.from({ length: 1200 }, (_, index) =>
+      session(`${id}-s-${index}`, {
+        projectId: `p-${index % 5}`,
+        worktreeId: `${id}-wt-${index % 600}`,
+        lifecycle: (['active', 'ready', 'completed', 'preparing', 'failed'] as const)[index % 5],
+        archived: index % 9 === 0,
+        ...(index % 3 === 0 ? { displayName: `Session ${index}` } : {}),
+        ...(index % 4 === 0 ? { branch: `feat/${index % 20}` } : {}),
+        ...(index % 2 === 0 ? { terminalId: `${id}-t-${index}` } : {}),
+      })
     )
-    const terminals = countedList(
-      Array.from({ length: 400 }, (_, index) =>
-        terminal(`${id}-t-${index}`, `${id}-s-${index * 2}`, {
-          state: index % 7 === 0 ? 'exited' : 'running',
-          lastSeq: String(index),
-          ...(index % 3 === 0
-            ? {
-                agentStatus: {
-                  state: index % 2 ? 'blocked' : 'working',
-                  kind: 'permission',
-                  message: `m-${index}`,
-                  app: 'claude',
-                },
-              }
-            : {}),
-        })
-      ),
-      counts.terminals
-    )
-    const worktrees = countedList(
-      Array.from({ length: 600 }, (_, index) =>
-        tree(`${id}-wt-${index}`, {
-          title: index % 2 ? `Tree ${index}` : '',
-          canonicalRoot: `/Users/sam/code/project-${index}`,
-          branchRef: `refs/heads/b-${index % 40}`,
-          headRef: 'refs/heads/main',
-          archived: index % 11 === 0,
-        })
-      ),
-      counts.worktrees
-    )
-    const waiting = countedList(
-      Array.from({ length: 150 }, (_, index) =>
-        index % 2 === 0
+    const terminals = Array.from({ length: 400 }, (_, index) =>
+      terminal(`${id}-t-${index}`, `${id}-s-${index * 2}`, {
+        state: index % 7 === 0 ? 'exited' : 'running',
+        lastSeq: String(index),
+        ...(index % 3 === 0
           ? {
-              runtimeSessionId: `${id}-s-${index * 5}`,
-              pendingApprovals: [pending(`r-${index}`, '2026-01-01T00:00:00Z')],
+              agentStatus: {
+                state: index % 2 ? 'blocked' : 'working',
+                kind: 'permission',
+                message: `m-${index}`,
+                app: 'claude',
+              },
             }
-          : {
-              runtimeSessionId: `${id}-s-${index * 5}`,
-              pendingQuestion: { prompt: `Q ${index}?`, requestedAt: 'x' } as never,
-            }
-      ),
-      counts.waiting
+          : {}),
+      })
+    )
+    const worktrees = Array.from({ length: 600 }, (_, index) =>
+      tree(`${id}-wt-${index}`, {
+        title: index % 2 ? `Tree ${index}` : '',
+        canonicalRoot: `/Users/sam/code/project-${index}`,
+        branchRef: `refs/heads/b-${index % 40}`,
+        headRef: 'refs/heads/main',
+        archived: index % 11 === 0,
+      })
+    )
+    const waiting = Array.from({ length: 150 }, (_, index) =>
+      index % 2 === 0
+        ? {
+            runtimeSessionId: `${id}-s-${index * 5}`,
+            pendingApprovals: [pending(`r-${index}`, '2026-01-01T00:00:00Z')],
+          }
+        : {
+            runtimeSessionId: `${id}-s-${index * 5}`,
+            pendingQuestion: { prompt: `Q ${index}?`, requestedAt: 'x' } as never,
+          }
     )
 
-    const expected = referenceSessions(sessions, terminals, worktrees, waiting)
-    for (const counter of Object.values(counts)) {
-      counter.reads = 0
-      counter.numeric = 0
-      counter.lengths = 0
-    }
-    const rows = remoteDevSessions(sessions, terminals, worktrees, waiting)
-    expect(rows).toEqual(expected)
-    // Each input list is visited exactly once; the old terminals loop visited it twice.
-    expect(counts.sessions.numeric).toBe(1200)
-    expect(counts.terminals.numeric).toBe(400)
-    expect(counts.worktrees.numeric).toBe(600)
-    expect(counts.waiting.numeric).toBe(150)
-    // Length is read a constant number of times, never once per item.
-    expect(
-      counts.sessions.lengths +
-        counts.terminals.lengths +
-        counts.worktrees.lengths +
-        counts.waiting.lengths
-    ).toBeLessThan(20)
-    // Total property reads stay below the old two-scan implementation (23,463 on this fixture).
-    const totalReads =
-      counts.sessions.reads + counts.terminals.reads + counts.worktrees.reads + counts.waiting.reads
-    expect(totalReads).toBeLessThan(20_000)
+    expect(remoteDevSessions(sessions, terminals, worktrees, waiting)).toEqual(
+      referenceSessions(sessions, terminals, worktrees, waiting)
+    )
   })
 
-  test('checkouts, approvals and agents each read their list once and stay bounded', () => {
+  test('checkouts, approvals and agents match the reference', () => {
     const id = nextId()
-    const treeCounter = readCounter()
-    const worktrees = countedList(
-      Array.from({ length: 600 }, (_, index) =>
-        tree(`${id}-wt-${index}`, {
-          canonicalRoot: `/Users/sam/code/project-${index}`,
-          branchRef: `refs/heads/b-${index % 40}`,
-          title: index % 2 ? `Tree ${index}` : '',
-          archived: index % 11 === 0,
-        })
-      ),
-      treeCounter
+    const worktrees = Array.from({ length: 600 }, (_, index) =>
+      tree(`${id}-wt-${index}`, {
+        canonicalRoot: `/Users/sam/code/project-${index}`,
+        branchRef: `refs/heads/b-${index % 40}`,
+        title: index % 2 ? `Tree ${index}` : '',
+        archived: index % 11 === 0,
+      })
     )
-    const expectedCheckouts = referenceCheckouts(worktrees)
-    treeCounter.reads = 0
-    treeCounter.numeric = 0
-    treeCounter.lengths = 0
-    expect(remoteDevCheckouts(worktrees)).toEqual(expectedCheckouts)
-    expect(treeCounter.numeric).toBe(600)
-    expect(treeCounter.lengths).toBe(1)
+    expect(remoteDevCheckouts(worktrees)).toEqual(referenceCheckouts(worktrees))
 
-    const approvalCounter = readCounter()
-    const runs = countedList(
-      Array.from({ length: 300 }, (_, index) => ({
-        id: `run-${index}`,
-        runtimeSessionId: `s-${index % 100}`,
-        pendingApprovals:
-          index % 2 === 0 ? [pending(`r-${index}`, '2026-01-01T00:00:00Z')] : undefined,
-      })),
-      approvalCounter
-    )
-    const expectedApprovals = referenceApprovals(runs, 's-0')
-    approvalCounter.reads = 0
-    approvalCounter.numeric = 0
-    approvalCounter.lengths = 0
-    expect(remoteDevApprovals(runs, 's-0')).toEqual(expectedApprovals)
-    expect(approvalCounter.numeric).toBe(300)
-    expect(approvalCounter.lengths).toBeLessThan(10)
+    const runs = Array.from({ length: 300 }, (_, index) => ({
+      id: `run-${index}`,
+      runtimeSessionId: `s-${index % 100}`,
+      pendingApprovals:
+        index % 2 === 0 ? [pending(`r-${index}`, '2026-01-01T00:00:00Z')] : undefined,
+    }))
+    expect(remoteDevApprovals(runs, 's-0')).toEqual(referenceApprovals(runs, 's-0'))
 
-    const agentCounter = readCounter()
-    const agents = countedList(
-      Array.from({ length: 200 }, (_, index) =>
-        agentItem(`a-${index}`, {
-          displayName: `Agent ${index}`,
-          health: index % 5 ? 'healthy' : 'unhealthy',
-          eligibility: {
-            eligible: index % 7 === 0,
-            blockers:
-              index % 3
-                ? [{ code: 'unavailable', message: 'Not found' }]
-                : [{ code: 'auth_required', message: 'Sign in' }],
-          },
-        })
-      ),
-      agentCounter
+    const agents = Array.from({ length: 200 }, (_, index) =>
+      agentItem(`a-${index}`, {
+        displayName: `Agent ${index}`,
+        health: index % 5 ? 'healthy' : 'unhealthy',
+        eligibility: {
+          eligible: index % 7 === 0,
+          blockers:
+            index % 3
+              ? [{ code: 'unavailable', message: 'Not found' }]
+              : [{ code: 'auth_required', message: 'Sign in' }],
+        },
+      })
     )
-    const expectedAgents = referenceAgents(agents)
-    agentCounter.reads = 0
-    agentCounter.numeric = 0
-    agentCounter.lengths = 0
-    expect(remoteDevAgents(agents)).toEqual(expectedAgents)
-    expect(agentCounter.numeric).toBe(200)
-    expect(agentCounter.lengths).toBe(1)
+    expect(remoteDevAgents(agents)).toEqual(referenceAgents(agents))
   })
 })

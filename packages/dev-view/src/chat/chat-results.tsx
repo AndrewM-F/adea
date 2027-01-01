@@ -38,7 +38,7 @@ import {
 } from './model/results'
 import { terminalSgrText } from './model/terminal-style'
 import { terminalEnding } from './model/work-view'
-import { cachedByObject, cachedByObjectLive } from './chat-render-projections'
+import { cachedByObjectLive } from './chat-render-projections'
 
 const RESULT_KINDS: Record<ChatResult['type'], string> = {
   checkpoint: 'checkpoint.observed',
@@ -100,70 +100,46 @@ function utcTime(iso: string): string {
   return `${text.slice(0, 10)} ${text.slice(11, 16)} UTC`
 }
 
-type ChatCheckpointResult = Extract<ChatResult, { type: 'checkpoint' }>
+const firstLine = (message: string) => message.split('\n', 1)[0]!.slice(0, 120)
 
-const utcTimeFor = cachedByObject((checkpoint: ChatCheckpointResult) =>
-  utcTime(checkpoint.createdAt)
-)
-const checkpointLabelFor = cachedByObject((checkpoint: ChatCheckpointResult) => checkpoint.name)
-const stackTextFor = cachedByObject((failure: ChatResultFailure) => stackText(failure))
-const failureDescriptionFor = cachedByObject((failure: ChatResultFailure) => {
-  const message = failure.message
-  const lineEnd = message.indexOf('\n')
-  return (lineEnd === -1 ? message : message.slice(0, lineEnd)).slice(0, 120)
-})
-const terminalEndingFor = cachedByObject((terminal: ChatTerminalResult) => terminalEnding(terminal))
-const terminalTitleFor = cachedByObject(
-  (terminal: ChatTerminalResult) => terminal.command ?? 'Terminal output'
-)
-const terminalNotesFor = cachedByObject((terminal: ChatTerminalResult) => ({
-  cut: terminal.cut,
-  interleaved: terminal.streams.includes('stdout') && terminal.streams.includes('stderr'),
-}))
-const terminalTraceStatusFor = cachedByObjectLive(
-  (terminal: ChatTerminalResult, live: boolean): TraceStatus | undefined => {
-    switch (terminal.status) {
-      case 'succeeded':
-        return 'success'
-      case 'failed': {
-        const ending = terminalEndingFor(terminal)
-        return ending === undefined ? 'error' : ending.type === 'answer' ? 'success' : undefined
-      }
-      case 'cancelled':
-        return 'cancelled'
-      case 'running':
-        return live ? 'running' : undefined
-      default:
-        return undefined
+function terminalTraceStatus(terminal: ChatTerminalResult, live: boolean): TraceStatus | undefined {
+  switch (terminal.status) {
+    case 'succeeded':
+      return 'success'
+    case 'failed': {
+      const ending = terminalEnding(terminal)
+      return ending === undefined ? 'error' : ending.type === 'answer' ? 'success' : undefined
     }
+    case 'cancelled':
+      return 'cancelled'
+    case 'running':
+      return live ? 'running' : undefined
+    default:
+      return undefined
   }
-)
-const terminalStateFor = cachedByObjectLive(
-  (terminal: ChatTerminalResult, live: boolean): TerminalStatus | undefined => {
-    if (terminal.status === 'running') return live ? { state: 'running' } : undefined
-    if (terminal.status === 'cancelled') return { state: 'cancelled' }
-    return terminal.exitCode === undefined || terminalEndingFor(terminal) !== undefined
-      ? undefined
-      : { state: 'exited', code: terminal.exitCode }
-  }
-)
-const terminalMetaFor = cachedByObjectLive(
-  (terminal: ChatTerminalResult, live: boolean): string | undefined => {
-    const ending = terminalEndingFor(terminal)
-    return (
-      [
-        terminal.status === 'running' && !live ? 'not finished' : undefined,
-        ending?.words,
-        terminal.durationMs !== undefined ? formatDuration(terminal.durationMs / 1000) : undefined,
-      ]
-        .filter(Boolean)
-        .join(' · ') || undefined
-    )
-  }
-)
+}
+
+// Only a reported exit code is a terminal status; a command that "succeeded" with
+// no code makes the shared terminal say nothing about how it ended.
+function terminalState(terminal: ChatTerminalResult, live: boolean): TerminalStatus | undefined {
+  if (terminal.status === 'running') return live ? { state: 'running' } : undefined
+  if (terminal.status === 'cancelled') return { state: 'cancelled' }
+  return terminal.exitCode === undefined || terminalEnding(terminal) !== undefined
+    ? undefined
+    : { state: 'exited', code: terminal.exitCode }
+}
+
+const terminalMeta = (terminal: ChatTerminalResult, live: boolean): string | undefined =>
+  [
+    terminal.status === 'running' && !live ? 'not finished' : undefined,
+    terminalEnding(terminal)?.words,
+    terminal.durationMs !== undefined ? formatDuration(terminal.durationMs / 1000) : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ') || undefined
 
 function FailureBlock(props: { failure: ChatResultFailure }): JSX.Element {
-  const stack = () => stackTextFor(props.failure)
+  const stack = () => stackText(props.failure)
   return (
     <TraceDetail data-result-failure={props.failure.failureId}>
       <Show when={props.failure.name}>
@@ -181,39 +157,23 @@ function TerminalResult(props: {
   common: Record<string, string>
 }): JSX.Element {
   const terminal = createMemo(() => props.terminal)
-  const live = createMemo(() => props.live)
-  const status = () => terminalTraceStatusFor(terminal(), live())
-  // Only a reported exit code is a terminal status; a command that "succeeded" with
-  // no code makes the shared terminal say nothing about how it ended.
-  const terminalStatus = () => terminalStateFor(terminal(), live())
   const line = createLineOpen(() => false)
-  const meta = () => terminalMetaFor(terminal(), live())
-  const title = () => terminalTitleFor(terminal())
-  const notes = () => terminalNotesFor(terminal())
   return (
     <TraceLine
       {...props.common}
-      title={title()}
-      status={status()}
-      meta={meta()}
+      title={terminal().command ?? 'Terminal output'}
+      status={terminalTraceStatus(terminal(), props.live)}
+      meta={terminalMeta(terminal(), props.live)}
       open={line.open()}
       onOpenChange={line.set}
     >
       {() => {
-        let lastTerminal: ChatTerminalResult | undefined
-        let lastOutput: string | undefined
-        const output = createMemo(() => {
-          const current = terminal()
-          if (current === lastTerminal) return lastOutput!
-          lastTerminal = current
-          lastOutput = terminalSgrText(current.text, current.spans)
-          return lastOutput
-        })
+        const output = createMemo(() => terminalSgrText(terminal().text, terminal().spans))
         return (
           <>
             <Terminal
               output={output()}
-              status={terminalStatus()}
+              status={terminalState(terminal(), props.live)}
               size="sm"
               wrap
               // The shared terminal copies the string it draws, colour codes included.
@@ -225,10 +185,12 @@ function TerminalResult(props: {
                   void writeClipboardText(terminal().text).catch(() => undefined)
               }}
             />
-            <Show when={notes().cut}>
+            <Show when={terminal().cut}>
               <TraceDetail>Later output is not shown.</TraceDetail>
             </Show>
-            <Show when={notes().interleaved}>
+            <Show
+              when={terminal().streams.includes('stdout') && terminal().streams.includes('stderr')}
+            >
               <TraceDetail>Standard output and error are interleaved.</TraceDetail>
             </Show>
           </>
@@ -254,22 +216,9 @@ const TEST_STATUS: Partial<Record<ChatResultStatus, TestCaseStatus>> = {
 function testSuites(run: ChatTestRunResult, live: boolean): readonly TestSuite[] {
   const failures = new Map(run.failures.map((failure) => [failure.failureId, failure]))
   const attach = (test: ChatTestRunResult['tests'][number], failureIds?: readonly string[]) => {
-    const linked: ChatResultFailure[] = []
-    if (failureIds !== undefined) {
-      for (const id of failureIds) {
-        const failure = failures.get(id)
-        if (failure !== undefined) linked.push(failure)
-      }
-    }
-    let stack: string | undefined
-    if (linked.length > 0) {
-      const texts: string[] = []
-      for (const failure of linked) {
-        const text = stackTextFor(failure)
-        if (text !== undefined) texts.push(text)
-      }
-      stack = texts.join('\n') || undefined
-    }
+    const linked = (failureIds ?? [])
+      .map((id) => failures.get(id))
+      .filter((failure): failure is ChatResultFailure => failure !== undefined)
     return {
       id: test.testId,
       name: test.name,
@@ -283,7 +232,11 @@ function testSuites(run: ChatTestRunResult, live: boolean): readonly TestSuite[]
       ...(linked.length > 0
         ? {
             message: linked.map((failure) => failure.message).join('\n\n'),
-            stack,
+            stack:
+              linked
+                .map(stackText)
+                .filter((text): text is string => text !== undefined)
+                .join('\n') || undefined,
           }
         : {}),
     } satisfies TestCase
@@ -325,21 +278,15 @@ function suiteStatusWord(status: ChatResultStatus, live: boolean): string | unde
 type ReportedSuite = Readonly<{ suiteId: string; name: string; word: string }>
 
 function reportedSuites(run: ChatTestRunResult, live: boolean): readonly ReportedSuite[] {
-  const reported: ReportedSuite[] = []
-  for (const suite of run.suites) {
+  return run.suites.flatMap((suite) => {
     const word = suiteStatusWord(suite.status, live)
-    if (word !== undefined) reported.push({ suiteId: suite.suiteId, name: suite.name, word })
-  }
-  return reported
+    return word === undefined ? [] : [{ suiteId: suite.suiteId, name: suite.name, word }]
+  })
 }
 
 /** A failure no test names still has to be read. */
 function unattachedFailures(run: ChatTestRunResult): readonly ChatResultFailure[] {
-  const named = new Set<string>()
-  for (const test of run.tests) {
-    const ids = test.failureIds
-    if (ids !== undefined) for (const id of ids) named.add(id)
-  }
+  const named = new Set(run.tests.flatMap((test) => test.failureIds ?? []))
   return run.failures.filter((failure) => !named.has(failure.failureId))
 }
 
@@ -362,39 +309,9 @@ function TestRunResult(props: {
       onOpenChange={line.set}
     >
       {() => {
-        let suitesRun: ChatTestRunResult | undefined
-        let suitesLive = false
-        let suitesValue: readonly TestSuite[] = []
-        const suites = createMemo(() => {
-          const currentRun = run()
-          const currentLive = live()
-          if (currentRun === suitesRun && currentLive === suitesLive) return suitesValue
-          suitesRun = currentRun
-          suitesLive = currentLive
-          suitesValue = testSuites(currentRun, currentLive)
-          return suitesValue
-        })
-        let reportedRun: ChatTestRunResult | undefined
-        let reportedLive = false
-        let reportedValue: readonly ReportedSuite[] = []
-        const reported = createMemo(() => {
-          const currentRun = run()
-          const currentLive = live()
-          if (currentRun === reportedRun && currentLive === reportedLive) return reportedValue
-          reportedRun = currentRun
-          reportedLive = currentLive
-          reportedValue = reportedSuites(currentRun, currentLive)
-          return reportedValue
-        })
-        let unattachedRun: ChatTestRunResult | undefined
-        let unattachedValue: readonly ChatResultFailure[] = []
-        const unattached = createMemo(() => {
-          const currentRun = run()
-          if (currentRun === unattachedRun) return unattachedValue
-          unattachedRun = currentRun
-          unattachedValue = unattachedFailures(currentRun)
-          return unattachedValue
-        })
+        const suites = createMemo(() => testSuites(run(), live()))
+        const reported = createMemo(() => reportedSuites(run(), live()))
+        const unattached = createMemo(() => unattachedFailures(run()))
         return (
           <>
             <TestResults
@@ -427,7 +344,7 @@ function TestRunResult(props: {
   )
 }
 
-const filesSummaryFor = cachedByObject((files: ChatFilesResult) => {
+function filesSummary(files: ChatFilesResult) {
   const listed = files.files.length
   const summary = files.summary
   // A total, an addition count and a deletion count are the producer's claims: each is
@@ -449,7 +366,7 @@ const filesSummaryFor = cachedByObject((files: ChatFilesResult) => {
     files.complete === false || (summary?.files !== undefined && listed < summary.files)
   const unstated = files.complete === undefined && summary?.files === undefined
   return { description, partial, unstated }
-})
+}
 
 function mappedFiles(files: ChatFilesResult) {
   return files.files.map((file) => ({
@@ -474,7 +391,7 @@ function FilesResult(props: {
 }): JSX.Element {
   const line = createLineOpen(() => false)
   const files = createMemo(() => props.files)
-  const summary = createMemo(() => filesSummaryFor(files()))
+  const summary = createMemo(() => filesSummary(files()))
   return (
     <TraceLine
       {...props.common}
@@ -484,15 +401,7 @@ function FilesResult(props: {
       onOpenChange={line.set}
     >
       {() => {
-        let lastFiles: ChatFilesResult | undefined
-        let lastMapped: ReturnType<typeof mappedFiles> = []
-        const listed = createMemo(() => {
-          const current = files()
-          if (current === lastFiles) return lastMapped
-          lastFiles = current
-          lastMapped = mappedFiles(current)
-          return lastMapped
-        })
+        const listed = createMemo(() => mappedFiles(files()))
         return (
           <>
             <FileTree showSummary={false} files={listed()} />
@@ -537,8 +446,7 @@ const WORK_WORDS: Partial<Record<ChatWorkStatus, string>> = {
 const workWord = (status: ChatWorkStatus, live: boolean): string | undefined =>
   status === 'in_progress' ? (live ? 'in progress' : 'not finished') : WORK_WORDS[status]
 
-const planTitleFor = cachedByObject((plan: ChatPlanResult) => plan.title ?? 'Plan')
-const planNoteFor = cachedByObject((plan: ChatPlanResult) => {
+function planNote(plan: ChatPlanResult): string | undefined {
   // "k of n steps done" is derived from the steps passed in, so it is only true when the
   // list is the whole plan. When the producer did not say so, the steps carry their own
   // words and no progress is computed.
@@ -549,27 +457,24 @@ const planNoteFor = cachedByObject((plan: ChatPlanResult) => {
   return plan.complete === false
     ? `The producer marked this plan incomplete: ${listed} ${listed === 1 ? 'step is' : 'steps are'} listed, so no progress is computed.${counted}`
     : `The producer did not say whether this list is complete, so no progress is computed.${counted}`
-})
-const planMetaFor = cachedByObjectLive((plan: ChatPlanResult, live: boolean) => {
+}
+
+function planMeta(plan: ChatPlanResult, live: boolean): string | undefined {
   const whole = plan.complete === true
   return (
     [workWord(plan.status, live), whole ? undefined : `${plan.items.length} listed`]
       .filter(Boolean)
       .join(' · ') || undefined
   )
-})
-const planStepsFor = cachedByObjectLive((plan: ChatPlanResult, live: boolean) => {
+}
+
+function planSteps(plan: ChatPlanResult, live: boolean) {
   const whole = plan.complete === true
   return plan.items.map((item) => {
-    const itemStatus = item.status
-    const status = whole ? STEP_STATUS(itemStatus, live) : undefined
-    const first = whole ? undefined : workWord(itemStatus, live)
-    const description =
-      first !== undefined && first.length > 0
-        ? item.description !== undefined && item.description.length > 0
-          ? `${first} — ${item.description}`
-          : first
-        : (item.description ?? '')
+    const status = whole ? STEP_STATUS(item.status, live) : undefined
+    const description = [whole ? undefined : workWord(item.status, live), item.description]
+      .filter(Boolean)
+      .join(' — ')
     return {
       id: item.id,
       label: item.title,
@@ -577,23 +482,21 @@ const planStepsFor = cachedByObjectLive((plan: ChatPlanResult, live: boolean) =>
       ...(status !== undefined ? { status } : {}),
     }
   })
-})
+}
 
 function PlanResult(props: {
   plan: ChatPlanResult
   live: boolean
   common: Record<string, string>
 }): JSX.Element {
-  const plan = createMemo(() => props.plan)
-  const live = createMemo(() => props.live)
-  const steps = createMemo(() => planStepsFor(plan(), live()))
+  const steps = createMemo(() => planSteps(props.plan, props.live))
   return (
     <Plan
       {...props.common}
-      title={planTitleFor(plan())}
-      meta={planMetaFor(plan(), live())}
+      title={props.plan.title ?? 'Plan'}
+      meta={planMeta(props.plan, props.live)}
       steps={steps()}
-      description={planNoteFor(plan())}
+      description={planNote(props.plan)}
     />
   )
 }
@@ -668,26 +571,12 @@ export function ResultLine(props: {
 }): JSX.Element {
   const entry = createMemo(() => props.entry())
   const result = createMemo(() => entry().result)
-  const common = createMemo<Record<string, string>>(
-    () => {
-      const current = entry()
-      const value = result()
-      const id = current.id
-      return {
-        'data-entry-id': id,
-        'data-event-id': id,
-        'data-kind': RESULT_KINDS[value.type],
-        'data-result': value.type,
-      }
-    },
-    {
-      equals: (left, right) =>
-        left['data-entry-id'] === right['data-entry-id'] &&
-        left['data-event-id'] === right['data-event-id'] &&
-        left['data-kind'] === right['data-kind'] &&
-        left['data-result'] === right['data-result'],
-    }
-  )
+  const common = () => ({
+    'data-entry-id': entry().id,
+    'data-event-id': entry().id,
+    'data-kind': RESULT_KINDS[result().type],
+    'data-result': result().type,
+  })
   const as = <T extends ChatResult['type']>(type: T) => {
     const value = result()
     return value.type === type ? (value as Extract<ChatResult, { type: T }>) : undefined
@@ -706,8 +595,8 @@ export function ResultLine(props: {
           // whether it could be returned to.
           <li {...common()}>
             <Checkpoint
-              label={checkpointLabelFor(checkpoint())}
-              time={utcTimeFor(checkpoint())}
+              label={checkpoint().name}
+              time={utcTime(checkpoint().createdAt)}
               {...(checkpoint().restorable && props.onRestoreCheckpoint
                 ? {
                     onRestore: () =>
@@ -734,7 +623,7 @@ export function ResultLine(props: {
             <TraceLine
               {...common()}
               title={failure().name ?? 'Failure'}
-              description={failureDescriptionFor(failure())}
+              description={firstLine(failure().message)}
               status="error"
               open={line.open()}
               onOpenChange={line.set}

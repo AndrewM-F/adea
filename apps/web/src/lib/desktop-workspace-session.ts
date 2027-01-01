@@ -41,34 +41,6 @@ export function flushWorkspaceTakedown(
   }
 }
 
-type ListedWorkspace = DesktopWorkspaceBootstrap['workspaces'][number]
-
-function invalidateDistinctWorkspaces(
-  workspaceIds: readonly (string | null | undefined)[],
-  invalidateWorkspace: (workspaceId: string) => void
-): void {
-  // An identity transition passes the few workspaces that may be showing; avoid allocating a Set
-  // for that common case while keeping large id lists linear.
-  if (workspaceIds.length > 8) {
-    for (const workspaceId of new Set(workspaceIds)) {
-      if (workspaceId) invalidateWorkspace(workspaceId)
-    }
-    return
-  }
-  for (let index = 0; index < workspaceIds.length; index += 1) {
-    const workspaceId = workspaceIds[index]
-    if (!workspaceId) continue
-    let duplicate = false
-    for (let prior = 0; prior < index; prior += 1) {
-      if (workspaceIds[prior] === workspaceId) {
-        duplicate = true
-        break
-      }
-    }
-    if (!duplicate) invalidateWorkspace(workspaceId)
-  }
-}
-
 /** Retires principal-bound workspace state before a replacement session is visible. */
 export function transitionDesktopWorkspaceIdentity({
   currentSession,
@@ -90,66 +62,13 @@ export function transitionDesktopWorkspaceIdentity({
     currentSession?.credential === nextSession?.credential &&
     currentSession?.expiresAt === nextSession?.expiresAt
   if (!sameSession) {
-    invalidateDistinctWorkspaces(workspaceIds, invalidateWorkspace)
+    for (const workspaceId of new Set(workspaceIds)) {
+      if (workspaceId) invalidateWorkspace(workspaceId)
+    }
     retireWorkspace()
   }
   setSession(nextSession)
   return !sameSession
-}
-
-function sameWorkspaceLogo(left: ListedWorkspace['logo'], right: ListedWorkspace['logo']): boolean {
-  if (left === right) return true
-  if (left.kind !== right.kind) return false
-  return ('value' in left ? left.value : undefined) === ('value' in right ? right.value : undefined)
-}
-
-// A refresh delivers freshly parsed workspace objects even when nothing changed. Comparing the
-// fields directly avoids stringifying both lists (including image logos) on every refresh.
-function sameWorkspace(left: ListedWorkspace, right: ListedWorkspace): boolean {
-  if (left === right) return true
-  if (left.id !== right.id) return false
-  if (left.version !== right.version) return false
-  if (left.updatedAt !== right.updatedAt) return false
-  if (left.name !== right.name) return false
-  if (left.accent !== right.accent) return false
-  if (left.scene !== right.scene) return false
-  if (left.sortOrder !== right.sortOrder) return false
-  if (left.canDelete !== right.canDelete) return false
-  if (left.canArchive !== right.canArchive) return false
-  if (left.canEdit !== right.canEdit) return false
-  if (left.isPersonal !== right.isPersonal) return false
-  if (left.deletionPending !== right.deletionPending) return false
-  if (left.tasksReadOnly !== right.tasksReadOnly) return false
-  return sameWorkspaceLogo(left.logo, right.logo)
-}
-
-function sameWorkspaceList(
-  left: DesktopWorkspaceBootstrap['workspaces'],
-  right: DesktopWorkspaceBootstrap['workspaces']
-): boolean {
-  if (left === right) return true
-  if (left.length !== right.length) return false
-  for (let index = 0; index < left.length; index += 1) {
-    const leftWorkspace = left[index]
-    const rightWorkspace = right[index]
-    if (leftWorkspace === rightWorkspace) continue
-    if (!leftWorkspace || !rightWorkspace || !sameWorkspace(leftWorkspace, rightWorkspace))
-      return false
-  }
-  return true
-}
-
-function listedWorkspaceFor(
-  current: DesktopWorkspaceBootstrap,
-  listed: DesktopWorkspaceBootstrap['workspaces']
-): DesktopWorkspaceBootstrap['workspace'] {
-  const activeId = current.workspace?.id
-  let personal: ListedWorkspace | undefined
-  for (const workspace of listed) {
-    if (workspace.id === activeId) return workspace
-    if (personal === undefined && workspace.isPersonal) personal = workspace
-  }
-  return personal ?? listed[0] ?? null
 }
 
 /**
@@ -161,10 +80,15 @@ export function withListedWorkspaces(
   current: DesktopWorkspaceBootstrap,
   listed: DesktopWorkspaceBootstrap['workspaces']
 ): DesktopWorkspaceBootstrap {
-  if (current.deviceLocal || sameWorkspaceList(current.workspaces, listed)) return current
+  if (current.deviceLocal || JSON.stringify(current.workspaces) === JSON.stringify(listed))
+    return current
   return {
     ...current,
-    workspace: listedWorkspaceFor(current, listed),
+    workspace:
+      listed.find(({ id }) => id === current.workspace?.id) ??
+      listed.find(({ isPersonal }) => isPersonal) ??
+      listed[0] ??
+      null,
     workspaces: listed,
   }
 }
@@ -244,9 +168,7 @@ export function waitForReconnect(target: EventTarget, everyMs = 60_000): Promise
   })
 }
 
-const waitForTimeout = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-
-const DEFAULT_RESTORED_WORKSPACE_DELAYS = [2_000, 6_000] as const
+const waitFor = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
 /**
  * Opens a saved sign-in's cloud workspace behind the local startup workspace, and tries again a
@@ -263,10 +185,10 @@ export async function openRestoredWithRetry(options: {
   /** Resolves when the connection may be back. Absent: the delays are all there is. */
   reconnected?(): Promise<void>
 }): Promise<void> {
-  const wait = options.wait ?? waitForTimeout
+  const wait = options.wait ?? waitFor
   const fellBack = () => options.isCurrent() && options.stillLocal()
   await options.open()
-  for (const delay of options.delaysMs ?? DEFAULT_RESTORED_WORKSPACE_DELAYS) {
+  for (const delay of options.delaysMs ?? [2_000, 6_000]) {
     if (!fellBack()) return
     await wait(delay)
     if (!fellBack()) return
@@ -289,7 +211,7 @@ export async function openSignedInWorkspace(options: {
   delayMs?: number
   wait?(ms: number): Promise<void>
 }): Promise<{ error: unknown } | undefined> {
-  const wait = options.wait ?? waitForTimeout
+  const wait = options.wait ?? waitFor
   try {
     await options.open()
     return undefined
@@ -305,27 +227,24 @@ export async function openSignedInWorkspace(options: {
   }
 }
 
-const STARTUP_WORKSPACE_ACTIVITY_EVENTS = [
-  'pointerdown',
-  'keydown',
-  'beforeinput',
-  'input',
-  'change',
-  'compositionstart',
-  'paste',
-  'cut',
-  'drop',
-  'adea:insert-text',
-  'adea:insert-files',
-] as const
-
 /** Observe edits before target handlers can consume paste, drop, or other input events. */
 export function watchStartupWorkspaceActivity(target: EventTarget, record: () => void): () => void {
-  for (const event of STARTUP_WORKSPACE_ACTIVITY_EVENTS)
-    target.addEventListener(event, record, true)
+  const events = [
+    'pointerdown',
+    'keydown',
+    'beforeinput',
+    'input',
+    'change',
+    'compositionstart',
+    'paste',
+    'cut',
+    'drop',
+    'adea:insert-text',
+    'adea:insert-files',
+  ]
+  for (const event of events) target.addEventListener(event, record, true)
   return () => {
-    for (const event of STARTUP_WORKSPACE_ACTIVITY_EVENTS)
-      target.removeEventListener(event, record, true)
+    for (const event of events) target.removeEventListener(event, record, true)
   }
 }
 
@@ -572,7 +491,7 @@ async function restoreSignInBehindLocal(options: {
   reconnected?(): Promise<void>
   waitForFirstPaint?(): Promise<void>
 }): Promise<void> {
-  const wait = options.wait ?? waitForTimeout
+  const wait = options.wait ?? waitFor
   const delays = options.retryDelaysMs ?? STARTUP_RESTORE_RETRY_MS
   await options.waitForFirstPaint?.().catch(() => undefined)
   if (!options.requestIsCurrent()) return
