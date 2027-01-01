@@ -13103,9 +13103,7 @@ files in the same commit:
   and foreign-scope refusals; an audit record with the operation only; no
   other authority partition opened or created; a scope's run-registry write
   preserving other scopes' runs), `packages/types/tests/dev-runtime.test.ts`
-  (the strict `WorkspaceRunSummary` reply decoder and empty request body),
-  and `apps/web/test/desktop-workspace-summary.test.ts` (the fail-closed
-  `workspaceSummaries()` client helper);
+  (the strict `WorkspaceRunSummary` reply decoder and empty request body);
 - `apps/desktop/tests/dev-runtime-connections.test.ts` — Workspace
   connections: git hosting CRUD with version conflicts and vault validation
   (unknown/foreign refs `not_found`, host mismatch `identity_mismatch`, SSH
@@ -13243,7 +13241,8 @@ files in the same commit:
   Herdr Core transport, and input authority sections;
   `packages/dev-view/tests/terminal-transport.test.ts` and
   `packages/dev-view/tests/terminal-renderer-editor.test.ts` pin the client
-  transport, renderer fallback policy, command blocks, and bottom editor;
+  transport, renderer fallback policy, command blocks, and paste
+  confirmation;
   `apps/desktop/tests/dev-runtime-roots.test.ts`,
   `apps/desktop/tests/dev-runtime-vault.test.ts`, and
   `apps/desktop/tests/dev-runtime-grants.test.ts` pin the M10 #34

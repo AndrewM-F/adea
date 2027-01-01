@@ -10,10 +10,9 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
-import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import type { StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 
 import { pollWhileVisible } from '../../lib/remote-dev-watch'
 import {
@@ -21,7 +20,6 @@ import {
   RemoteSignedOutError,
   renameRemoteMachine,
   revokeRemoteMachine,
-  seenAgo,
   type RemoteMachine,
   type RemoteMachineState,
 } from '../../lib/remote-machines'
@@ -44,39 +42,6 @@ export function useRemoteMachines() {
   const [machines, { refetch }] = createAsyncResource(loadRemoteMachines)
   pollWhileVisible(refetch, () => machines.loading, MACHINES_REFRESH_MS)
   return { machines, refetch }
-}
-
-/** One machine row in an `ItemGroup`: its name, what it is, and whether it is reachable now. */
-export function MachineRow(props: { machine: RemoteMachine }) {
-  const state = () => MACHINE_STATE[props.machine.state]
-  const description = () => {
-    const { machine } = props
-    const seen = machine.state === 'online' ? null : seenAgo(machine.lastSeenAt)
-    return [
-      machine.platform,
-      machine.softwareVersion && `v${machine.softwareVersion}`,
-      seen && `seen ${seen}`,
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }
-  return (
-    <ItemGroupEntry
-      variant="outline"
-      size="lg"
-      media={<Laptop aria-hidden="true" />}
-      trailing={
-        <StatusChip class="@max-[18rem]:hidden" tone={state().tone} label={state().label} />
-      }
-    >
-      <ItemTitle>{props.machine.name}</ItemTitle>
-      <ItemDescription>
-        {/* Large text leaves no room beside the name, so the state moves below it. */}
-        <span class="hidden @max-[18rem]:inline">{state().label} · </span>
-        {description()}
-      </ItemDescription>
-    </ItemGroupEntry>
-  )
 }
 
 /** Rename and Revoke for one machine, behind one button. A revoked machine has neither. */

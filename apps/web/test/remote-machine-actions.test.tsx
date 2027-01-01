@@ -6,11 +6,11 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { ApiClientError } = await import('@adea-ai/api-client')
-const { MachineActionsButton, MachineRow, MachinesState } =
+const { MachineActionsButton, MachinesState } =
   await import('../src/components/remote/remote-machines-view')
 const { remoteClient } = await import('../src/lib/remote-client')
 
-type Machine = Parameters<typeof MachineRow>[0]['machine']
+type Machine = Parameters<typeof MachineActionsButton>[0]['machine']
 
 const machine = (overrides: Partial<Machine> = {}): Machine => ({
   id: 'rn_1',
@@ -129,15 +129,10 @@ test('revokes only after the confirmation, and says why a refusal failed', async
   ])
 })
 
-test('a revoked machine says so and offers no actions', () => {
+test('a revoked machine offers no actions', () => {
   const revoked = machine({ state: 'revoked' })
   mount({ machine: revoked, onChanged: () => {} })
   expect(button('Actions for Studio VPS')).toBeNull()
-  dispose?.()
-  const host = document.createElement('div')
-  document.body.append(host)
-  dispose = render(() => <MachineRow machine={revoked} />, host)
-  expect(document.body.textContent).toContain('Revoked')
 })
 
 test('an account without machines is told how to add one on any computer, not only a Mac', () => {

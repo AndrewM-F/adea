@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test'
 import {
   parseRuntimeNodePublicKey,
   parseRuntimeNodeSignature,
-  proofRefusalMessage,
   RUNTIME_NODE_PROOF_VERSION,
   runtimeNodeProofMessage,
   verifyRuntimeNodeProof,
@@ -196,25 +195,5 @@ describe('runtime node proof verification', () => {
     expect(parseRuntimeNodePublicKey('AAAA')).toBeNull()
     expect(parseRuntimeNodeSignature(`${signature}${signature}`)).toBeNull()
     expect(parseRuntimeNodeSignature(undefined)).toBeNull()
-  })
-})
-
-describe('runtime node proof refusals', () => {
-  test('every refusal reason reads as an instruction for the client', () => {
-    const reasons = [
-      'challenge_expired',
-      'challenge_used',
-      'invalid',
-      'key_mismatch',
-      'not_found',
-      'revoked',
-      'unauthorized',
-    ] as const
-    const messages = reasons.map(proofRefusalMessage)
-    expect(new Set(messages).size).toBe(reasons.length)
-    for (const message of messages) expect(message.length).toBeGreaterThan(10)
-    // A revoked node is told it is revoked; an unknown node is not confirmed to exist.
-    expect(proofRefusalMessage('revoked')).toMatch(/revoked/)
-    expect(proofRefusalMessage('not_found')).toMatch(/unavailable/)
   })
 })
