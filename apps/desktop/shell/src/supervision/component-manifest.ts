@@ -3,16 +3,12 @@
 // records, for every bundled component, the exact product version,
 // platform/architecture, artifact digest and signature, compatibility window,
 // install and data locations, startup order, health probe, and rollback
-// target. Incompatible component combinations must fail before execution with
-// actionable remediation, and rollback never touches component data
-// locations. The supervision engine that consumes this manifest lives in
+// target. The supervision engine that consumes this manifest lives in
 // `supervisor.ts`; the Dev Runtime sidecar registers with the same lifecycle.
 //
-// This module is a strict decoder plus pure planners: no filesystem, clock,
-// or process access, so every decision is unit-testable (Dev Runtime spec,
-// "Test contract": host unit tests with injected clocks).
-import { versionLessThan } from '@adea-ai/app-framework/release-version'
-
+// This module is a strict decoder: no filesystem, clock, or process access,
+// so every decision is unit-testable (Dev Runtime spec, "Test contract":
+// host unit tests with injected clocks).
 import { isRecord } from '../is-record'
 
 const COMPONENT_MANIFEST_VERSION = 1
@@ -227,118 +223,4 @@ export function decodeComponentManifest(raw: unknown): ManifestDecodeResult {
     }
   }
   return { ok: true, manifest: { schemaVersion: COMPONENT_MANIFEST_VERSION, components } }
-}
-
-export type HostIdentity = { platform: string; arch: string; appVersion: string }
-
-type IncompatibilityReason = 'platform' | 'arch' | 'version_window'
-
-export type CompatibilityResult = {
-  compatible: ComponentSpec[]
-  incompatible: Array<{ component: ComponentSpec; reason: IncompatibilityReason }>
-}
-
-/**
- * Per-component compatibility against this host. Incompatible combinations
- * must fail before execution with an actionable reason; the caller renders
- * the remediation (required platform/arch or the supported app window).
- */
-export function evaluateCompatibility(
-  manifest: ComponentManifest,
-  host: HostIdentity
-): CompatibilityResult {
-  const compatible: ComponentSpec[] = []
-  const incompatible: CompatibilityResult['incompatible'] = []
-  for (const component of manifest.components) {
-    if (component.platform !== 'universal' && component.platform !== host.platform) {
-      incompatible.push({ component, reason: 'platform' })
-      continue
-    }
-    if (component.arch !== 'universal' && component.arch !== host.arch) {
-      incompatible.push({ component, reason: 'arch' })
-      continue
-    }
-    const withinWindow =
-      !versionLessThan(host.appVersion, component.compatibility.minAppVersion) &&
-      !versionLessThan(component.compatibility.maxAppVersion, host.appVersion)
-    if (!withinWindow) {
-      incompatible.push({ component, reason: 'version_window' })
-      continue
-    }
-    compatible.push(component)
-  }
-  return { compatible, incompatible }
-}
-
-/** Components the baseline requires; optional components never gate it. */
-export function requiredComponents(manifest: ComponentManifest): ComponentSpec[] {
-  return manifest.components.filter((component) => component.required)
-}
-
-export type StartupPlan =
-  | {
-      ok: true
-      /** Phases in start order; within a phase, manifest order. */ phases: ComponentId[][]
-    }
-  | { ok: false; reason: 'invalid_state' }
-
-/**
- * Dependency-aware startup order. Two hard gates: dependencies must be
- * admitted first, and nothing starts while any component with a lower
- * declared `startupPhase` is unplaced — the manifest's startup order is a
- * sequence, not a hint. A dependency cycle is `invalid_state` — the
- * supervisor refuses to boot into a deadlock.
- */
-export function startupPlan(manifest: ComponentManifest): StartupPlan {
-  const remaining = new Map<ComponentId, Set<ComponentId>>(
-    manifest.components.map((c) => [c.id, new Set(c.dependsOn.filter((d) => d !== c.id))])
-  )
-  const phases: ComponentId[][] = []
-  while (remaining.size > 0) {
-    const eligible = [...remaining.entries()].filter(([, deps]) => deps.size === 0)
-    if (eligible.length === 0) return { ok: false, reason: 'invalid_state' }
-    const minPhase = Math.min(
-      ...eligible.map(([id]) => manifest.components.find((c) => c.id === id)?.startupPhase ?? 0)
-    )
-    const phase: ComponentId[] = manifest.components
-      .filter(
-        (c) => remaining.has(c.id) && c.startupPhase === minPhase && remaining.get(c.id)?.size === 0
-      )
-      .map((c) => c.id)
-    if (phase.length === 0) return { ok: false, reason: 'invalid_state' }
-    phases.push(phase)
-    for (const id of phase) remaining.delete(id)
-    for (const deps of remaining.values()) {
-      for (const id of phase) deps.delete(id)
-    }
-  }
-  return { ok: true, phases }
-}
-
-export type RollbackPlan =
-  | {
-      ok: true
-      componentId: ComponentId
-      fromVersion: string
-      toVersion: string
-      /** Preserved untouched: rollback replaces binaries, never component data. */
-      dataLocation: string
-    }
-  | { ok: false; reason: 'not_found' | 'no_rollback_target' }
-
-/** Resolve the explicit rollback target; absence refuses implicit rollback. */
-export function resolveRollbackTarget(
-  manifest: ComponentManifest,
-  componentId: ComponentId
-): RollbackPlan {
-  const component = manifest.components.find((c) => c.id === componentId)
-  if (!component) return { ok: false, reason: 'not_found' }
-  if (!component.rollbackTargetVersion) return { ok: false, reason: 'no_rollback_target' }
-  return {
-    ok: true,
-    componentId,
-    fromVersion: component.version,
-    toVersion: component.rollbackTargetVersion,
-    dataLocation: component.dataLocation,
-  }
 }

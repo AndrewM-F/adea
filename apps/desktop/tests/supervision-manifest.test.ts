@@ -4,14 +4,7 @@
 // sidecar registers with the supervision lifecycle this manifest feeds.
 import { describe, expect, test } from 'bun:test'
 
-import {
-  decodeComponentManifest,
-  evaluateCompatibility,
-  resolveRollbackTarget,
-  requiredComponents,
-  startupPlan,
-  type ComponentManifest,
-} from '../shell/src/supervision/component-manifest'
+import { decodeComponentManifest } from '../shell/src/supervision/component-manifest'
 
 function componentSpec(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -38,8 +31,6 @@ function componentSpec(overrides: Record<string, unknown> = {}): Record<string, 
 function manifestWith(...components: Array<Record<string, unknown>>): unknown {
   return { schemaVersion: 1, components: components.map((c) => componentSpec(c)) }
 }
-
-const HOST = { platform: 'darwin', arch: 'arm64', appVersion: '0.26.19' }
 
 describe('component manifest decode', () => {
   test('decodes a version-1 manifest with control plane, pi, optional cortana, and sidecar', () => {
@@ -141,115 +132,5 @@ describe('component manifest decode', () => {
       expect(component.installKind).toBe('managed-data-dir')
       expect(component.installLocation).toBe('dev-runtime/harness/managed-pi/0.1.42/pi')
     }
-  })
-})
-
-describe('component compatibility', () => {
-  test('accepts a matching platform/arch inside the app version window', () => {
-    const decoded = decodeComponentManifest(manifestWith({}))
-    expect(decoded.ok).toBe(true)
-    if (decoded.ok) {
-      const result = evaluateCompatibility(decoded.manifest, HOST)
-      expect(result.incompatible).toEqual([])
-      expect(result.compatible.map((c) => c.id)).toEqual(['local-control-plane'])
-    }
-  })
-
-  test('universal platform/arch components match any host', () => {
-    const decoded = decodeComponentManifest(
-      manifestWith({ platform: 'universal', arch: 'universal' })
-    )
-    expect(decoded.ok).toBe(true)
-    if (decoded.ok) {
-      const result = evaluateCompatibility(decoded.manifest, {
-        platform: 'linux',
-        arch: 'x64',
-        appVersion: '0.26.19',
-      })
-      expect(result.incompatible).toEqual([])
-    }
-  })
-
-  test('refuses platform, arch, and version-window mismatches with actionable reasons', () => {
-    const decoded = decodeComponentManifest(
-      manifestWith(
-        { id: 'a', platform: 'darwin', arch: 'arm64' },
-        { id: 'b', platform: 'universal', arch: 'x64' },
-        { id: 'c', compatibility: { minAppVersion: '0.27.0', maxAppVersion: '0.28.0' } },
-        { id: 'd', compatibility: { minAppVersion: '0.20.0', maxAppVersion: '0.25.0' } }
-      )
-    )
-    expect(decoded.ok).toBe(true)
-    if (decoded.ok) {
-      const result = evaluateCompatibility(decoded.manifest, HOST)
-      expect(result.incompatible.map((i) => [i.component.id, i.reason])).toEqual([
-        ['b', 'arch'],
-        ['c', 'version_window'],
-        ['d', 'version_window'],
-      ])
-    }
-  })
-})
-
-describe('startup ordering', () => {
-  const decoded = decodeComponentManifest(
-    manifestWith(
-      {},
-      { id: 'cortana', startupPhase: 2, dependsOn: ['local-control-plane'], required: false },
-      { id: 'managed-pi', startupPhase: 1, dependsOn: ['local-control-plane'] },
-      { id: 'dev-runtime-sidecar', startupPhase: 3 }
-    )
-  ) as { ok: true; manifest: ComponentManifest }
-
-  test('orders components by declared phase and dependencies, optional ones included', () => {
-    expect(startupPlan(decoded.manifest)).toEqual({
-      ok: true,
-      phases: [['local-control-plane'], ['managed-pi'], ['cortana'], ['dev-runtime-sidecar']],
-    })
-  })
-
-  test('refuses a dependency cycle instead of deadlocking at boot', () => {
-    const cyclic = decodeComponentManifest(
-      manifestWith({ id: 'a', dependsOn: ['b'] }, { id: 'b', dependsOn: ['a'] })
-    )
-    expect(cyclic.ok).toBe(true)
-    if (cyclic.ok) {
-      expect(startupPlan(cyclic.manifest)).toMatchObject({ ok: false, reason: 'invalid_state' })
-    }
-  })
-})
-
-describe('baseline readiness and rollback', () => {
-  const decoded = decodeComponentManifest(
-    manifestWith({}, { id: 'cortana', required: false, rollbackTargetVersion: null })
-  ) as { ok: true; manifest: ComponentManifest }
-
-  test('optional components never gate baseline readiness', () => {
-    expect(requiredComponents(decoded.manifest).map((c) => c.id)).toEqual(['local-control-plane'])
-  })
-
-  test('rollback resolves the explicit target and preserves the data location', () => {
-    const rollback = resolveRollbackTarget(decoded.manifest, 'local-control-plane')
-    expect(rollback).toEqual({
-      ok: true,
-      componentId: 'local-control-plane',
-      fromVersion: '1.2.3',
-      toVersion: '1.2.2',
-      dataLocation: 'components/control-plane',
-    })
-  })
-
-  test('a component without an explicit rollback target refuses to roll back implicitly', () => {
-    expect(resolveRollbackTarget(decoded.manifest, 'cortana')).toMatchObject({
-      ok: false,
-      reason: 'no_rollback_target',
-    })
-  })
-
-  test('an unknown component id is not_found', () => {
-    expect(resolveRollbackTarget(decoded.manifest, 'nope')).toMatchObject({
-      ok: false,
-      reason: 'not_found',
-    })
   })
 })

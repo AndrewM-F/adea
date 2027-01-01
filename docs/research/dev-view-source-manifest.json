@@ -986,11 +986,9 @@
       "issue": 420,
       "destinations": [
         "apps/desktop/shell/src/dev-runtime/harness/provider-failure.ts",
-        "apps/desktop/shell/src/usage-windows.ts",
         "apps/desktop/shell/src/usage-limits.ts",
         "apps/desktop/shell/src/dev-runtime/harness/limit-recovery.ts",
         "apps/desktop/tests/provider-failure.test.ts",
-        "apps/desktop/tests/usage-windows.test.ts",
         "apps/desktop/tests/limit-recovery.test.ts",
         "docs/specs/dev-runtime.md"
       ],
@@ -1018,7 +1016,7 @@
             "packages/contracts/src/providerUsageLimits.ts"
           ],
           "tests": [],
-          "action": "Adapt: window kind, length and model scope on Adea's UsageLimitWindow; exhaustedUsageWindow, elapsedShare and paceOf over those windows. T3's per-driver branches are left out; markSameAccounts is unchanged."
+          "action": "Adapt: window kind, length and model scope on Adea's UsageLimitWindow. T3's per-driver branches are left out; markSameAccounts is unchanged."
         },
         {
           "donor": "t3code",
