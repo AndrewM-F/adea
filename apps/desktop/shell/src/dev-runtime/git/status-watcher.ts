@@ -210,6 +210,10 @@ function openRecursiveFsWatcher(
           // The branch's own ref is in the shared repository; HEAD's log moves with it here.
           if (entry) handlers.onEvent(`.git/${entry === 'logs/HEAD' ? 'HEAD' : entry}`)
         })
+  if (gitDir !== undefined && !git) {
+    tree.close()
+    return undefined
+  }
   return {
     close: () => {
       tree.close()

@@ -275,6 +275,38 @@ describe('generation fencing', () => {
 })
 
 describe('degraded fingerprint lane', () => {
+  test('a missing linked Git directory degrades until the watch can restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-partial-watch-'))
+    const root = join(dir, 'tree')
+    const metadata = join(dir, 'metadata')
+    mkdirSync(root)
+    writeFileSync(join(root, '.git'), `gitdir: ${metadata}\n`)
+    const clock = manualClock()
+    const events: StatusWatchEvent[] = []
+    const watcher = createWorktreeStatusWatcher({
+      canonicalRoot: root,
+      worktreeId: 'wt-1',
+      generation: 1,
+      now: clock.now,
+      schedule: clock.schedule,
+      onChange: (event) => events.push(event),
+    })
+    try {
+      watcher.start()
+      mkdirSync(metadata)
+      writeFileSync(join(metadata, 'index'), 'restored')
+      clock.advance(STATUS_WATCHER_LIMITS.fingerprintMinIntervalMs + 1)
+      watcher.check()
+      expect(events.map((event) => event.reason)).toEqual(['degraded', 'tree_changed'])
+      watcher.stop()
+      watcher.start()
+      expect(watcher.snapshot().mode).toBe('watching')
+    } finally {
+      watcher.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('an unopenable watcher degrades at start and invalidates no faster than the floor', () => {
     const clock = manualClock()
     const root = watcherRoot()
