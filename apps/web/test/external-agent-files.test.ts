@@ -138,3 +138,47 @@ test('accepts the exact maximum file and bounded JSON envelope through the real 
   expect(inserted?.sizeBytes).toBe(FILE_LIMIT)
   expect(inserted?.content).toBe(content)
 })
+
+const TOKEN = 'a'.repeat(43)
+const download = (file: { name: string; mimeType: string }) => {
+  const row = { ...file, content: 'YQ==', state: 'ready', expiresAt: new Date(Date.now() + 60_000) }
+  const query = {
+    from: () => query,
+    innerJoin: () => query,
+    where: () => query,
+    limit: async () => [row],
+  }
+  return externalAgentSharedFileDownloadResponse(
+    new Request('https://octy.ink/api/external-agent-files/' + TOKEN),
+    { select: () => query } as never,
+    TOKEN
+  )
+}
+
+test.each([
+  ['report.pdf', 'report.pdf', 'report.pdf'],
+  ['報告書.pdf', '___.pdf', '%E5%A0%B1%E5%91%8A%E6%9B%B8.pdf'],
+  ['год 📄.txt', '___ _.txt', '%D0%B3%D0%BE%D0%B4%20%F0%9F%93%84.txt'],
+  [`a"b\\c%d'(e)*.txt`, `a_b_c_d'(e)*.txt`, 'a%22b%5Cc%25d%27%28e%29%2A.txt'],
+  ['line\r\nbreak.txt', 'line__break.txt', 'line%0D%0Abreak.txt'],
+  ['half \ud83d', 'half _', 'half%20%EF%BF%BD'],
+])('a shared file named %j downloads under that name', async (name, plain, exact) => {
+  const response = await download({ name, mimeType: 'text/plain' })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-disposition')).toBe(
+    `attachment; filename="${plain}"; filename*=UTF-8''${exact}`
+  )
+  expect(await response.text()).toBe('a')
+})
+
+test.each([
+  ['text/plain; charset=utf-8', 'text/plain; charset=utf-8'],
+  ['image/svg+xml', 'image/svg+xml'],
+  ['書類', 'application/octet-stream'],
+  ['text/plain\r\nx-extra: 1', 'application/octet-stream'],
+  ['', 'application/octet-stream'],
+])('a shared file of type %j is served as %s', async (mimeType, served) => {
+  const response = await download({ name: 'a.txt', mimeType })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toBe(served)
+})

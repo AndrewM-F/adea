@@ -16,6 +16,7 @@ import { readBoundedJson } from './bounded-request-body'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
+const MIME_TYPE = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+(?:\s*;[\x20-\x7e]*)?$/
 /** Base64 of a 25 MB file, plus JSON overhead. */
 const UPLOAD_BODY_MAX_BYTES = Math.ceil((EXTERNAL_AGENT_SHARED_FILE_MAX_BYTES * 4) / 3) + 4096
 
@@ -35,6 +36,19 @@ function decodeBase64(text: string): Uint8Array | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Headers carry ASCII only, so the exact name travels percent-encoded in `filename*` (RFC 6266) and
+ * `filename` holds a plain stand-in for clients that don't read it.
+ */
+function attachmentDisposition(name: string): string {
+  const plain = name.replace(/["%\\]|[^\x20-\x7e]/gu, '_')
+  const exact = encodeURIComponent(name.replace(/\p{Surrogate}/gu, '\ufffd')).replace(
+    /['()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+  return `attachment; filename="${plain}"; filename*=UTF-8''${exact}`
 }
 
 export async function externalAgentSharedFileUploadResponse(
@@ -110,12 +124,11 @@ export async function externalAgentSharedFileDownloadResponse(
   if (!file) return new Response('Not found', { status: 404 })
   const bytes = decodeBase64(file.content)
   if (!bytes) return new Response('Not found', { status: 404 })
-  const safeName = file.name.replace(/["\\\r\n]/g, '_')
   return new Response(bytes.slice(), {
     status: 200,
     headers: {
-      'content-type': file.mimeType || 'application/octet-stream',
-      'content-disposition': `attachment; filename="${safeName}"`,
+      'content-type': MIME_TYPE.test(file.mimeType) ? file.mimeType : 'application/octet-stream',
+      'content-disposition': attachmentDisposition(file.name),
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
     },
