@@ -61,6 +61,13 @@
       "import": "./dist/workspace-nav.js",
       "default": "./dist/workspace-nav.js"
     },
+    "./nav-leaf-tree": {
+      "types": "./dist/nav-leaf-tree.d.ts",
+      "solid": "./src/nav-leaf-tree.tsx",
+      "development": "./src/nav-leaf-tree.tsx",
+      "import": "./dist/nav-leaf-tree.js",
+      "default": "./dist/nav-leaf-tree.js"
+    },
     "./nav-icons": {
       "types": "./dist/nav-icons.d.ts",
       "solid": "./src/nav-icons.tsx",

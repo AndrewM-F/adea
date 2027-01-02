@@ -1,20 +1,20 @@
-// adea#397: a group resolves its members against the rows this window lists. Members it cannot
-// show are counted, never named, and the group's status is its most urgent visible member's.
+// adea#397: a group resolves its links against the rows this window lists, and each row is drawn
+// once: in its group, or in the projects list outside the groups.
 import { describe, expect, test } from 'bun:test'
 
-import type { SessionGroup } from '@adea-ai/types/dev-runtime'
+import type { SessionGroup, SessionGroupMember } from '@adea-ai/types/dev-runtime'
+import type { NavLeaf, NavProject } from '@adea-ai/workspace-nav/model'
 import {
-  groupSummary,
+  groupedRows,
+  holdsEntry,
   memberFor,
-  memberPeerMachine,
   peerGroupProject,
   reorderedGroups,
-  sessionGroupViews,
   withEntry,
   withMember,
+  withoutEntry,
   withoutProject,
   withoutMember,
-  type GroupMemberRow,
 } from '../src/groups/session-groups-model'
 
 const group = (id: string, more: Partial<SessionGroup> = {}): SessionGroup => ({
@@ -28,87 +28,131 @@ const group = (id: string, more: Partial<SessionGroup> = {}): SessionGroup => ({
   version: 1,
   ...more,
 })
-
-const rows: Record<string, GroupMemberRow> = {
-  local: { leafId: 'l1', projectId: 'p1', label: 'Fix login', projectName: 'web', status: 'idle' },
-  remote: {
-    leafId: 'peer-session:mini:rs_r',
-    projectId: 'p2',
-    label: 'Bench',
-    projectName: 'api',
-    status: 'needs_you',
-  },
+const leaf = (id: string, more: Partial<NavLeaf> = {}) =>
+  ({ id, kind: 'worktree', title: id, status: 'idle', ...more }) as NavLeaf
+const project = (id: string, ...leaves: NavLeaf[]): NavProject => ({
+  id,
+  name: id,
+  source: 'local_repo',
+  sortOrder: 0,
+  leaves,
+})
+const drawn = (rows: readonly NavProject[]) =>
+  rows.map((row) => [row.id, ...row.leaves.map((entry) => entry.id)].join(' '))
+/** Links by the row's own id: a session `s1` is the leaf `s1`. */
+const place = (projects: NavProject[], groups: SessionGroup[], projectsOnly = false) => {
+  const grouped = groupedRows(
+    groups,
+    {
+      project: (link) => projects.find((entry) => entry.id === link.projectId),
+      session: (link: SessionGroupMember) => {
+        for (const entry of projects)
+          for (const row of entry.leaves)
+            if (row.id === link.runtimeSessionId) return { leaf: row, project: entry }
+        return undefined
+      },
+    },
+    projectsOnly
+  )
+  return {
+    grouped,
+    views: grouped.views.map((view) => [...drawn(view.projects), '|', ...drawn(view.sessions)]),
+    rest: drawn(grouped.ungrouped(projects)),
+  }
 }
+const web = project('web', leaf('w1'), leaf('w2'), leaf('w3'))
+const api = project('api', leaf('a1'), leaf('a2'))
 
-describe('session group views (adea#397)', () => {
-  test('members across projects and machines resolve; unknown ones are only counted', () => {
-    const members = [memberFor('rs_l'), memberFor('rs_r', 'mini'), memberFor('rs_gone')]
-    const [view] = sessionGroupViews([group('g', { members })], (member) =>
-      member.runtimeSessionId === 'rs_l'
-        ? rows.local
-        : memberPeerMachine(member) === 'mini'
-          ? rows.remote
-          : undefined
-    )
-    expect(view!.members.map((member) => member.label)).toEqual(['Fix login', 'Bench'])
-    expect(view!.unavailable).toBe(1)
-    expect(view!.needsYou).toBe(1)
-    expect(view!.status).toBe('needs_you')
-    expect(groupSummary(view!)).toBe('2 sessions · 2 projects · 1 unavailable')
-    expect(JSON.stringify(view)).not.toContain('rs_gone"label')
-  })
+const status = (...leaves: NavLeaf[]) =>
+  place([project('p', ...leaves)], [group('g', { projects: [{ projectId: 'p' }] })]).grouped
+    .views[0]!.status
 
-  test('a seen wait is not counted, and an all-asleep group reads as sleeping', () => {
-    const [seen] = sessionGroupViews([group('g', { members: [memberFor('a')] })], () => ({
-      ...rows.remote,
-      needsYouSeen: true,
-    }))
-    expect(seen!.needsYou).toBe(0)
-    const [asleep] = sessionGroupViews([group('g', { members: [memberFor('a')] })], () => ({
-      ...rows.local,
-      status: 'sleeping',
-    }))
-    expect(asleep!.status).toBe('sleeping')
-  })
-
-  test('a listed project brings its sessions, and one linked on its own too is drawn once', () => {
-    const listed = group('g', {
-      members: [memberFor('rs_l'), memberFor('rs_r', 'mini')],
-      projects: [{ projectId: 'p1' }, { projectId: 'gone' }],
+describe('grouped rows (adea#397)', () => {
+  test('a grouped project or session leaves the projects list, and the rest stays', () => {
+    const release = group('release', {
+      projects: [{ projectId: 'web' }],
+      members: [memberFor('a1')],
     })
-    const [view] = sessionGroupViews(
-      [listed],
-      (member) => (member.runtimeSessionId === 'rs_l' ? rows.local : rows.remote),
-      (project) =>
-        project.projectId === 'p1'
-          ? {
-              rowId: 'p1',
-              label: 'web',
-              sessions: [rows.local!, { ...rows.local!, leafId: 'l2', status: 'running' }],
-            }
-          : undefined
-    )
-    expect(view!.projectRows.map((project) => [project.label, project.status])).toEqual([
-      ['web', 'running'],
-    ])
-    expect(view!.members.map((member) => member.label)).toEqual(['Bench'])
-    expect(view).toMatchObject({ sessions: 3, running: 1, needsYou: 1, status: 'needs_you' })
-    expect(groupSummary(view!)).toBe('3 sessions · 2 projects · 1 unavailable')
-    // With sessions as tabs the project draws none, so the one linked on its own keeps its row.
-    const [tabs] = sessionGroupViews(
-      [group('g', { members: [memberFor('rs_l')], projects: [{ projectId: 'p1' }] })],
-      () => rows.local,
-      () => ({ rowId: 'p1', label: 'web', sessions: [rows.local!] }),
-      true
-    )
-    expect(tabs!.members.map((member) => member.label)).toEqual(['Fix login'])
-    expect(groupSummary(tabs!)).toBe('1 session · 1 project')
-    const [alone] = sessionGroupViews(
-      [group('g', { projects: [{ projectId: 'p1' }] })],
-      () => undefined,
-      () => ({ rowId: 'p1', label: 'web', sessions: [] })
-    )
-    expect(groupSummary(alone!)).toBe('0 sessions · 1 project')
+    expect(place([web, api], [release])).toMatchObject({
+      views: [['web w1 w2 w3', '|', 'api a1']],
+      rest: ['api a2'],
+    })
+    // A project all of whose sessions are grouped is still a row, and nothing grouped changes nothing.
+    const both = group('both', { members: [memberFor('a1'), memberFor('a2')] })
+    expect(place([web, api], [both]).rest).toEqual(['web w1 w2 w3', 'api'])
+    const all = [web, api]
+    expect(place(all, [group('new')]).grouped.ungrouped(all)).toBe(all)
+  })
+
+  test('a session grouped apart from its project is drawn in its own group only', () => {
+    const groups = [
+      group('a', { projects: [{ projectId: 'web' }] }),
+      group('b', { members: [memberFor('w2')] }),
+    ]
+    expect(place([web], groups)).toMatchObject({
+      views: [
+        ['web w1 w3', '|'],
+        ['|', 'web w2'],
+      ],
+      rest: [],
+    })
+    // Beside its own project it is drawn under it, and listed in two groups the first draws it.
+    const twice = [
+      group('a', { projects: [{ projectId: 'web' }], members: [memberFor('w2')] }),
+      group('b', { projects: [{ projectId: 'web' }], members: [memberFor('a1')] }),
+      group('c', { members: [memberFor('a1')] }),
+    ]
+    expect(place([web, api], twice)).toMatchObject({
+      views: [['web w1 w2 w3', '|'], ['|', 'api a1'], ['|']],
+      rest: ['api a2'],
+    })
+  })
+
+  test('with sessions as tabs a project keeps its sessions and a grouped one has a row too', () => {
+    const release = group('release', {
+      projects: [{ projectId: 'web' }],
+      members: [memberFor('w2'), memberFor('a1')],
+    })
+    expect(place([web, api], [release], true)).toMatchObject({
+      views: [['web w1 w2 w3', '|', 'web w2', 'api a1']],
+      rest: ['api a1 a2'],
+    })
+  })
+
+  test('a group says why it draws nothing, and links it cannot show hide no row', () => {
+    const groups = [
+      group('new'),
+      group('gone', { members: [memberFor('gone')], projects: [{ projectId: 'gone' }] }),
+      group('some', { members: [memberFor('gone'), memberFor('w1')] }),
+    ]
+    const { grouped, rest } = place([web], groups)
+    expect(grouped.views.map((view) => view.empty)).toEqual(['new', 'unavailable', undefined])
+    expect(rest).toEqual(['web w2 w3'])
+  })
+
+  test("a group's status is its most urgent session's, and a seen wait is none", () => {
+    const waiting = leaf('x', { status: 'needs_you' })
+    const running = leaf('y', { status: 'running' })
+    expect(status(running, waiting)).toBe('needs_you')
+    expect(status(running, { ...waiting, needsYouSeen: true })).toBe('running')
+    expect(status({ ...waiting, needsYouSeen: true })).toBe('idle')
+    expect(status(leaf('z', { status: 'sleeping' }))).toBe('sleeping')
+  })
+
+  test('an unchanged project keeps its object, so its rows are not drawn again', () => {
+    const groups = [group('g', { members: [memberFor('w1')] })]
+    const first = place([web, api], groups).grouped
+    const second = place([web, api], [...groups, group('later')]).grouped
+    expect(second.views[0]!.sessions[0]).toBe(first.views[0]!.sessions[0]!)
+    expect(second.ungrouped([web])[0]).toBe(first.ungrouped([web])[0]!)
+  })
+
+  test('a row leaves its group with every session it stands for', () => {
+    const entry = { member: memberFor('new'), others: [memberFor('old')] }
+    const held = group('g', { members: [memberFor('old'), memberFor('x')] })
+    expect(holdsEntry(held, entry)).toBe(true)
+    expect(holdsEntry(held, { member: memberFor('new') })).toBe(false)
+    expect(withoutEntry(held, entry).members).toEqual([memberFor('x')])
   })
 
   test('projects are added once and removed by machine, id and folder', () => {

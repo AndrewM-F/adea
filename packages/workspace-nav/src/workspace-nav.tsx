@@ -96,6 +96,8 @@ export type WorkspaceNavProps = {
    * (Dev: the "New worktree" row).
    */
   projectsLeading?: JSX.Element
+  /** `projectsLeading` draws every project there is, so none in the tree is no empty workspace. */
+  projectsElsewhere?: boolean
   /**
    * Replaces a leaf row's leading icon (status, or the checkout's house) when it returns an
    * element; undefined keeps the default.
@@ -281,14 +283,16 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
         <Show
           when={projects().length > 0}
           fallback={
-            <p class="px-2 py-1" data-slot="workspace-nav-empty">
-              <Text variant="caption" tone="muted">
-                {emptyWorkspaceHint(
-                  adapter().nouns.project,
-                  Boolean(props.onCreateProject) && props.createDisabled !== true
-                )}
-              </Text>
-            </p>
+            <Show when={!props.projectsElsewhere}>
+              <p class="px-2 py-1" data-slot="workspace-nav-empty">
+                <Text variant="caption" tone="muted">
+                  {emptyWorkspaceHint(
+                    adapter().nouns.project,
+                    Boolean(props.onCreateProject) && props.createDisabled !== true
+                  )}
+                </Text>
+              </p>
+            </Show>
           }
         >
           <NavLeafTree

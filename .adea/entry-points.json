@@ -304,6 +304,7 @@
         "./project-icon": "client",
         "./workspace-nav": "client",
         "./nav-icons": "client",
+        "./nav-leaf-tree": "client",
         "./nav-row-menu": "client",
         "./row-actions": "client",
         "./host-mark": "client"

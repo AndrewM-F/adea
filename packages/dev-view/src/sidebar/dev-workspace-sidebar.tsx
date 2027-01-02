@@ -42,13 +42,14 @@ import {
 import { DEFAULT_PROJECT_ICON_KEY } from '@adea-ai/workspace-nav/project-identity-fields'
 import {
   leafStatusLabel,
-  sortProjectLeaves,
   stabilizeNavTree,
   type NavHost,
   type NavLeaf,
   type NavProject,
+  type NavTree,
 } from '@adea-ai/workspace-nav/model'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
+import { NavLeafTree, type NavLeafTreeProps } from '@adea-ai/workspace-nav/nav-leaf-tree'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import {
@@ -62,7 +63,9 @@ import {
   onCleanup,
   onSettled,
   untrack,
+  type Component,
 } from 'solid-js'
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
@@ -138,27 +141,26 @@ import type {
   SessionGroupProject,
 } from '@adea-ai/types/dev-runtime'
 import type { SessionGroupFields } from '../groups/session-groups-client'
+import type { GroupRowsProps } from '../groups/session-groups-section'
 import {
+  groupedRows,
+  holdsEntry,
+  listsProject,
   memberFor,
   memberKey,
   memberPeerMachine,
-  listsProject,
   peerGroupProject,
   reorderedGroups,
-  sessionGroupViews,
   withEntry,
-  withoutMember,
-  withoutProject,
+  withoutEntry,
   type GroupEntry,
-  type GroupMemberRow,
-  type GroupProjectRow,
+  type GroupRows,
 } from '../groups/session-groups-model'
 import { DevSessionTabs, type DevSessionTab, type DevSessionTabPane } from './session-tabs'
 import { createTabOrder } from './tab-order'
 import { ExecutionModeMark, type ExecutionModeDescription } from '../execution-mode'
 import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
 import { ProjectLocationIcon } from './project-location-icon'
-import { ProjectGlyph } from '@adea-ai/workspace-nav/nav-icons'
 import { clampProjectName } from './project-picker-model'
 import { isCustomProjectIcon, projectInstanceRowId } from '@adea-ai/types/project-binding'
 import { newLockedReview, newSessionExecution, sessionTabMode } from './session-execution'
@@ -1435,85 +1437,79 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (folder) return { projectId: folder.projectId, instanceId: folder.instanceId }
     return source().projects.has(rowId) ? { projectId: rowId } : undefined
   }
-  const memberRow = (member: SessionGroupMember): GroupMemberRow | undefined => {
-    const machine = memberPeerMachine(member)
-    const leafId =
-      machine !== undefined
-        ? peerSessionLeafId(machine, member.runtimeSessionId)
-        : member.hostId === undefined
-          ? leafIdForSession(source(), member.runtimeSessionId)
-          : undefined
-    const row = leafId ? listedLeaves().get(leafId) : undefined
-    return row && groupSessionRow(row.leaf, row.project)
+  /** The listed rows a group's links point at. */
+  const groupRows: GroupRows = {
+    session: (link) => {
+      const machine = memberPeerMachine(link)
+      const leafId =
+        machine !== undefined
+          ? peerSessionLeafId(machine, link.runtimeSessionId)
+          : link.hostId === undefined
+            ? leafIdForSession(source(), link.runtimeSessionId)
+            : undefined
+      return leafId ? listedLeaves().get(leafId) : undefined
+    },
+    project: (link) => {
+      const machine = memberPeerMachine(link)
+      const rowId =
+        machine !== undefined
+          ? peerProjectId(machine, link.projectId)
+          : link.hostId !== undefined
+            ? undefined
+            : link.instanceId === undefined
+              ? link.projectId
+              : projectInstanceRowId({ instanceId: link.instanceId, main: false })
+      return rowId === undefined ? undefined : listedProjects().get(rowId)
+    },
   }
-  const groupSessionRow = (leaf: NavLeaf, project: NavProject): GroupMemberRow => ({
-    leafId: leaf.id,
-    projectId: project.id,
-    label: leafLabel(leaf, project),
-    projectName: project.name,
-    status: leaf.status,
-    ...(leaf.needsYouSeen ? { needsYouSeen: true } : {}),
-  })
-  /** A listed project's row and the sessions it has now, in the order the projects list them. */
-  const groupProjectRow = (listed: SessionGroupProject): GroupProjectRow | undefined => {
-    const machine = memberPeerMachine(listed)
-    const rowId =
-      machine !== undefined
-        ? peerProjectId(machine, listed.projectId)
-        : listed.hostId !== undefined
-          ? undefined
-          : listed.instanceId === undefined
-            ? listed.projectId
-            : projectInstanceRowId({ instanceId: listed.instanceId, main: false })
-    const project = rowId === undefined ? undefined : listedProjects().get(rowId)
-    if (!project) return undefined
-    const leaves = machine === undefined ? sessionLeavesOf(project) : project.leaves
-    return {
-      rowId: project.id,
-      label: project.name,
-      sessions: sortProjectLeaves(leaves).map((leaf) => groupSessionRow(leaf, project)),
-    }
-  }
-  /** Add to group: the groups `holds` says do not have it yet, then New group. */
-  const addToGroupItem = (holds: (group: SessionGroup) => boolean): NavMenuItem => ({
-    id: 'add-to-group',
-    label: 'Add to group',
-    choices: [
-      ...sessionGroups()
-        .filter((group) => !holds(group))
-        .map((group) => ({ value: group.id, label: group.name })),
-      { value: NEW_GROUP_CHOICE, label: 'New group…' },
-    ],
-  })
   /**
-   * A session row's Add to group. A group that draws it under its project has it already; with
-   * sessions as tabs the project draws none, so one of them can still have a row of its own.
+   * Add to group for what a row stands for. In a group already, it moves to another or leaves:
+   * each row has one place. `drawnIn` is a group that draws it under its project.
    */
-  const groupItems = (leafId: string): NavMenuItem[] => {
-    if (!production()) return []
+  const groupMenuItems = (
+    entry: GroupEntry,
+    drawnIn?: (group: SessionGroup) => boolean
+  ): NavMenuItem[] => {
+    const held = sessionGroups().some((group) => holdsEntry(group, entry))
+    return [
+      {
+        id: 'add-to-group',
+        label: held ? 'Move to group' : 'Add to group',
+        choices: [
+          ...sessionGroups()
+            .filter((group) => !holdsEntry(group, entry) && !drawnIn?.(group))
+            .map((group) => ({ value: group.id, label: group.name })),
+          { value: NEW_GROUP_CHOICE, label: 'New group…' },
+        ],
+      },
+      ...(held ? [{ id: 'remove-from-group' as const, label: 'Remove from group' }] : []),
+    ]
+  }
+  /** What a session's row puts in a group: the session it opens, and the others behind the row. */
+  const leafEntryOf = (leafId: string): GroupEntry | undefined => {
     const member = memberOfLeaf(leafId)
-    if (!member) return []
+    if (!member) return undefined
+    const key = memberKey(member)
+    const others = (source().targets.get(leafId)?.sessions ?? [])
+      .map((session) => memberFor(session.id))
+      .filter((other) => memberKey(other) !== key)
+    return others.length > 0 ? { member, others } : { member }
+  }
+  const groupItems = (leafId: string): NavMenuItem[] => {
+    const entry = production() ? leafEntryOf(leafId) : undefined
+    if (!entry) return []
     const target = source().targets.get(leafId)
     const peer = source().peerTargets.get(leafId)
-    const keys = new Set([
-      memberKey(member),
-      ...(target?.sessions ?? []).map((session) => memberKey(memberFor(session.id))),
-    ])
     const project = target
       ? groupProjectOf(target.projectId)
       : peer && peerGroupProject(peer.projectId, peer.machineId)
-    return [
-      addToGroupItem(
-        (group) =>
-          (!horizontal() && listsProject(group, project)) ||
-          group.members.some((entry) => keys.has(memberKey(entry)))
-      ),
-    ]
+    // With sessions as tabs a project draws none, so one of its sessions can have a row beside it.
+    return groupMenuItems(entry, (group) => !horizontal() && listsProject(group, project))
   }
-  /** A project row's Add to group: the whole project, with every session it has or gets. */
+  /** A project row's: the whole project, with every session it has or gets. */
   const projectGroupItems = (rowId: string): NavMenuItem[] => {
     const project = production() ? groupProjectOf(rowId) : undefined
-    return project ? [addToGroupItem((group) => listsProject(group, project))] : []
+    return project ? groupMenuItems({ project }) : []
   }
   /**
    * Saves a group's new fields over the version this window read last (a dialog can hold an older
@@ -1541,22 +1537,63 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (done) props.announce(done)
     return undefined
   }
-  const addLeafToGroup = (leafId: string, choice: string | undefined) => {
-    const member = memberOfLeaf(leafId)
-    if (member) addToGroup({ member }, choice)
+  /** Puts `entry` in a group and takes it out of the one it was in. */
+  const placeEntry = async (
+    entry: GroupEntry,
+    group: SessionGroup | undefined,
+    change: (fields: SessionGroupFields) => SessionGroupFields,
+    done: string
+  ): Promise<string | undefined> => {
+    const before = sessionGroups().filter(
+      (held) => held.id !== group?.id && holdsEntry(held, entry)
+    )
+    let error = await saveGroup(group, change, done)
+    for (const held of before)
+      error ??= await saveGroup(held, (fields) => withoutEntry(fields, entry))
+    return error
   }
-  const addToGroup = (entry: GroupEntry, choice: string | undefined) => {
-    if (!choice) return
+  const failGroup = (error: string | undefined) => {
+    if (error) fail(error)
+  }
+  /** Add to group, Move to group and Remove from group, from a row's menu or a tab's. */
+  const groupAction = (
+    id: NavMenuItemId,
+    entry: GroupEntry | undefined,
+    choice: string | undefined
+  ) => {
+    if (!entry) return
+    if (id === 'remove-from-group') {
+      for (const group of sessionGroups().filter((held) => holdsEntry(held, entry)))
+        void saveGroup(
+          group,
+          (fields) => withoutEntry(fields, entry),
+          `Removed from ${group.name}.`
+        ).then((error) => {
+          failGroup(error)
+          // The row left with the menu that had focus; the group is where the person was.
+          focusWhenDrawn(() =>
+            document.querySelector<HTMLElement>(
+              `[data-dev-session-group="${CSS.escape(group.id)}"] button`
+            )
+          )
+        })
+      return
+    }
     if (choice === NEW_GROUP_CHOICE) {
       setDialog({ kind: 'group-name', entry })
       return
     }
     const group = sessionGroups().find((candidate) => candidate.id === choice)
-    if (!group) return
-    void saveGroup(group, (fields) => withEntry(fields, entry), `Added to ${group.name}.`).then(
-      (error) => error && fail(error)
-    )
+    if (group)
+      void placeEntry(
+        entry,
+        group,
+        (fields) => withEntry(fields, entry),
+        `Added to ${group.name}.`
+      ).then(failGroup)
   }
+  const leafGroupAction = (leafId: string, id: NavMenuItemId, choice: string | undefined) =>
+    groupAction(id, leafEntryOf(leafId), choice)
   const moveGroup = (group: SessionGroup, direction: -1 | 1) => {
     const changes = reorderedGroups(sessionGroups(), group.id, direction)
     if (changes.size === 0) return
@@ -1572,10 +1609,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
       props.announce(`${group.name} moved ${direction < 0 ? 'up' : 'down'}.`)
     })()
-  }
-  const selectGroupMember = (session: GroupMemberRow, closeSheet: () => void) => {
-    const row = listedLeaves().get(session.leafId)
-    if (row) selectLeaf(row.leaf, row.project, closeSheet)
   }
   /** A project row's icon, in the projects list and in a group; undefined draws the chosen one. */
   const projectIcon = (project: NavProject, open: boolean, tooltip: boolean) =>
@@ -1596,24 +1629,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     !project.iconKey || project.iconKey === DEFAULT_PROJECT_ICON_KEY ? (
       <FileTypeIcon path="" folder open={open} class="dev-sidebar-folder-icon" />
     ) : undefined
-  const groupsSection = (tooltips: boolean, closeSheet: () => void) => (
+  const projectCreateMenu = (project: NavProject) => (
+    <Show when={modeMenuFor(project)}>
+      {(modes) => (
+        <NewSessionMenu
+          size="icon-xs"
+          modes={modes()}
+          folders={startFolderChoices(project)}
+          onPickFolder={(folderId) => newSession(whole(project), folderId)}
+        />
+      )}
+    </Show>
+  )
+  const groupsSection = (tooltips: boolean, Rows: Component<GroupRowsProps>) => (
     <Loading fallback={null}>
       <SessionGroupsSection
-        views={groupViews()}
-        selectedLeafId={selectedLeafId()}
-        selectedProjectRowId={selectedRowId()}
-        projectsOnly={horizontal()}
+        views={grouped().views}
         collapsedIds={collapsedGroups()}
         tooltips={tooltips}
-        projectIcon={(rowId, open) => {
-          const project = listedProjects().get(rowId)
-          return (
-            project &&
-            (projectIcon(project, open, tooltips) ?? (
-              <ProjectGlyph iconKey={project.iconKey} accent={project.accent} />
-            ))
-          )
-        }}
+        Rows={Rows}
         onToggle={(id) =>
           setCollapsedGroups((current) => {
             const next = new Set(current)
@@ -1621,11 +1655,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             return next
           })
         }
-        onSelectMember={(session) => selectGroupMember(session, closeSheet)}
-        onSelectProject={({ rowId }) => {
-          const project = listedProjects().get(rowId)
-          if (project) selectProject(project, closeSheet)
-        }}
         onNewGroup={() => setDialog({ kind: 'group-name' })}
         onRename={(group) => setDialog({ kind: 'group-name', group })}
         onTogglePin={(group) =>
@@ -1637,20 +1666,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         }
         onMove={moveGroup}
         onDelete={(group) => setDialog({ kind: 'group-delete', group })}
-        onRemoveMember={(group, member) =>
-          void saveGroup(
-            group,
-            (fields) => ({ ...fields, members: withoutMember(fields.members, member.member) }),
-            `${member.label} removed from ${group.name}. The session is unchanged.`
-          ).then((error) => error && fail(error))
-        }
-        onRemoveProject={(group, project) =>
-          void saveGroup(
-            group,
-            (fields) => withoutProject(fields, project.project),
-            `${project.label} removed from ${group.name}. The project is unchanged.`
-          ).then((error) => error && fail(error))
-        }
       />
     </Loading>
   )
@@ -2237,7 +2252,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     // The register keeps no times: Recent said every row was active on Jan 1.
     undatedLeaves: true,
     projectMenu,
-    projectRowMenu,
+    projectRowMenu: (project) => projectRowMenu(whole(project)),
     leafMenu,
     leafMenuOpened: (leaf) => {
       if (sleepPlanOf(leaf.id) !== undefined) rereadRunsForMenu(leaf.id)
@@ -2427,8 +2442,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       wakeLeaf(leaf.id)
       return
     }
-    if (id === 'add-to-group') {
-      addLeafToGroup(leaf.id, choice)
+    if (id === 'add-to-group' || id === 'remove-from-group') {
+      leafGroupAction(leaf.id, id, choice)
       return
     }
     if (isSessionLeafId(leaf.id)) {
@@ -2714,9 +2729,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       hideRow(project)
       return
     }
-    if (id === 'add-to-group') {
+    if (id === 'add-to-group' || id === 'remove-from-group') {
       const listed = groupProjectOf(project.id)
-      if (listed) addToGroup({ project: listed }, choice)
+      groupAction(id, listed && { project: listed }, choice)
       return
     }
     const other = otherFolderRow(project)
@@ -4093,6 +4108,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         left.size === right.size && [...right].every(([id, project]) => left.get(id) === project),
     }
   )
+  /** Each group's rows, and what the projects list outside them keeps: a row is drawn once. */
+  const grouped = createMemo(() => groupedRows(sessionGroups(), groupRows, horizontal()))
+  const ungroupedTree = createMemo((): NavTree => {
+    const tree = navTree()
+    const { ungrouped } = grouped()
+    const workspaces = tree.workspaces.map((workspace) => {
+      const projects = workspace.projects && ungrouped(workspace.projects)
+      return projects === workspace.projects ? workspace : { ...workspace, projects }
+    })
+    return workspaces.every((workspace, index) => workspace === tree.workspaces[index])
+      ? tree
+      : { ...tree, workspaces }
+  })
+  /**
+   * The project a row stands for, with every session it has: its row can be drawn without the ones
+   * a group draws, and what its menu and buttons do is about the whole project.
+   */
+  const whole = (project: NavProject) => listedProjects().get(project.id) ?? project
   /** The row of another folder of a project that the person picked last, when they did. */
   const [pickedRowId, setPickedRowId] = createSignal<string>()
   /**
@@ -4121,10 +4154,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         sessions.length > 0 && !sessions.every((session) => closingSessionIds().has(session.id))
       )
     })
-  // After `sessionLeavesOf`, which a listed project's sessions come from.
-  const groupViews = createMemo(() =>
-    sessionGroupViews(sessionGroups(), memberRow, groupProjectRow, horizontal())
-  )
   // Each row reopens on the session it last showed (a project's other folder is a row of its own).
   const lastLeafByRow = new Map<string, string>()
   createEffect(
@@ -4684,6 +4713,70 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             const closeSheet = () => {
               if (context.mobile) props.onOpenChange(false)
             }
+            // Shared by the projects list and the groups: a row is the same row in either.
+            const rows: Omit<NavLeafTreeProps, 'label' | 'projects' | 'groupBy'> = {
+              adapter,
+              get selectedLeafId() {
+                return selectedLeafId()
+              },
+              onSelectLeaf: (leaf, project) => selectLeaf(leaf, whole(project), closeSheet),
+              onLeafIntent: (leaf) => prefetchLeaf(leaf.id),
+              get projectsOnly() {
+                return horizontal()
+              },
+              get selectedProjectId() {
+                return selectedRowId() || null
+              },
+              onSelectProject: (project) => selectProject(whole(project), closeSheet),
+              onProjectActivate: (project) => {
+                setBrowsedProjectId(project.id)
+                prepareNewSession(whole(project))
+              },
+              onProjectMenuAction: (id, project, choice) =>
+                projectRowAction(id, whole(project), choice),
+              onCreateLeaf: (project) => newSession(whole(project)),
+              get projectCreateMenu() {
+                return production() ? projectCreateMenu : undefined
+              },
+              onLeafMenuAction: (id, leaf, project, choice) =>
+                leafAction(id, leaf, whole(project), choice),
+              leafLeading: (leaf) => {
+                // A vertical session row puts its execution mode in the leading icon slot
+                // (no idle bullet), matching the Files tree's single-icon row spacing.
+                const execution = leafExecution(leaf.id)
+                return execution ? (
+                  <ExecutionModeMark
+                    {...execution}
+                    open={selectedLeafId() === leaf.id}
+                    tooltip={!context.mobile}
+                  />
+                ) : undefined
+              },
+              projectCreateIcon: (project) =>
+                modeMenuFor(project)?.defaultMode === 'worktree' ? GitBranchPlus : undefined,
+              fileRows: true,
+              projectLeading: (project, expanded) =>
+                projectIcon(project, expanded || selectedRowId() === project.id, !context.mobile),
+              get collapsedProjectIds() {
+                return collapsed()
+              },
+              onProjectExpandedChange: (projectId, expanded) => {
+                if (expanded === collapsed().has(projectId))
+                  workspaceStore.getState().toggleProjectCollapsed(projectId)
+              },
+              get portalMount() {
+                return context.mobile ? context.portalMount() : undefined
+              },
+              tooltips: !context.mobile,
+            }
+            const Rows = (group: GroupRowsProps) => (
+              <NavLeafTree
+                {...rows}
+                label={group.label}
+                projects={group.projects}
+                groupBy={group.flat ? 'recent' : 'project'}
+              />
+            )
             return (
               <SidebarSplit
                 bottomId="dev-sidebar-files"
@@ -4691,61 +4784,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 collapsed={filesCollapsedBar() ? filesCollapsedBar() : undefined}
                 top={
                   <WorkspaceNav
+                    {...rows}
                     label={props.navigationLabel ?? 'Workspaces'}
-                    tree={navTree()}
-                    adapter={adapter}
+                    tree={ungroupedTree()}
+                    projectsElsewhere={listedProjects().size > 0}
                     groupBy={groupBy()}
                     onGroupByChange={(mode) =>
                       workspaceStore.getState().setSidebarGroupBy(activeWorkspaceId(), mode)
                     }
-                    selectedLeafId={selectedLeafId()}
-                    onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
-                    onLeafIntent={(leaf) => prefetchLeaf(leaf.id)}
-                    projectsOnly={horizontal()}
-                    selectedProjectId={selectedRowId() || null}
-                    onSelectProject={(project) => selectProject(project, closeSheet)}
-                    onProjectActivate={(project) => {
-                      setBrowsedProjectId(project.id)
-                      prepareNewSession(project)
-                    }}
                     onCreateProject={props.fixture ? undefined : () => openNewProject()}
                     createDisabled={!production()}
                     createDisabledReason="Start the runtime to add projects."
-                    onProjectMenuAction={projectRowAction}
-                    onCreateLeaf={(project) => newSession(project)}
-                    projectCreateMenu={
-                      production()
-                        ? (project) => (
-                            <Show when={modeMenuFor(project)}>
-                              {(modes) => (
-                                <NewSessionMenu
-                                  size="icon-xs"
-                                  modes={modes()}
-                                  folders={startFolderChoices(project)}
-                                  onPickFolder={(folderId) => newSession(project, folderId)}
-                                />
-                              )}
-                            </Show>
-                          )
-                        : undefined
-                    }
-                    onLeafMenuAction={leafAction}
-                    leafLeading={(leaf) => {
-                      // A vertical session row puts its execution mode in the leading icon slot
-                      // (no idle bullet), matching the Files tree's single-icon row spacing.
-                      const execution = leafExecution(leaf.id)
-                      return execution ? (
-                        <ExecutionModeMark
-                          {...execution}
-                          open={selectedLeafId() === leaf.id}
-                          tooltip={!context.mobile}
-                        />
-                      ) : undefined
-                    }}
                     projectsLeading={
                       production() ? (
                         <>
-                          {groupsSection(!context.mobile, closeSheet)}
+                          {groupsSection(!context.mobile, Rows)}
                           {/* Worktrees off: the row shows only while the shortcut has it open. */}
                           {(worktreesOn() || worktreePopover()) && activeProjects().length > 0
                             ? newWorktreeRow()
@@ -4753,24 +4806,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         </>
                       ) : undefined
                     }
-                    projectCreateIcon={(project) =>
-                      modeMenuFor(project)?.defaultMode === 'worktree' ? GitBranchPlus : undefined
-                    }
-                    fileRows
-                    projectLeading={(project, expanded) =>
-                      projectIcon(
-                        project,
-                        expanded || selectedRowId() === project.id,
-                        !context.mobile
-                      )
-                    }
-                    collapsedProjectIds={collapsed()}
-                    onProjectExpandedChange={(projectId, expanded) => {
-                      if (expanded === collapsed().has(projectId))
-                        workspaceStore.getState().toggleProjectCollapsed(projectId)
-                    }}
-                    portalMount={context.mobile ? context.portalMount() : undefined}
-                    tooltips={!context.mobile}
                     quickActions={props.status}
                   />
                 }
@@ -4793,7 +4828,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               }}
               onClose={askCloseTab}
               groupItems={groupItems}
-              onAddToGroup={addLeafToGroup}
+              onGroupItem={leafGroupAction}
               {...(production()
                 ? { onRename: renameTab, onDeleteWorktree: deleteClosedWorktree }
                 : {})}
@@ -5048,21 +5083,26 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               return (
                 <DevNameDialog
                   title={state.group ? `Rename ${state.group.name}` : 'New group'}
-                  description="A group holds projects and sessions, from any machine. They also stay where they are."
+                  description="A group holds projects and sessions, from any machine. Each shows in one place: its group, or the projects list."
                   label="Group name"
                   initialValue={state.group?.name ?? ''}
                   confirmLabel={state.group ? 'Rename' : 'Create group'}
                   maxLength={80}
-                  onSubmit={(name) =>
-                    saveGroup(
-                      state.group,
-                      (fields) => {
-                        const named = { ...fields, name }
-                        return state.entry ? withEntry(named, state.entry) : named
-                      },
-                      state.group ? `Group renamed to ${name}.` : `Group ${name} created.`
-                    )
-                  }
+                  onSubmit={(name) => {
+                    const { entry } = state
+                    return entry
+                      ? placeEntry(
+                          entry,
+                          undefined,
+                          (fields) => withEntry({ ...fields, name }, entry),
+                          `Group ${name} created.`
+                        )
+                      : saveGroup(
+                          state.group,
+                          (fields) => ({ ...fields, name }),
+                          state.group ? `Group renamed to ${name}.` : `Group ${name} created.`
+                        )
+                  }}
                   onClose={close}
                 />
               )
@@ -5070,7 +5110,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               return (
                 <DevConfirmDialog
                   title={`Delete ${state.group.name}?`}
-                  description="Only the group goes. Its projects stay, and its sessions keep running."
+                  description="Only the group goes. Its projects and sessions go back to the projects list."
                   confirmLabel="Delete group"
                   destructive
                   onConfirm={async () => {
@@ -5089,7 +5129,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         ? 'The group changed in another window. Check it and try again.'
                         : result.message
                     props.announce(
-                      `${state.group.name} deleted. Its projects and sessions are unchanged.`
+                      `${state.group.name} deleted. Its projects and sessions are in the projects list.`
                     )
                     return undefined
                   }}

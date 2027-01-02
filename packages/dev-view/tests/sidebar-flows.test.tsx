@@ -941,14 +941,20 @@ test("a session tab's menu adds its session to a group", async () => {
       .querySelector('[data-dev-session-tab="wt-1"]')!
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await settle()
-    await press(menuItem('Add to group'))
   }
   await openGroups()
+  await press(menuItem('Add to group'))
   await press(menuItem('Release'))
   expect(groups[0]).toMatchObject({ name: 'Release', members: [{ runtimeSessionId: 'ses-1' }] })
+  // It keeps its tab, and its menu takes it out again. The group it is in is not offered.
   await openGroups()
-  // The group it is in now is no longer offered; a new one is made as from the row.
+  await press(menuItem('Move to group'))
   expect(menuItem('Release')).toBeUndefined()
+  await openGroups()
+  await press(menuItem('Remove from group'))
+  expect(groups[0]!.members).toEqual([])
+  await openGroups()
+  await press(menuItem('Add to group'))
   await press(menuItem('New group…'))
   expect(form()?.textContent).toContain('Group name')
 })
@@ -974,7 +980,10 @@ const contextMenu = async (row: Element | null | undefined) => {
   await settle()
 }
 
-test('a whole project joins a group from its row and brings every session it has', async () => {
+const rowsIn = (root: Element | null, attribute: 'data-leaf-id' | 'data-project-id') =>
+  [...root!.querySelectorAll(`[${attribute}]`)].map((row) => row.getAttribute(attribute)).toSorted()
+
+test('a whole project moves into a group and back, and is drawn once', async () => {
   const { held, answers } = groupsHost()
   const view = mount({
     worktrees: [
@@ -985,56 +994,92 @@ test('a whole project joins a group from its row and brings every session it has
     ],
     sessions: [session('ses-1', 'wt-1', 'One'), session('ses-2', 'wt-2', 'Two')],
     answers,
+    props: { compactOpen: true },
   })
   await settle()
-  const group = () => view.container.querySelector('[data-dev-session-group="grp-1"]')!
-  const grouped = () =>
-    [...group().querySelectorAll('[data-dev-session-group-member]')].map((row) =>
-      row.getAttribute('data-dev-session-group-member')
-    )
-  const grouping = () => group().querySelector<HTMLElement>('[data-dev-session-group-project]')
-  const openProjectMenu = async () => {
-    await contextMenu(view.container.querySelector(`[data-project-id="${PROJECT}"]`))
-    await press(menuItem('Add to group'))
-  }
+  const group = (id = 'grp-1') =>
+    view.container.querySelector<HTMLElement>(`[data-dev-session-group="${id}"]`)!
   expect(group().textContent).toContain('Empty. Add a project or session from its menu.')
-
-  await openProjectMenu()
-  await press(menuItem('Release'))
+  const place = async (item: string, name: string) => {
+    await contextMenu(projectRow(view, PROJECT))
+    await press(menuItem(item))
+    await press(menuItem(name))
+  }
+  await place('Add to group', 'Release')
   expect(held.groups[0]).toMatchObject({ members: [], projects: [{ projectId: PROJECT }] })
   expect(view.announced.at(-1)).toBe('Added to Release.')
-  expect(grouped().toSorted()).toEqual(['wt-1', 'wt-2'])
-  expect(group().textContent).toContain('2 sessions · 1 project')
+  // Its one row is the whole row, in the group: nothing of it stays in the projects list, and an
+  // empty list there is no empty workspace. No line of counts.
+  const leaves = ['wt-1', 'wt-2', 'wt-3', 'wt-main']
+  expect(rowsIn(view.container, 'data-project-id')).toEqual([PROJECT])
+  expect(rowsIn(group(), 'data-leaf-id')).toEqual(leaves)
+  expect(rowsIn(view.container, 'data-leaf-id')).toEqual(leaves)
+  expect(view.container.querySelector('[data-slot="workspace-nav-empty"]')).toBeNull()
+  expect(group().textContent).not.toMatch(/\d (session|project)|Empty/)
 
-  // A session the project gets later is in the group too, without another step.
-  view.setSessions((all) => [...all, session('ses-3', 'wt-3', 'Three')])
-  await settle()
-  expect(grouped().toSorted()).toEqual(['wt-1', 'wt-2', 'wt-3'])
+  // It folds on its own, and a session in it opens and keeps its menu.
+  await press(projectRow(view, PROJECT))
+  expect(projectRow(view, PROJECT).getAttribute('aria-expanded')).toBe('false')
+  expect(rowsIn(group(), 'data-leaf-id')).toEqual([])
+  await press(projectRow(view, PROJECT))
+  await press(leafRow(view, 'wt-2'))
+  expect(view.selected.at(-1)).toEqual([PROJECT, 'ses-2'])
 
-  // Neither the project nor one of its sessions is offered the group it is in.
-  await openProjectMenu()
+  // In one group at a time: a new one takes it out of the first.
+  await contextMenu(projectRow(view, PROJECT))
+  await press(menuItem('Move to group'))
   expect(menuItem('Release')).toBeUndefined()
   await press(menuItem('New group…'))
   typeInto(form()!.querySelector('input')!, 'Later')
   await settle()
   await submit(form())
+  expect(held.groups[0]).not.toHaveProperty('projects')
   expect(held.groups[1]).toMatchObject({ name: 'Later', projects: [{ projectId: PROJECT }] })
-  expect(group().textContent).toContain('3 sessions · 1 project')
+  expect(rowsIn(group('grp-2'), 'data-project-id')).toEqual([PROJECT])
+
+  // Out of its group it is back in the projects list, and the keyboard is on the group it left.
+  await contextMenu(projectRow(view, PROJECT))
+  await press(menuItem('Remove from group'))
+  expect(held.groups[1]).not.toHaveProperty('projects')
+  expect(rowsIn(group('grp-2'), 'data-project-id')).toEqual([])
+  expect(rowsIn(view.container, 'data-leaf-id')).toEqual(leaves)
+  expect(group('grp-2').contains(document.activeElement)).toBe(true)
+})
+
+test('a session grouped out of its project comes back when the group is deleted', async () => {
+  const { held, answers } = groupsHost()
+  const view = mount({
+    worktrees: [primary('wt-main', 'repo-1'), managed('wt-1', 'one'), managed('wt-2', 'two')],
+    sessions: [session('ses-1', 'wt-1', 'One'), session('ses-2', 'wt-2', 'Two')],
+    answers: {
+      ...answers,
+      'dev.sessionGroup.delete': () => {
+        held.groups = []
+        return {}
+      },
+    },
+  })
+  await settle()
+  const group = () => view.container.querySelector('[data-dev-session-group="grp-1"]')
+  const all = ['wt-1', 'wt-2', 'wt-main']
   await contextMenu(leafRow(view, 'wt-1'))
   await press(menuItem('Add to group'))
-  expect(menuItem('Release')).toBeUndefined()
+  await press(menuItem('Release'))
+  // One row, in the group and naming its project; its project keeps the others.
+  expect(rowsIn(group(), 'data-leaf-id')).toEqual(['wt-1'])
+  expect(leafRow(view, 'wt-1')!.textContent).toContain('App')
+  expect(rowsIn(view.container, 'data-leaf-id')).toEqual(all)
+  expect(rowsIn(group(), 'data-project-id')).toEqual([])
+  await press(leafRow(view, 'wt-1'))
+  expect(view.selected.at(-1)).toEqual([PROJECT, 'ses-1'])
 
-  // It folds on its own, a session in it opens, and removing it leaves the project alone.
-  await press(grouping())
-  expect(grouping()!.getAttribute('aria-expanded')).toBe('false')
-  expect(grouped()).toEqual([])
-  await press(grouping())
-  await press(group().querySelector('[data-dev-session-group-member="wt-2"]'))
-  expect(view.selected.at(-1)).toEqual([PROJECT, 'ses-2'])
-  await press(group().querySelector('[aria-label="Remove App from Release"]'))
-  expect(held.groups[0]).not.toHaveProperty('projects')
-  expect(grouping()).toBeNull()
-  expect(view.container.querySelector(`[data-project-id="${PROJECT}"]`)).not.toBeNull()
+  await press(group()!.querySelector('[aria-label="Release options"]'))
+  await press(menuItem('Delete group'))
+  await press(
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Delete group')
+  )
+  expect(group()).toBeNull()
+  expect(rowsIn(view.container, 'data-leaf-id')).toEqual(all)
 })
 
 test("a project's other folder, and a project on a paired machine, join a group as their rows", async () => {
@@ -1049,8 +1094,9 @@ test("a project's other folder, and a project on a paired machine, join a group 
     },
   })
   await settle()
+  const before = rowsIn(view.container, 'data-project-id')
   for (const id of ['instance:f-docs', 'peer:mini:p-api']) {
-    await contextMenu(view.container.querySelector(`[data-project-id="${id}"]`))
+    await contextMenu(projectRow(view, id))
     await press(menuItem('Add to group'))
     await press(menuItem('Release'))
   }
@@ -1058,17 +1104,18 @@ test("a project's other folder, and a project on a paired machine, join a group 
     { projectId: PROJECT, instanceId: 'f-docs' },
     { projectId: 'p-api', hostId: 'direct:mini' },
   ])
-  const group = view.container.querySelector('[data-dev-session-group="grp-1"]')!
-  expect(
-    [...group.querySelectorAll('[data-dev-session-group-member]')].map((row) =>
-      row.getAttribute('data-dev-session-group-member')
-    )
-  ).toEqual(['wt-2', 'peer-session:mini:ses-peer'])
+  const group = view.container.querySelector('[data-dev-session-group="grp-1"]')
+  expect(rowsIn(group, 'data-project-id')).toEqual(['instance:f-docs', 'peer:mini:p-api'])
+  expect(rowsIn(group, 'data-leaf-id')).toContain('peer-session:mini:ses-peer')
+  expect(rowsIn(view.container, 'data-project-id')).toEqual(before)
 })
 
-test('with sessions as tabs, a project in a group opens like its own row', async () => {
+test('with sessions as tabs, a grouped project opens as it does in the list, on any session', async () => {
   const { held, answers } = groupsHost()
-  held.groups = [savedGroup({ id: 'grp-1', name: 'Release', projects: [{ projectId: PROJECT }] })]
+  held.groups = [
+    savedGroup({ id: 'grp-1', name: 'Release', projects: [{ projectId: PROJECT }] }),
+    savedGroup({ id: 'grp-2', name: 'Next', members: [{ runtimeSessionId: 'ses-1' }] }),
+  ]
   const view = mount({
     tabs: true,
     worktrees: [primary('wt-main', 'repo-1'), managed('wt-1', 'one')],
@@ -1076,10 +1123,11 @@ test('with sessions as tabs, a project in a group opens like its own row', async
     answers,
   })
   await settle()
-  const row = view.container.querySelector('[data-dev-session-group-project]')
-  expect(row?.hasAttribute('aria-expanded')).toBe(false)
-  expect(view.container.querySelector('[data-dev-session-group-member]')).toBeNull()
-  await press(row)
+  expect(rowsIn(view.container, 'data-project-id')).toEqual([PROJECT])
+  expect(rowsIn(view.container, 'data-leaf-id')).toEqual(['wt-1'])
+  expect(projectRow(view, PROJECT).hasAttribute('aria-expanded')).toBe(false)
+  // Its only session has a row of its own in another group, and is still the one it opens.
+  await press(projectRow(view, PROJECT))
   expect(view.selected.at(-1)).toEqual([PROJECT, 'ses-1'])
 })
 
@@ -1105,6 +1153,8 @@ test("a checkout's session and a row with several sessions can join a group", as
     { runtimeSessionId: 'ses-main' },
     { runtimeSessionId: 'ses-2' },
   ])
+  // With every row grouped the project is still listed, to start the next session in.
+  expect(rowsIn(view.container, 'data-project-id')).toEqual([PROJECT])
 })
 
 test("a task folder's worktrees are listed as soon as they are made", async () => {

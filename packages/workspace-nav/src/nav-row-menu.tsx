@@ -41,6 +41,7 @@ import {
   SquareTerminal,
   Sun,
   Trash2,
+  Ungroup,
   UserPlus,
   type LucideIcon,
   EyeOff,
@@ -104,6 +105,7 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   sleep: Moon,
   wake: Sun,
   'add-to-group': Layers,
+  'remove-from-group': Ungroup,
   'project-actions': Play,
   'task-folders': FolderTree,
 }
