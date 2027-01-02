@@ -10,6 +10,7 @@ const MAX_CONSOLE_ENTRIES = 100
 const MAX_TEXT_LENGTH = 160
 const DEFAULT_MAX_DOM_NODES = 60
 const DEFAULT_MAX_SNAPSHOT_NODES = 120
+const WHITESPACE_RUN = /\s+/g
 
 const INTERACTIVE_SELECTOR = [
   'button',
@@ -43,57 +44,129 @@ type ControlRequestPayload = Readonly<{
   params?: Record<string, unknown>
 }>
 
+type BridgeLifecycle = {
+  stopped: boolean
+  cleanupConsole?: () => void
+  unsubscribe?: () => void
+}
+
 let started = false
-const consoleBuffer: ConsoleEntry[] = []
+let activeLifecycle: BridgeLifecycle | undefined
+const consoleBuffer: Array<ConsoleEntry | undefined> = Array.from({
+  length: MAX_CONSOLE_ENTRIES,
+})
+let consoleStart = 0
+let consoleSize = 0
+let consoleErrorCount = 0
 const refRegistry = new Map<string, WeakRef<Element>>()
+const ignoreReplyError = () => undefined
 
-function recordConsole(level: 'error' | 'warn', parts: readonly unknown[]): void {
-  const message = parts
-    .map((part) => {
-      if (part instanceof Error) return part.stack ?? part.message
-      if (typeof part === 'string') return part
-      try {
-        return JSON.stringify(part)
-      } catch {
-        return String(part)
-      }
-    })
-    .join(' ')
-    .slice(0, 1000)
-
-  consoleBuffer.push({ at: new Date().toISOString(), level, message })
-  if (consoleBuffer.length > MAX_CONSOLE_ENTRIES) {
-    consoleBuffer.splice(0, consoleBuffer.length - MAX_CONSOLE_ENTRIES)
+function messagePart(part: unknown): string | undefined {
+  if (part instanceof Error) return part.stack ?? part.message
+  if (typeof part === 'string') return part
+  try {
+    return JSON.stringify(part)
+  } catch {
+    return String(part)
   }
 }
 
-function installConsoleCapture(target: Window): void {
-  const origError = globalThis.console.error.bind(globalThis.console)
-  const origWarn = globalThis.console.warn.bind(globalThis.console)
-  globalThis.console.error = (...args: unknown[]) => {
+function recordConsole(level: 'error' | 'warn', parts: readonly unknown[]): void {
+  let message = ''
+  const count = parts.length
+  for (let index = 0; index < count; index += 1) {
+    if (index > 0) message += ' '
+    const text = messagePart(parts[index])
+    if (text !== undefined) message += text
+  }
+  message = message.slice(0, 1000)
+
+  const entry: ConsoleEntry = { at: new Date().toISOString(), level, message }
+  if (consoleSize < MAX_CONSOLE_ENTRIES) {
+    consoleBuffer[(consoleStart + consoleSize) % MAX_CONSOLE_ENTRIES] = entry
+    consoleSize += 1
+  } else {
+    const evicted = consoleBuffer[consoleStart]
+    if (evicted?.level === 'error') consoleErrorCount -= 1
+    consoleBuffer[consoleStart] = entry
+    consoleStart = (consoleStart + 1) % MAX_CONSOLE_ENTRIES
+  }
+  if (level === 'error') consoleErrorCount += 1
+}
+
+function consoleEntries(level: string, limit: number): ConsoleEntry[] {
+  const onlyLevel = level === 'error' || level === 'warn' ? level : undefined
+  const entries: ConsoleEntry[] = []
+  for (let offset = consoleSize - 1; offset >= 0 && entries.length < limit; offset -= 1) {
+    const entry = consoleBuffer[(consoleStart + offset) % MAX_CONSOLE_ENTRIES]
+    if (!entry) continue
+    if (onlyLevel && entry.level !== onlyLevel) continue
+    entries.push(entry)
+  }
+  entries.reverse()
+  return entries
+}
+
+function resetBridgeState(): void {
+  consoleBuffer.fill(undefined)
+  consoleStart = 0
+  consoleSize = 0
+  consoleErrorCount = 0
+  refRegistry.clear()
+}
+
+function onWindowError(event: ErrorEvent): void {
+  recordConsole('error', [event.message || 'Uncaught window error'])
+}
+
+function onUnhandledRejection(event: PromiseRejectionEvent): void {
+  recordConsole('error', ['Unhandled rejection:', event.reason])
+}
+
+function installConsoleCapture(target: Window): () => void {
+  const originalError = globalThis.console.error
+  const originalWarn = globalThis.console.warn
+  const origError = originalError.bind(globalThis.console)
+  const origWarn = originalWarn.bind(globalThis.console)
+  const consoleError = (...args: unknown[]) => {
     recordConsole('error', args)
     origError(...args)
   }
-  globalThis.console.warn = (...args: unknown[]) => {
+  const consoleWarn = (...args: unknown[]) => {
     recordConsole('warn', args)
     origWarn(...args)
   }
-  target.addEventListener('error', (event) => {
-    recordConsole('error', [event.message || 'Uncaught window error'])
-  })
-  target.addEventListener('unhandledrejection', (event) => {
-    recordConsole('error', ['Unhandled rejection:', event.reason])
-  })
+  globalThis.console.error = consoleError
+  globalThis.console.warn = consoleWarn
+
+  target.addEventListener('error', onWindowError)
+  target.addEventListener('unhandledrejection', onUnhandledRejection)
+
+  return () => {
+    if (globalThis.console.error === consoleError) globalThis.console.error = originalError
+    if (globalThis.console.warn === consoleWarn) globalThis.console.warn = originalWarn
+    target.removeEventListener('error', onWindowError)
+    target.removeEventListener('unhandledrejection', onUnhandledRejection)
+  }
 }
 
-function isElementVisible(target: Window, el: Element): boolean {
-  if (el.getAttribute('aria-hidden') === 'true') return false
+function visibleRect(target: Window, el: Element): DOMRect | null {
+  if (el.getAttribute('aria-hidden') === 'true') return null
   const rect = el.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return false
-  if (rect.bottom < 0 || rect.right < 0) return false
-  if (rect.top > target.innerHeight || rect.left > target.innerWidth) return false
+  if (rect.width <= 0 || rect.height <= 0) return null
+  if (rect.bottom < 0 || rect.right < 0) return null
+  if (rect.top > target.innerHeight || rect.left > target.innerWidth) return null
   const style = target.getComputedStyle(el)
-  return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0
+  if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) {
+    return null
+  }
+  return rect
+}
+
+function elementText(el: Element): string {
+  const raw = el.textContent
+  if (!raw) return ''
+  return raw.replace(WHITESPACE_RUN, ' ').trim().slice(0, MAX_TEXT_LENGTH)
 }
 
 function elementLabel(el: Element): string {
@@ -101,13 +174,16 @@ function elementLabel(el: Element): string {
   if (aria) return aria.slice(0, MAX_TEXT_LENGTH)
   const placeholder = el.getAttribute('placeholder')?.trim()
   if (placeholder) return placeholder.slice(0, MAX_TEXT_LENGTH)
-  const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
-  return text.slice(0, MAX_TEXT_LENGTH)
+  return elementText(el)
 }
 
-function summarizeElement(el: Element, ref?: string): Record<string, unknown> {
-  const rect = el.getBoundingClientRect()
-  const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_LENGTH)
+function summarizeElement(
+  el: Element,
+  ref?: string,
+  measuredRect?: DOMRect
+): Record<string, unknown> {
+  const rect = measuredRect ?? el.getBoundingClientRect()
+  const text = elementText(el)
   const role = el.getAttribute('role')
   const ariaLabel = el.getAttribute('aria-label')
   const testId = el.getAttribute('data-testid')
@@ -120,24 +196,25 @@ function summarizeElement(el: Element, ref?: string): Record<string, unknown> {
     el instanceof HTMLSelectElement
       ? el.value.slice(0, MAX_TEXT_LENGTH)
       : undefined
-  return {
-    ...(ref ? { ref } : {}),
-    tag: el.tagName.toLowerCase(),
-    ...(el.id ? { id: el.id } : {}),
-    ...(role ? { role } : {}),
-    ...(ariaLabel ? { ariaLabel } : {}),
-    ...(testId ? { testId } : {}),
-    ...(text && text !== ariaLabel ? { text } : {}),
-    ...(value ? { value } : {}),
-    ...(disabled ? { disabled: true } : {}),
-    ...(selected ? { selected: true } : {}),
-    rect: {
-      x: Math.round(rect.x),
-      y: Math.round(rect.y),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-    },
+  const summary: Record<string, unknown> = {}
+  if (ref) summary.ref = ref
+  summary.tag = el.tagName.toLowerCase()
+  const id = el.id
+  if (id) summary.id = id
+  if (role) summary.role = role
+  if (ariaLabel) summary.ariaLabel = ariaLabel
+  if (testId) summary.testId = testId
+  if (text && text !== ariaLabel) summary.text = text
+  if (value) summary.value = value
+  if (disabled) summary.disabled = true
+  if (selected) summary.selected = true
+  summary.rect = {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
   }
+  return summary
 }
 
 function resolveTargetElement(target: Window, params: Record<string, unknown>): Element {
@@ -164,32 +241,31 @@ function resolveTargetElement(target: Window, params: Record<string, unknown>): 
   const role = typeof params.role === 'string' ? params.role.trim() : ''
 
   if (ariaLabel || text || placeholder || role) {
-    const candidates = Array.from(doc.querySelectorAll(INTERACTIVE_SELECTOR)).filter((el) =>
-      isElementVisible(target, el)
-    )
     const lowerAria = ariaLabel.toLowerCase()
     const lowerText = text.toLowerCase()
     const lowerPlaceholder = placeholder.toLowerCase()
-
-    const match = candidates.find((el) => {
+    const matches = doc.querySelectorAll(INTERACTIVE_SELECTOR)
+    const count = matches.length
+    for (let index = 0; index < count; index += 1) {
+      const el = matches[index]
       if (role && el.getAttribute('role') !== role && el.tagName.toLowerCase() !== role) {
-        return false
+        continue
       }
       if (lowerAria) {
         const val = (el.getAttribute('aria-label') ?? '').toLowerCase()
-        if (!val.includes(lowerAria)) return false
+        if (!val.includes(lowerAria)) continue
       }
       if (lowerPlaceholder) {
         const val = (el.getAttribute('placeholder') ?? '').toLowerCase()
-        if (!val.includes(lowerPlaceholder)) return false
+        if (!val.includes(lowerPlaceholder)) continue
       }
       if (lowerText) {
         const val = elementLabel(el).toLowerCase()
-        if (!val.includes(lowerText)) return false
+        if (!val.includes(lowerText)) continue
       }
-      return true
-    })
-    if (match) return match
+      if (visibleRect(target, el) === null) continue
+      return el
+    }
     throw new Error(
       `No visible interactive element matched ${JSON.stringify({ ariaLabel, text, placeholder, role })}.`
     )
@@ -212,16 +288,21 @@ async function waitForCondition(
   if (!selector && !text && !pathname) {
     throw new Error('ui.wait requires at least one of: selector, text, or pathname.')
   }
+  const lowerText = text ? text.toLowerCase() : ''
   const deadline = Date.now() + timeoutMs
   while (Date.now() <= deadline) {
     const pathnameOk = !pathname || target.location.pathname === pathname
-    const selectorOk = !selector || target.document.querySelector(selector) !== null
-    const textOk =
-      !text || (target.document.body?.innerText ?? '').toLowerCase().includes(text.toLowerCase())
-    if (pathnameOk && selectorOk && textOk) {
-      return {
-        matched: true,
-        pathname: target.location.pathname,
+    if (pathnameOk) {
+      const selectorOk = !selector || target.document.querySelector(selector) !== null
+      if (selectorOk) {
+        const textOk =
+          !text || (target.document.body?.innerText ?? '').toLowerCase().includes(lowerText)
+        if (textOk) {
+          return {
+            matched: true,
+            pathname: target.location.pathname,
+          }
+        }
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -249,7 +330,7 @@ async function dispatchUiCommand(
         visibilityState: doc.visibilityState,
         viewport: { width: target.innerWidth, height: target.innerHeight },
         focusedElement: active && active !== doc.body ? summarizeElement(active) : null,
-        consoleErrorCount: consoleBuffer.filter((e) => e.level === 'error').length,
+        consoleErrorCount,
       }
     }
 
@@ -260,21 +341,27 @@ async function dispatchUiCommand(
           : DEFAULT_MAX_SNAPSHOT_NODES
       const filterText = typeof params.filter === 'string' ? params.filter.trim().toLowerCase() : ''
       refRegistry.clear()
-      const visible = Array.from(doc.querySelectorAll(INTERACTIVE_SELECTOR)).filter((el) => {
-        if (!isElementVisible(target, el)) return false
-        if (!filterText) return true
-        return elementLabel(el).toLowerCase().includes(filterText)
-      })
-      const nodes = visible.slice(0, maxNodes).map((el, index) => {
-        const ref = `e${index + 1}`
+      const nodes: Record<string, unknown>[] = []
+      const matches = doc.querySelectorAll(INTERACTIVE_SELECTOR)
+      const count = matches.length
+      let totalVisible = 0
+      for (let index = 0; index < count; index += 1) {
+        const el = matches[index]
+        const rect = visibleRect(target, el)
+        if (rect === null) continue
+        if (filterText && !elementLabel(el).toLowerCase().includes(filterText)) continue
+        const visibleIndex = totalVisible
+        totalVisible += 1
+        if (visibleIndex >= maxNodes) continue
+        const ref = `e${visibleIndex + 1}`
         refRegistry.set(ref, new WeakRef(el))
-        return summarizeElement(el, ref)
-      })
+        nodes.push(summarizeElement(el, ref, rect))
+      }
       return {
         pathname: target.location.pathname,
         search: target.location.search,
         title: doc.title,
-        totalVisible: visible.length,
+        totalVisible,
         nodes,
       }
     }
@@ -304,11 +391,7 @@ async function dispatchUiCommand(
         typeof params.limit === 'number' && Number.isFinite(params.limit)
           ? Math.max(1, Math.min(MAX_CONSOLE_ENTRIES, Math.floor(params.limit)))
           : 50
-      const filtered =
-        level === 'error' || level === 'warn'
-          ? consoleBuffer.filter((entry) => entry.level === level)
-          : consoleBuffer
-      return { entries: filtered.slice(-limit), totalBuffered: consoleBuffer.length }
+      return { entries: consoleEntries(level, limit), totalBuffered: consoleSize }
     }
 
     case 'ui.dom': {
@@ -320,11 +403,17 @@ async function dispatchUiCommand(
         typeof params.maxNodes === 'number' && Number.isFinite(params.maxNodes)
           ? Math.max(1, Math.min(200, Math.floor(params.maxNodes)))
           : DEFAULT_MAX_DOM_NODES
-      const matches = Array.from(doc.querySelectorAll(selector))
+      const matches = doc.querySelectorAll(selector)
+      const totalMatches = matches.length
+      const count = Math.min(maxNodes, totalMatches)
+      const nodes: Record<string, unknown>[] = []
+      for (let index = 0; index < count; index += 1) {
+        nodes.push(summarizeElement(matches[index]))
+      }
       return {
         selector,
-        totalMatches: matches.length,
-        nodes: matches.slice(0, maxNodes).map((el) => summarizeElement(el)),
+        totalMatches,
+        nodes,
       }
     }
 
@@ -410,27 +499,59 @@ async function dispatchUiCommand(
 export function startDevControlBridge(target: Window = window): void {
   if (started || !import.meta.env.DEV || !isDesktopRuntime()) return
   started = true
-  installConsoleCapture(target)
+  const lifecycle: BridgeLifecycle = { stopped: false }
+  activeLifecycle = lifecycle
+  lifecycle.cleanupConsole = installConsoleCapture(target)
 
   void listen<ControlRequestPayload>(DEV_CONTROL_UI_REQUEST_EVENT, ({ payload }) => {
+    if (lifecycle.stopped) return
     if (!payload || typeof payload.requestId !== 'string' || typeof payload.method !== 'string') {
       return
     }
     void dispatchUiCommand(target, payload.method, payload.params ?? {})
-      .then((result) =>
-        invoke('desktop_dev_control_reply', {
+      .then((result) => {
+        if (lifecycle.stopped) return undefined
+        return invoke('desktop_dev_control_reply', {
           requestId: payload.requestId,
           ok: true,
           result,
-        }).catch(() => undefined)
-      )
+        }).catch(ignoreReplyError)
+      })
       .catch((error) => {
+        if (lifecycle.stopped) return undefined
         const message = error instanceof Error ? error.message : String(error)
         return invoke('desktop_dev_control_reply', {
           requestId: payload.requestId,
           ok: false,
           error: message,
-        }).catch(() => undefined)
+        }).catch(ignoreReplyError)
       })
-  }).catch(() => undefined)
+  })
+    .then((unsubscribe) => {
+      if (lifecycle.stopped) unsubscribe()
+      else lifecycle.unsubscribe = unsubscribe
+    })
+    .catch(() => undefined)
+}
+
+/**
+ * Stops the Adea (Dev) renderer control bridge, restoring console and window capture and
+ * detaching the shell listener. Safe when the bridge was never started.
+ */
+export function stopDevControlBridge(): void {
+  const lifecycle = activeLifecycle
+  if (!lifecycle) return
+  activeLifecycle = undefined
+  started = false
+  lifecycle.stopped = true
+  lifecycle.cleanupConsole?.()
+  lifecycle.cleanupConsole = undefined
+  const unsubscribe = lifecycle.unsubscribe
+  lifecycle.unsubscribe = undefined
+  try {
+    unsubscribe?.()
+  } catch {
+    // The listener is detached even when a shell's unsubscribe callback throws.
+  }
+  resetBridgeState()
 }
