@@ -12,7 +12,7 @@
 //   not isolate the files: concurrent edits still meet in one folder, which the capability note
 //   says. Without GitButler, Local still works; its setup is recommended, and installing it is
 //   always an explicit, approved step.
-import { existsSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 
 import type { GitButlerState } from '../../../../../../packages/types/src/dev-runtime-gitbutler'
 import {
@@ -27,7 +27,11 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../packages/types/src/execution-mode'
 import { LOCAL_FOLDER_HOST_ID } from '../../../../../../packages/types/src/machine-host'
-import type { MachinePrerequisites } from '../../../../../../packages/types/src/machine-prerequisites'
+import type {
+  MachinePrerequisite,
+  MachinePrerequisiteSnapshot,
+  MachinePrerequisites,
+} from '../../../../../../packages/types/src/machine-prerequisites'
 import type { DevScope } from '../authority'
 import type { GitButlerHost } from '../../gitbutler/host'
 import { WorktreeError } from '../worktrees/errors'
@@ -38,7 +42,7 @@ import {
   ownHostId,
   readPrerequisite,
   repoForBase,
-  withPrerequisites,
+  withPrerequisiteItems,
 } from './common'
 
 export { LOCAL_SHARED_FOLDER_NOTE }
@@ -111,14 +115,32 @@ export function createLocalExecutionProvider(
     }
   }
 
-  async function gitButlerSetup(): Promise<LocalGitButlerSetup> {
+  const REPORT_NOT_READ = Symbol('gitbutler prerequisite not read')
+  async function gitButlerSetupFrom(
+    reported: MachinePrerequisite | undefined | typeof REPORT_NOT_READ
+  ): Promise<LocalGitButlerSetup> {
     const setup = setupOf(await gitButlerState())
     // The prerequisite service's answer wins for install progress and failures it ran.
-    const reported = await readPrerequisite(input.prerequisites, machineId, GITBUTLER_PREREQUISITE)
-    if (reported?.state === 'installing') return { state: 'installing' }
-    if (reported?.state === 'failed' && setup.state === 'recommended')
-      return { state: 'failed', ...(reported.detail ? { detail: reported.detail } : {}) }
+    const prerequisite =
+      reported === REPORT_NOT_READ
+        ? await readPrerequisite(input.prerequisites, machineId, GITBUTLER_PREREQUISITE)
+        : reported
+    if (prerequisite?.state === 'installing') return { state: 'installing' }
+    if (prerequisite?.state === 'failed' && setup.state === 'recommended')
+      return { state: 'failed', ...(prerequisite.detail ? { detail: prerequisite.detail } : {}) }
     return setup
+  }
+
+  async function gitButlerSetup(): Promise<LocalGitButlerSetup> {
+    return gitButlerSetupFrom(REPORT_NOT_READ)
+  }
+
+  function readyCapability(setup: LocalGitButlerSetup): ExecutionModeCapability {
+    const note =
+      setup.state === 'active' || setup.state === 'unsupported'
+        ? LOCAL_SHARED_FOLDER_NOTE
+        : `${LOCAL_SHARED_FOLDER_NOTE} ${GITBUTLER_RECOMMENDED_NOTE}`
+    return { mode: 'local', state: 'ready', note }
   }
 
   /** The checkout's record, proven still to be this project's own folder. */
@@ -160,14 +182,20 @@ export function createLocalExecutionProvider(
 
     async capability(facts: ExecutionHostFacts): Promise<ExecutionModeCapability> {
       const base = executionCapabilities({ ...facts, hostId: LOCAL_FOLDER_HOST_ID, platform }).local
-      const gated = await withPrerequisites(base, input.prerequisites, machineId)
+      if (base.state !== 'ready') return base
+      if (!input.prerequisites) return readyCapability(await gitButlerSetup())
+      let snapshot: MachinePrerequisiteSnapshot | undefined
+      try {
+        snapshot = await input.prerequisites.read(machineId)
+      } catch {
+        // Preserve the old retry: gating leaves the ready capability, and
+        // gitButlerSetup reads the prerequisite service once more.
+        return readyCapability(await gitButlerSetup())
+      }
+      const gated = withPrerequisiteItems(base, snapshot.items)
       if (gated.state !== 'ready') return gated
-      const setup = await gitButlerSetup()
-      const note =
-        setup.state === 'active' || setup.state === 'unsupported'
-          ? LOCAL_SHARED_FOLDER_NOTE
-          : `${LOCAL_SHARED_FOLDER_NOTE} ${GITBUTLER_RECOMMENDED_NOTE}`
-      return { mode: 'local', state: 'ready', note }
+      const reported = snapshot.items.find((item) => item.id === GITBUTLER_PREREQUISITE)
+      return readyCapability(await gitButlerSetupFrom(reported))
     },
 
     async prepare(request: ExecutionPrepareRequest): Promise<SessionExecutionContext> {
@@ -220,7 +248,6 @@ export function createLocalExecutionProvider(
       const record = primaryRecord(context.resource.worktreeId)
       // The exact folder or nothing: a moved or replaced checkout is never swapped in.
       if (!record || record.canonicalRoot !== context.resource.path) return at(context, 'failed')
-      if (!existsSync(record.canonicalRoot)) return at(context, 'failed')
       let real: string
       try {
         real = realpathSync(record.canonicalRoot)

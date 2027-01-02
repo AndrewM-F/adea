@@ -12,7 +12,7 @@
 // - archive is lossless, and remove plans the service's cleanup and refuses, with its blockers,
 //   while the worktree holds uncommitted, untracked or unpushed work or a live lease. The branch is
 //   never deleted here.
-import { existsSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 
 import {
   assertExecutionUnchanged,
@@ -208,21 +208,33 @@ export function createWorktreeExecutionProvider(
     return record
   }
 
-  /** The session's live leases, plus the startup lease the service gave its worktree. */
-  function sessionLeases(worktreeId: string, sessionId: string): LeaseRecord[] {
-    return service.leases
-      .list(worktreeId)
-      .map((view) => view.lease)
-      .filter(
-        (lease) =>
-          lease.state !== 'released' &&
-          (lease.ownerId.startsWith(SESSION_OWNER(sessionId)) || lease.ownerId === STARTUP_OWNER)
-      )
+  /** Whether a lease belongs to the session or is the startup lease on its worktree. */
+  function isSessionLease(lease: LeaseRecord, sessionPrefix: string): boolean {
+    return (
+      lease.state !== 'released' &&
+      (lease.ownerId.startsWith(sessionPrefix) || lease.ownerId === STARTUP_OWNER)
+    )
   }
 
   function releaseSessionLeases(worktreeId: string, sessionId: string): void {
-    for (const lease of sessionLeases(worktreeId, sessionId))
-      service.leases.release({ scope: input.scope, worktreeId, leaseId: lease.id })
+    const sessionPrefix = SESSION_OWNER(sessionId)
+    let leaseIds: string[] | undefined
+    for (const view of service.leases.list(worktreeId)) {
+      const lease = view.lease
+      if (isSessionLease(lease, sessionPrefix)) (leaseIds ??= []).push(lease.id)
+    }
+    if (!leaseIds) return
+    for (const leaseId of leaseIds)
+      service.leases.release({ scope: input.scope, worktreeId, leaseId })
+  }
+
+  function ownsSessionLease(worktreeId: string, sessionId: string, leaseId: string): boolean {
+    const sessionPrefix = SESSION_OWNER(sessionId)
+    for (const view of service.leases.list(worktreeId)) {
+      const lease = view.lease
+      if (lease.id === leaseId && isSessionLease(lease, sessionPrefix)) return true
+    }
+    return false
   }
 
   function baseRefFor(repo: RepoRecord, request: WorktreePrepareRequest): Promise<string> {
@@ -276,9 +288,9 @@ export function createWorktreeExecutionProvider(
           throw toExecutionError(error)
         }
       }
-      const before = new Set(
-        service.listWorktrees({ scope: input.scope, repoId: repo.id }).map((record) => record.id)
-      )
+      const before = new Set<string>()
+      for (const record of service.listWorktrees({ scope: input.scope, repoId: repo.id }))
+        before.add(record.id)
       try {
         const result = await service.createWorktree({
           scope: input.scope,
@@ -340,7 +352,6 @@ export function createWorktreeExecutionProvider(
       // The exact worktree or nothing: never the base checkout, never another worktree.
       if (!record || record.canonicalRoot !== context.resource.path) return failed()
       if (record.lifecycle === 'quarantined' || record.lifecycle === 'cleaned') return failed()
-      if (!existsSync(record.canonicalRoot)) return failed()
       try {
         if (realpathSync(record.canonicalRoot) !== record.canonicalRoot) return failed()
       } catch {
@@ -352,7 +363,9 @@ export function createWorktreeExecutionProvider(
     async stop(context: SessionExecutionContext): Promise<SessionExecutionContext> {
       const record = requireWorktree(context)
       releaseSessionLeases(record.id, context.sessionId)
-      return contextOf(context, find(record.id) ?? record)
+      // Releasing leases only changes the lease store; the record read a moment
+      // ago is still the worktree's current record.
+      return contextOf(context, record)
     },
 
     async archive(context: SessionExecutionContext): Promise<SessionExecutionContext> {
@@ -448,10 +461,8 @@ export function createWorktreeExecutionProvider(
 
     detachPane(context, leaseId): void {
       const record = requireWorktree(context)
-      const owned = sessionLeases(record.id, context.sessionId).some(
-        (lease) => lease.id === leaseId
-      )
-      if (!owned) throw new ExecutionError('context_unavailable', 'the pane holds no lease here')
+      if (!ownsSessionLease(record.id, context.sessionId, leaseId))
+        throw new ExecutionError('context_unavailable', 'the pane holds no lease here')
       service.leases.release({ scope: input.scope, worktreeId: record.id, leaseId })
     },
 
