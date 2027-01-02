@@ -38,6 +38,9 @@ const TOTAL_HUNKS = 500
 /** The bytes of a source file shown (the machine sends at most 96 KB at once). */
 const SOURCE_BYTES = 96 * 1024
 
+const UTF8 = new TextDecoder()
+const DIFF_MARKS: Record<string, string> = { add: '+', delete: '-', context: ' ' }
+
 export type RemoteChange = Readonly<{
   path: string
   entry: GitStatusEntry
@@ -64,42 +67,109 @@ const shortRef = (ref: string | undefined) => ref?.replace(/^refs\/(heads|remote
 const SHA = /^[0-9a-f]{40,64}$/
 
 function changeKind(entry: GitStatusEntry): RemoteChange['kind'] {
-  const letters = `${entry.staged}${entry.unstaged}`
-  if (/U/.test(letters)) return 'conflicted'
-  if (entry.untracked || /A/.test(entry.staged)) return 'added'
-  if (/D/.test(letters)) return 'deleted'
-  if (/R/.test(letters)) return 'renamed'
+  const { staged, unstaged } = entry
+  if (staged.includes('U') || unstaged.includes('U')) return 'conflicted'
+  if (entry.untracked || staged.includes('A')) return 'added'
+  if (staged.includes('D') || unstaged.includes('D')) return 'deleted'
+  if (staged.includes('R') || unstaged.includes('R')) return 'renamed'
   return 'modified'
 }
 
 /** A status letter that means something is in the index; Git writes `.` or a space for nothing. */
-const isStaged = (entry: GitStatusEntry) => !entry.untracked && /[^ .?]/.test(entry.staged)
+const isStaged = (entry: GitStatusEntry) => {
+  if (entry.untracked) return false
+  const { staged } = entry
+  for (let index = 0; index < staged.length; index += 1) {
+    const code = staged.charCodeAt(index)
+    if (code !== 32 && code !== 46 && code !== 63) return true
+  }
+  return false
+}
+
+function hasUnchosenStaged(
+  entries: readonly GitStatusEntry[],
+  chosen: ReadonlySet<string>
+): boolean {
+  const count = entries.length
+  for (let index = 0; index < count; index += 1) {
+    const entry = entries[index]!
+    if (isStaged(entry) && !chosen.has(entry.path.relativePath)) return true
+  }
+  return false
+}
+
+type ChangeCounts = { additions: number; deletions: number }
+
+function countHunks(counts: Map<string, ChangeCounts>, hunks: readonly DiffHunk[]): void {
+  const hunkCount = hunks.length
+  for (let hunkIndex = 0; hunkIndex < hunkCount; hunkIndex += 1) {
+    const hunk = hunks[hunkIndex]!
+    const path = hunk.path.relativePath
+    const lines = hunk.lines
+    const lineCount = lines.length
+    let adds = 0
+    let dels = 0
+    for (let lineIndex = 0; lineIndex < lineCount; lineIndex += 1) {
+      const kind = lines[lineIndex]!.kind
+      if (kind === 'add') adds += 1
+      else if (kind === 'delete') dels += 1
+    }
+    let count = counts.get(path)
+    if (!count) {
+      count = { additions: adds, deletions: dels }
+      counts.set(path, count)
+    } else {
+      count.additions += adds
+      count.deletions += dels
+    }
+  }
+}
+
+function compareChanges(left: RemoteChange, right: RemoteChange): number {
+  if (left.kind === 'conflicted')
+    return right.kind === 'conflicted' ? left.path.localeCompare(right.path) : -1
+  if (right.kind === 'conflicted') return 1
+  return left.path.localeCompare(right.path)
+}
+
+function projectChanges(
+  entries: readonly GitStatusEntry[],
+  first: readonly DiffHunk[],
+  second?: readonly DiffHunk[]
+): { files: RemoteChange[]; additions: number; deletions: number } {
+  const counts = new Map<string, ChangeCounts>()
+  countHunks(counts, first)
+  if (second) countHunks(counts, second)
+  const files: RemoteChange[] = []
+  let additions = 0
+  let deletions = 0
+  const entryCount = entries.length
+  for (let index = 0; index < entryCount; index += 1) {
+    const entry = entries[index]!
+    const path = entry.path.relativePath
+    const count = counts.get(path)
+    files.push({
+      path,
+      entry,
+      kind: changeKind(entry),
+      staged: isStaged(entry),
+      ...(count ? { additions: count.additions, deletions: count.deletions } : {}),
+    })
+    if (count) {
+      additions += count.additions
+      deletions += count.deletions
+    }
+  }
+  files.sort(compareChanges)
+  return { files, additions, deletions }
+}
 
 /** The changed files with their line counts, conflicts first and then by path. */
 export function remoteChanges(
   entries: readonly GitStatusEntry[],
   hunks: readonly DiffHunk[]
 ): RemoteChange[] {
-  const counts = new Map<string, { additions: number; deletions: number }>()
-  for (const hunk of hunks) {
-    const path = hunk.path.relativePath
-    const count = counts.get(path) ?? { additions: 0, deletions: 0 }
-    for (const line of hunk.lines) {
-      if (line.kind === 'add') count.additions += 1
-      else if (line.kind === 'delete') count.deletions += 1
-    }
-    counts.set(path, count)
-  }
-  return entries
-    .map((entry): RemoteChange => {
-      const path = entry.path.relativePath
-      return { path, entry, kind: changeKind(entry), staged: isStaged(entry), ...counts.get(path) }
-    })
-    .toSorted(
-      (left, right) =>
-        Number(right.kind === 'conflicted') - Number(left.kind === 'conflicted') ||
-        left.path.localeCompare(right.path)
-    )
+  return projectChanges(entries, hunks).files
 }
 
 async function sessionCheckout(
@@ -150,7 +220,7 @@ export async function readRemoteChanges(
     diff('worktree'),
     diff('staged'),
   ])
-  const files = remoteChanges(status.entries, [...unstaged, ...staged])
+  const { files, additions, deletions } = projectChanges(status.entries, unstaged, staged)
   const branch = shortRef(status.headRef ?? tree.branchRef ?? tree.headRef)
   const base = shortRef(tree.baseRef)
   return {
@@ -160,8 +230,8 @@ export async function readRemoteChanges(
     ...(base && !SHA.test(base) && base !== branch ? { baseBranch: base } : {}),
     status,
     files,
-    additions: files.reduce((sum, file) => sum + (file.additions ?? 0), 0),
-    deletions: files.reduce((sum, file) => sum + (file.deletions ?? 0), 0),
+    additions,
+    deletions,
   }
 }
 
@@ -195,7 +265,12 @@ export async function readRemoteFileDiff(
       `This change is too large to show here. Look at it on ${machine.name}.`
     )
   }
-  return (await Promise.all([read('staged'), read('worktree')])).flat()
+  const reads = await Promise.all([read('staged'), read('worktree')])
+  const staged = reads[0]!
+  const worktree = reads[1]!
+  if (staged.length === 0) return worktree
+  if (worktree.length === 0) return staged
+  return [...staged, ...worktree]
 }
 
 export type RemoteSource = Readonly<{ text: string; truncated: boolean }>
@@ -223,10 +298,15 @@ export async function readRemoteSource(
 
 /** A file window from the machine as text. */
 export function remoteSource(value: { bytes: string; eof?: boolean }): RemoteSource {
-  const bytes = Uint8Array.from(atob(value.bytes), (char) => char.charCodeAt(0))
-  if (bytes.includes(0)) throw new RemoteDevError('This file is not text.')
+  const binary = atob(value.bytes)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    const code = binary.charCodeAt(index)
+    if (code === 0) throw new RemoteDevError('This file is not text.')
+    bytes[index] = code
+  }
   return {
-    text: new TextDecoder().decode(bytes),
+    text: UTF8.decode(bytes),
     truncated: value.eof === undefined ? bytes.byteLength >= SOURCE_BYTES : !value.eof,
   }
 }
@@ -247,8 +327,23 @@ export async function commitRemoteChanges(
     throw new RemoteDevError(
       `Too many files changed to commit from here. Commit on ${machine.name}.`
     )
-  const chosen = new Set(files.map((file) => file.path))
-  const other = changes.files.find((file) => file.staged && !chosen.has(file.path))
+  const chosen = new Set<string>()
+  const paths: RemoteChange['entry']['path'][] = []
+  const chosenCount = files.length
+  for (let index = 0; index < chosenCount; index += 1) {
+    const file = files[index]!
+    chosen.add(file.path)
+    paths.push(file.entry.path)
+  }
+  let other: RemoteChange | undefined
+  const changedCount = changes.files.length
+  for (let index = 0; index < changedCount; index += 1) {
+    const file = changes.files[index]!
+    if (file.staged && !chosen.has(file.path)) {
+      other = file
+      break
+    }
+  }
   if (other)
     throw new RemoteDevError(`${other.path} is already staged on ${machine.name}. Include it too.`)
   const link = await peerLink(workspaceId)
@@ -256,7 +351,7 @@ export async function commitRemoteChanges(
   await askRemote<GitStatus>(link, machine, {
     v: 1,
     operation: 'dev.git.stage',
-    body: { worktreeId: changes.checkout.id, paths: files.map((file) => file.entry.path) },
+    body: { worktreeId: changes.checkout.id, paths },
     resource,
   })
   // The stage's own reply names only a few files, so the whole index is read before it is committed.
@@ -270,7 +365,7 @@ export async function commitRemoteChanges(
     staged.headSha !== changes.status.headSha ||
     staged.headRef !== changes.status.headRef ||
     staged.entries.length >= STATUS_LIMIT ||
-    staged.entries.some((entry) => isStaged(entry) && !chosen.has(entry.path.relativePath))
+    hasUnchosenStaged(staged.entries, chosen)
   )
     throw new RemoteDevError('The checkout changed since this was read. Look again.', {
       code: 'stale_version',
@@ -457,6 +552,18 @@ export async function openRemoteRequest(
 const HISTORY_PAGE = 200
 const CATCH_UP_FIRST = 20
 
+type HistoryDecoder =
+  (typeof import('@adea-ai/types/dev-runtime-history'))['decodeRuntimeEventHistoryPage']
+let loadingHistoryDecoder: Promise<HistoryDecoder> | undefined
+const historyDecoder = (): Promise<HistoryDecoder> =>
+  (loadingHistoryDecoder ??= import('@adea-ai/types/dev-runtime-history').then(
+    (module) => module.decodeRuntimeEventHistoryPage,
+    (error) => {
+      loadingHistoryDecoder = undefined
+      throw error
+    }
+  ))
+
 /** A page of the session's stored conversation, newest page first; older pages by cursor. */
 export async function readRemoteHistory(
   workspaceId: string,
@@ -466,7 +573,7 @@ export async function readRemoteHistory(
   limit = HISTORY_PAGE
 ): Promise<RuntimeEventHistoryPage> {
   const link = await peerLink(workspaceId)
-  const { decodeRuntimeEventHistoryPage } = await import('@adea-ai/types/dev-runtime-history')
+  const decodeRuntimeEventHistoryPage = await historyDecoder()
   const page = decodeRuntimeEventHistoryPage(
     await askRemote<unknown>(link, machine, {
       v: 1,
@@ -485,17 +592,121 @@ export async function readRemoteHistory(
   return page
 }
 
+const ascendingEvents = new WeakMap<readonly RuntimeEvent[], boolean>()
+
+function isStrictlyAscending(events: readonly RuntimeEvent[]): boolean {
+  const cached = ascendingEvents.get(events)
+  if (cached !== undefined) return cached
+  let previous = Number.NEGATIVE_INFINITY
+  let ascending = true
+  const count = events.length
+  for (let index = 0; index < count; index += 1) {
+    const seq = Number(events[index]!.seq)
+    if (!(seq > previous)) {
+      ascending = false
+      break
+    }
+    previous = seq
+  }
+  ascendingEvents.set(events, ascending)
+  return ascending
+}
+
+function includesSeq(sorted: readonly RuntimeEvent[], event: RuntimeEvent): boolean {
+  const target = Number(event.seq)
+  let low = 0
+  let high = sorted.length - 1
+  while (low <= high) {
+    const middle = (low + high) >>> 1
+    const candidate = sorted[middle]!
+    const seq = Number(candidate.seq)
+    if (seq === target) return candidate.seq === event.seq
+    if (seq < target) low = middle + 1
+    else high = middle - 1
+  }
+  return false
+}
+
+function mergeAscendingEvents(
+  earlier: readonly RuntimeEvent[],
+  later: readonly RuntimeEvent[]
+): RuntimeEvent[] {
+  const merged: RuntimeEvent[] = []
+  const earlierLength = earlier.length
+  const laterLength = later.length
+  let left = 0
+  let right = 0
+  let out = 0
+  if (earlierLength > 0 && laterLength > 0) {
+    let first = earlier[0]!
+    let second = later[0]!
+    let firstSeq = Number(first.seq)
+    let secondSeq = Number(second.seq)
+    while (left < earlierLength && right < laterLength) {
+      if (firstSeq < secondSeq) {
+        merged[out++] = first
+        left += 1
+        if (left < earlierLength) {
+          first = earlier[left]!
+          firstSeq = Number(first.seq)
+        }
+      } else if (secondSeq < firstSeq) {
+        merged[out++] = second
+        right += 1
+        if (right < laterLength) {
+          second = later[right]!
+          secondSeq = Number(second.seq)
+        }
+      } else {
+        if (first.seq === second.seq) merged[out++] = first
+        else {
+          merged[out++] = first
+          merged[out++] = second
+        }
+        left += 1
+        right += 1
+        if (left < earlierLength) {
+          first = earlier[left]!
+          firstSeq = Number(first.seq)
+        }
+        if (right < laterLength) {
+          second = later[right]!
+          secondSeq = Number(second.seq)
+        }
+      }
+    }
+  }
+  while (left < earlierLength) merged[out++] = earlier[left++]!
+  while (right < laterLength) merged[out++] = later[right++]!
+  merged.length = out
+  return merged
+}
+
 /** Two reads of one session's events as one list: each event once, in the machine's order. */
 export function mergeRemoteEvents(
   earlier: readonly RuntimeEvent[],
   later: readonly RuntimeEvent[]
 ): readonly RuntimeEvent[] {
   if (earlier.length === 0) return later
+  if (later.length === 0) return earlier
+  if (isStrictlyAscending(earlier) && isStrictlyAscending(later)) {
+    let allKnown = true
+    for (let index = 0; index < later.length; index += 1) {
+      if (!includesSeq(earlier, later[index]!)) {
+        allKnown = false
+        break
+      }
+    }
+    if (allKnown) return earlier
+    return mergeAscendingEvents(earlier, later)
+  }
   const bySeq = new Map(earlier.map((event) => [event.seq, event]))
   const known = bySeq.size
   for (const event of later) if (!bySeq.has(event.seq)) bySeq.set(event.seq, event)
   if (bySeq.size === known) return earlier
-  return [...bySeq.values()].toSorted((left, right) => Number(left.seq) - Number(right.seq))
+  const merged = [...bySeq.values()]
+  merged.sort((left, right) => Number(left.seq) - Number(right.seq))
+  return merged
 }
 
 /** Pages read to catch up with a conversation before it is shown from its newest page instead. */
@@ -533,9 +744,12 @@ export async function catchUpRemoteEvents(
 
 /** One hunk as unified diff text, for the shared diff view. */
 export function diffHunkText(hunk: DiffHunk): string {
-  const marks = { add: '+', delete: '-', context: ' ' } as const
-  return [
-    `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
-    ...hunk.lines.map((line) => `${marks[line.kind]}${line.text}`),
-  ].join('\n')
+  let text = `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`
+  const lines = hunk.lines
+  const lineCount = lines.length
+  for (let index = 0; index < lineCount; index += 1) {
+    const line = lines[index]!
+    text += `\n${DIFF_MARKS[line.kind]}${line.text}`
+  }
+  return text
 }
