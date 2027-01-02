@@ -78,16 +78,17 @@ export function repoForBase(
   basePath: string
 ): RepoRecord {
   const path = canonical(basePath)
-  const matches = repos.filter(
-    (repo) => repo.canonicalRoot === path && repo.lifecycle !== 'unavailable'
+  let fallback: RepoRecord | undefined
+  for (const repo of repos) {
+    if (repo.canonicalRoot !== path || repo.lifecycle === 'unavailable') continue
+    if (repo.projectIds.includes(projectId)) return repo
+    fallback ??= repo
+  }
+  if (fallback) return fallback
+  throw new ExecutionError(
+    'context_unavailable',
+    'the project folder is not registered on this machine'
   )
-  const repo = matches.find((entry) => entry.projectIds.includes(projectId)) ?? matches[0]
-  if (!repo)
-    throw new ExecutionError(
-      'context_unavailable',
-      'the project folder is not registered on this machine'
-    )
-  return repo
 }
 
 /**
@@ -136,6 +137,40 @@ const BLOCKING: ReadonlySet<MachinePrerequisite['state']> = new Set([
 ])
 
 /**
+ * A ready mode's capability with already-read prerequisites applied, in one
+ * pass over the items: the first blocking item names the setup or platform
+ * refusal while the hint keeps every missing prerequisite's label in order.
+ */
+export function withPrerequisiteItems(
+  capability: ExecutionModeCapability,
+  items: readonly MachinePrerequisite[]
+): ExecutionModeCapability {
+  if (capability.state !== 'ready') return capability
+  let missing: MachinePrerequisite[] | undefined
+  let unsupported = false
+  for (const item of items) {
+    if (!item.requiredFor.includes(capability.mode) || !BLOCKING.has(item.state)) continue
+    ;(missing ??= []).push(item)
+    if (item.state === 'unsupported') unsupported = true
+  }
+  if (!missing) return capability
+  const labels = missing.map((item) => item.label).join(', ')
+  if (unsupported)
+    return {
+      mode: capability.mode,
+      state: 'unsupported',
+      reason: 'platform',
+      hint: `${labels} cannot run on this machine.`,
+    }
+  return {
+    mode: capability.mode,
+    state: 'needs_setup',
+    prerequisites: missing.map((item) => item.id),
+    hint: `${labels} is needed.`,
+  }
+}
+
+/**
  * A mode's capability with the machine's prerequisites applied: a ready mode whose required
  * prerequisite is missing needs setup. A machine whose prerequisites cannot be read keeps the
  * capability the rules gave; the provider still proves git itself when it prepares.
@@ -152,23 +187,7 @@ export async function withPrerequisites(
   } catch {
     return capability
   }
-  const missing = items.filter(
-    (item) => item.requiredFor.includes(capability.mode) && BLOCKING.has(item.state)
-  )
-  if (missing.length === 0) return capability
-  if (missing.some((item) => item.state === 'unsupported'))
-    return {
-      mode: capability.mode,
-      state: 'unsupported',
-      reason: 'platform',
-      hint: `${missing.map((item) => item.label).join(', ')} cannot run on this machine.`,
-    }
-  return {
-    mode: capability.mode,
-    state: 'needs_setup',
-    prerequisites: missing.map((item) => item.id),
-    hint: `${missing.map((item) => item.label).join(', ')} is needed.`,
-  }
+  return withPrerequisiteItems(capability, items)
 }
 
 /** The GitButler prerequisite as the machine reports it, when it does. */
@@ -179,7 +198,9 @@ export async function readPrerequisite(
 ): Promise<MachinePrerequisite | undefined> {
   if (!prerequisites) return undefined
   try {
-    return (await prerequisites.read(machineId)).items.find((item) => item.id === id)
+    const items = (await prerequisites.read(machineId)).items
+    for (const item of items) if (item.id === id) return item
+    return undefined
   } catch {
     return undefined
   }

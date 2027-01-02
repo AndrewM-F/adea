@@ -13,6 +13,7 @@
 // Reads never change the worktree's index: `git status` and `git diff HEAD` only.
 // A worktree another session also uses, a checkout, an adopted (external) worktree, or one whose
 // project was removed is left alone.
+import { isUtf8 } from 'node:buffer'
 import {
   copyFileSync,
   cpSync,
@@ -129,16 +130,64 @@ const GIT_ESCAPES: Readonly<Record<string, number>> = {
 /** A path as git prints it: a quoted one has its escapes undone (`\303\251` is one `é`). */
 export function unquoteGitPath(path: string): string {
   if (path.length < 2 || !path.startsWith('"') || !path.endsWith('"')) return path
-  const bytes: Buffer[] = []
-  for (const part of path.slice(1, -1).match(/\\[0-7]{3}|\\.|[^\\]+/g) ?? []) {
-    if (!part.startsWith('\\')) bytes.push(Buffer.from(part))
-    else if (part.length === 4) bytes.push(Buffer.from([Number.parseInt(part.slice(1), 8) & 0xff]))
-    else {
-      const escaped = GIT_ESCAPES[part[1]!]
-      bytes.push(escaped === undefined ? Buffer.from(part.slice(1)) : Buffer.from([escaped]))
+  const inner = path.slice(1, -1)
+  // One allocation sized for the worst case (a lone backslash-escaped surrogate
+  // unit can expand to a replacement character), then one write per run/escape.
+  const bytes = Buffer.allocUnsafe(inner.length * 3)
+  let written = 0
+  let at = 0
+  while (at < inner.length) {
+    if (inner.charCodeAt(at) !== 92) {
+      let end = at + 1
+      while (end < inner.length && inner.charCodeAt(end) !== 92) end += 1
+      written += bytes.write(inner.slice(at, end), written, 'utf8')
+      at = end
+      continue
     }
+    const next = inner[at + 1]
+    if (next === undefined) {
+      at += 1
+      continue
+    }
+    if (inner.length >= at + 4) {
+      const second = inner[at + 2]!
+      const third = inner[at + 3]!
+      if (
+        next >= '0' &&
+        next <= '7' &&
+        second >= '0' &&
+        second <= '7' &&
+        third >= '0' &&
+        third <= '7'
+      ) {
+        bytes[written++] =
+          (((next.charCodeAt(0) - 48) << 6) |
+            ((second.charCodeAt(0) - 48) << 3) |
+            (third.charCodeAt(0) - 48)) &
+          0xff
+        at += 4
+        continue
+      }
+    }
+    const escaped = GIT_ESCAPES[next]
+    if (escaped !== undefined) bytes[written++] = escaped
+    else written += bytes.write(next, written, 'utf8')
+    at += 2
   }
-  return Buffer.concat(bytes).toString('utf8')
+  return bytes.toString('utf8', 0, written)
+}
+
+/** One `git status --porcelain` line's path: a rename names its new path, unquoted. */
+function porcelainPathOf(line: string): string {
+  const path = line.slice(3)
+  const first = line.charCodeAt(0)
+  const second = line.charCodeAt(1)
+  // Only a rename or copy names two paths; a name with a space or an arrow in it is quoted.
+  if ((first === 82 || first === 67 || second === 82 || second === 67) && path.includes(' -> ')) {
+    const arrow = path.lastIndexOf(' -> ')
+    return unquoteGitPath(path.slice(arrow + 4))
+  }
+  return unquoteGitPath(path)
 }
 
 /**
@@ -146,29 +195,56 @@ export function unquoteGitPath(path: string): string {
  * `RUNTIME_SESSION_WORK_FILES_MAX`, unquoted as git quotes them.
  */
 export function porcelainPaths(lines: readonly string[]): string[] {
-  return lines.slice(0, RUNTIME_SESSION_WORK_FILES_MAX).map((line) => {
-    const path = line.slice(3)
-    // Only a rename or copy names two paths; a name with a space or an arrow in it is quoted.
-    const renamed =
-      /^(?:[RC].|.[RC])/.test(line) && path.includes(' -> ')
-        ? path.slice(path.lastIndexOf(' -> ') + 4)
-        : path
-    return unquoteGitPath(renamed)
-  })
+  const limit = Math.min(lines.length, RUNTIME_SESSION_WORK_FILES_MAX)
+  const paths: string[] = []
+  for (let at = 0; at < limit; at += 1) paths.push(porcelainPathOf(lines[at]!))
+  return paths
 }
 
 /** Whether `git status --porcelain` names a file that was staged and then changed again. */
 export const stagedAndChanged = (stdout: string): boolean => /^[^ ?!]{2} /m.test(stdout)
 
+type WorktreeStatusCounts = Readonly<{
+  uncommitted: number
+  untracked: number
+  files?: readonly string[]
+}>
+
+/** One pass over porcelain output: counts every nonblank line and quotes only the first paths. */
+function scanWorktreeStatus(stdout: string, collectFiles: boolean): WorktreeStatusCounts {
+  let lines = 0
+  let untracked = 0
+  let files: string[] | undefined
+  let start = 0
+  while (start <= stdout.length) {
+    const newline = stdout.indexOf('\n', start)
+    const end = newline === -1 ? stdout.length : newline
+    let contentEnd = end
+    if (newline !== -1 && contentEnd > start && stdout.charCodeAt(contentEnd - 1) === 13)
+      contentEnd -= 1
+    if (contentEnd > start) {
+      const line = stdout.slice(start, contentEnd)
+      if (line.trim() !== '') {
+        lines += 1
+        if (line.startsWith('?? ')) untracked += 1
+        if (collectFiles && (files === undefined || files.length < RUNTIME_SESSION_WORK_FILES_MAX))
+          (files ??= []).push(porcelainPathOf(line))
+      }
+    }
+    if (newline === -1) break
+    start = newline + 1
+  }
+  return {
+    uncommitted: lines - untracked,
+    untracked,
+    ...(files?.length ? { files } : {}),
+  }
+}
+
 /** `git status --porcelain` counts: tracked changes and untracked (not ignored) files, with the
  *  first few paths so a delete's confirm can name them. */
-export function countWorktreeStatus(
-  stdout: string
-): Readonly<{ uncommitted: number; untracked: number; files?: readonly string[] }> {
-  const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
-  const untracked = lines.filter((line) => line.startsWith('?? ')).length
-  const files = porcelainPaths(lines)
-  return { uncommitted: lines.length - untracked, untracked, ...(files.length ? { files } : {}) }
+export function countWorktreeStatus(stdout: string): WorktreeStatusCounts {
+  return scanWorktreeStatus(stdout, true)
 }
 
 export function createWorktreeSessionEnvironment(
@@ -193,17 +269,32 @@ export function createWorktreeSessionEnvironment(
     if (record.lifecycle === 'quarantined' || record.lifecycle === 'cleaned') return undefined
     // Its project was removed, which leaves the files where they are: the folder is no longer
     // ADEA's to change, and its session can still be deleted.
-    if (!input.worktrees.listRepos(input.scope).some((repo) => repo.id === record.repoId))
-      return undefined
-    return record
+    let repoFound = false
+    for (const repo of input.worktrees.listRepos(input.scope)) {
+      if (repo.id === record.repoId) {
+        repoFound = true
+        break
+      }
+    }
+    return repoFound ? record : undefined
   }
 
-  const others = (session: WorktreeEnvironmentSession, worktreeId: string) =>
-    input.sessions().filter((entry) => entry.id !== session.id && entry.worktreeId === worktreeId)
+  /** Another session references the worktree; liveOnly ignores archived sessions. */
+  function anotherSessionHolds(
+    session: WorktreeEnvironmentSession,
+    worktreeId: string,
+    liveOnly: boolean
+  ): boolean {
+    for (const entry of input.sessions()) {
+      if (entry.id === session.id || entry.worktreeId !== worktreeId) continue
+      if (!liveOnly || entry.archived !== true) return true
+    }
+    return false
+  }
 
   function owned(session: WorktreeEnvironmentSession): WorktreeRecord | undefined {
     const record = worktreeOf(session)
-    return record && others(session, record.id).length === 0 ? record : undefined
+    return record && !anotherSessionHolds(session, record.id, false) ? record : undefined
   }
 
   const savedToOf = (record: WorktreeRecord) => join(input.handoffDir, record.id)
@@ -226,7 +317,7 @@ export function createWorktreeSessionEnvironment(
       const record = worktreeOf(session)
       if (!record || record.archived) return
       // Another live session still works there: the worktree stays listed for it.
-      if (others(session, record.id).some((entry) => entry.archived !== true)) return
+      if (anotherSessionHolds(session, record.id, true)) return
       input.worktrees.archiveWorktree({
         scope: input.scope,
         worktreeId: record.id,
@@ -294,14 +385,25 @@ export function createWorktreeSessionEnvironment(
       { maxOutputBytes: LIST_MAX_BYTES, stdout: 'bytes' }
     )
     if (listed.exitCode !== 0) throw new Error("the worktree's status could not be read")
-    const stamps = listed.stdout.split('\0').map((line) => {
-      const path = Buffer.concat([
-        Buffer.from(record.canonicalRoot + sep),
-        Buffer.from(line.slice(3), 'latin1'),
-      ])
-      const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false })
-      return `${line} ${stats?.size} ${stats?.mtimeNs}`
-    })
+    const prefix = Buffer.from(record.canonicalRoot + sep)
+    const stamps: string[] = []
+    const text = listed.stdout
+    let start = 0
+    while (start < text.length) {
+      const nul = text.indexOf('\0', start)
+      const end = nul === -1 ? text.length : nul
+      if (end > start) {
+        const line = text.slice(start, end)
+        const suffix = Buffer.from(line.slice(3), 'latin1')
+        const path = Buffer.allocUnsafe(prefix.length + suffix.length)
+        prefix.copy(path, 0)
+        suffix.copy(path, prefix.length)
+        const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+        stamps.push(`${line} ${stats?.size} ${stats?.mtimeNs}`)
+      }
+      if (nul === -1) break
+      start = nul + 1
+    }
     return stamps.join('\n')
   }
 
@@ -313,7 +415,7 @@ export function createWorktreeSessionEnvironment(
   async function saveWork(record: WorktreeRecord, dir: string): Promise<void> {
     const root = record.canonicalRoot
     const stdout = await status(record)
-    const work = countWorktreeStatus(stdout)
+    const work = scanWorktreeStatus(stdout, false)
     // A diff names a submodule's commit only, not the work inside it.
     const entries = await input.git(['status', '--porcelain=v2', '--ignore-submodules=none'], root)
     if (entries.exitCode !== 0 || /^[12u] \S+ S/m.test(entries.stdout))
@@ -324,19 +426,36 @@ export function createWorktreeSessionEnvironment(
         maxOutputBytes: LIST_MAX_BYTES,
         stdout: 'bytes',
       })
-      const names = listed.stdout.split('\0').filter((path) => path !== '')
-      const paths = names.map((name) => Buffer.from(name, 'latin1').toString('utf8'))
-      if (listed.exitCode !== 0 || paths.length === 0)
+      if (listed.exitCode !== 0)
+        throw new Error("the worktree's untracked files could not be listed; it is kept")
+      const paths: string[] = []
+      let invalidNames: Map<number, Buffer> | undefined
+      const text = listed.stdout
+      let at = 0
+      while (at < text.length) {
+        const nul = text.indexOf('\0', at)
+        const end = nul === -1 ? text.length : nul
+        if (end > at) {
+          const name = Buffer.from(text.slice(at, end), 'latin1')
+          const path = name.toString('utf8')
+          if (!isUtf8(name)) (invalidNames ??= new Map()).set(paths.length, name)
+          paths.push(path)
+        }
+        if (nul === -1) break
+        at = nul + 1
+      }
+      if (paths.length === 0)
         throw new Error("the worktree's untracked files could not be listed; it is kept")
       const copies = resolve(dir, 'untracked')
-      for (const [at, path] of paths.entries()) {
+      for (let index = 0; index < paths.length; index += 1) {
+        const path = paths[index]!
         const target = resolve(copies, path)
         // A listed path never leaves the copy folder.
         if (!target.startsWith(copies + sep))
           throw new Error("the worktree's untracked files could not be saved; it is kept")
-        const name = Buffer.from(names[at]!, 'latin1')
-        if (!name.equals(Buffer.from(path))) {
-          copyNamedInBytes(root, name, copies)
+        const invalidName = invalidNames?.get(index)
+        if (invalidName) {
+          copyNamedInBytes(root, invalidName, copies)
           continue
         }
         mkdirSync(dirname(target), { recursive: true, mode: 0o700 })

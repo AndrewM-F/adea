@@ -30,6 +30,19 @@ function modesWhere(id: PrerequisiteId, list: 'required' | 'recommended'): Execu
   )
 }
 
+/** The mode lists for each prerequisite, computed once instead of scanned per snapshot item. */
+const REQUIRED_FOR: Readonly<Record<PrerequisiteId, readonly ExecutionMode[]>> = Object.freeze({
+  git: Object.freeze(modesWhere('git', 'required')),
+  gitbutler: Object.freeze(modesWhere('gitbutler', 'required')),
+  'docker-sandboxes': Object.freeze(modesWhere('docker-sandboxes', 'required')),
+})
+const RECOMMENDED_FOR: Readonly<Record<PrerequisiteId, readonly ExecutionMode[]>> = Object.freeze({
+  git: Object.freeze(modesWhere('git', 'recommended')),
+  gitbutler: Object.freeze(modesWhere('gitbutler', 'recommended')),
+  'docker-sandboxes': Object.freeze(modesWhere('docker-sandboxes', 'recommended')),
+})
+const KNOWN_PREREQUISITE_IDS: ReadonlySet<string> = new Set(prerequisiteIds)
+
 function stateOf(status: PrerequisiteStatus): MachinePrerequisite['state'] {
   if (status.job.state === 'running') return 'installing'
   if (status.state === 'ready') return 'ready'
@@ -44,14 +57,13 @@ function snapshotOf(
   machineId: string,
   report: HostPrerequisiteReport
 ): MachinePrerequisiteSnapshot {
-  return {
-    machineId,
-    observedAt: report.observedAt,
-    items: report.prerequisites.map((status) => ({
+  const items: MachinePrerequisite[] = []
+  for (const status of report.prerequisites) {
+    items.push({
       id: status.id,
       label: LABELS[status.id],
-      requiredFor: modesWhere(status.id, 'required'),
-      recommendedFor: modesWhere(status.id, 'recommended'),
+      requiredFor: REQUIRED_FOR[status.id],
+      recommendedFor: RECOMMENDED_FOR[status.id],
       state: stateOf(status),
       ...(status.version ? { version: status.version } : {}),
       ...(status.message ? { detail: status.message } : {}),
@@ -59,8 +71,9 @@ function snapshotOf(
         ? { percent: status.job.percent }
         : {}),
       installable: status.install.available,
-    })),
+    })
   }
+  return { machineId, observedAt: report.observedAt, items }
 }
 
 /** The host's prerequisite service, answering for this machine only. */
@@ -72,9 +85,8 @@ export function machinePrerequisitesOf(
     if (machineId !== ownMachineId)
       throw new Error('prerequisites are read on the machine they belong to')
     if (id === undefined) return undefined
-    const match = prerequisiteIds.find((entry) => entry === id)
-    if (!match) throw new Error(`unknown prerequisite ${id}`)
-    return match
+    if (!KNOWN_PREREQUISITE_IDS.has(id)) throw new Error(`unknown prerequisite ${id}`)
+    return id as PrerequisiteId
   }
   return {
     async read(machineId, options) {
