@@ -484,6 +484,8 @@ type ChannelRead = StoredReadState &
 // of a list, and its row stays as it is.
 /** A JSON column, or `damaged` when it no longer parses. */
 function jsonOf<T>(value: unknown, damaged: T): T {
+  // SQL NULL was always JSON.parse(null) -> null; returning it here skips the parse in row mappers.
+  if (value === null) return null as unknown as T
   try {
     return JSON.parse(value as string) as T
   } catch {
@@ -498,8 +500,17 @@ const recordOf = (value: unknown): Row | undefined => {
     : undefined
 }
 /** The rows whose JSON column still parses. */
-const parsedRows = <T>(rows: Row[], column: string): T[] =>
-  rows.flatMap((row) => jsonOf<T | undefined>(row[column], undefined) ?? [])
+const parsedRows = <T>(rows: Row[], column: string): T[] => {
+  const parsed: T[] = []
+  for (const row of rows) {
+    const value = jsonOf<T | T[] | undefined>(row[column], undefined)
+    if (value === null || value === undefined) continue
+    // flatMap flattened a parsed array one level; keep that for stores that held one.
+    if (Array.isArray(value)) for (const item of value) parsed.push(item as T)
+    else parsed.push(value as T)
+  }
+  return parsed
+}
 /** Stands for a seal that no longer parses: it names no workspace, so nothing ever opens it. */
 const UNREADABLE_SEAL = {} as SealedMessageBody
 /** Who sent a message whose sender no longer parses: its seal still tells an answer apart. */
@@ -507,18 +518,49 @@ const unknownSender = (body: SealedMessageBody | null): MessageSenderRef =>
   body && (body.field === 'answer' || body.field?.startsWith('conclusion:'))
     ? { kind: 'agent', agentId: 'unreadable' }
     : { kind: 'system', systemId: 'unreadable' }
+/** One row's summary; a damaged record is left out and stays stored. */
+const summaryOf = <Summary extends { id: string; createdAt: string }>(
+  row: Row
+): Summary | undefined => {
+  try {
+    const summary = JSON.parse(row.summary as string) as Summary | null
+    return typeof summary?.id === 'string' && typeof summary.createdAt === 'string'
+      ? summary
+      : undefined
+  } catch {
+    return undefined
+  }
+}
 /** The rows' summaries. One that is damaged is left out, and stays stored; it never hides the rest. */
-const summariesOf = <Summary extends { id: string; createdAt: string }>(rows: Row[]): Summary[] =>
-  rows.flatMap((row) => {
-    try {
-      const summary = JSON.parse(row.summary as string) as Summary | null
-      return typeof summary?.id === 'string' && typeof summary.createdAt === 'string'
-        ? [summary]
-        : []
-    } catch {
-      return []
-    }
-  })
+const summariesOf = <Summary extends { id: string; createdAt: string }>(rows: Row[]): Summary[] => {
+  const summaries: Summary[] = []
+  for (const row of rows) {
+    const summary = summaryOf<Summary>(row)
+    if (summary) summaries.push(summary)
+  }
+  return summaries
+}
+/** SQLite's BINARY text order: UTF-8 byte order is code point order, unlike UTF-16 code units. */
+const compareText = (left: string, right: string): number => {
+  if (left === right) return 0
+  if (!/[\uD800-\uFFFF]/.test(left) && !/[\uD800-\uFFFF]/.test(right)) return left < right ? -1 : 1
+  let leftAt = 0
+  let rightAt = 0
+  while (leftAt < left.length && rightAt < right.length) {
+    const leftPoint = left.codePointAt(leftAt)!
+    const rightPoint = right.codePointAt(rightAt)!
+    if (leftPoint !== rightPoint) return leftPoint < rightPoint ? -1 : 1
+    leftAt += leftPoint > 0xffff ? 2 : 1
+    rightAt += rightPoint > 0xffff ? 2 : 1
+  }
+  return leftAt < left.length ? 1 : rightAt < right.length ? -1 : 0
+}
+/** SQLite's order for channels and agents, sorted here to avoid a temporary B-tree per read. */
+const byOrderThenCreated = (left: Row, right: Row): number =>
+  (left.sort_order as number) - (right.sort_order as number) ||
+  compareText(left.created_at as string, right.created_at as string)
+/** The epoch timestamp for an unreadable project, converted once rather than for every row. */
+const EPOCH_ISO = new Date(0).toISOString()
 
 const channelOf = (row: Row): StoredChannel => ({
   id: row.id as string,
@@ -545,7 +587,8 @@ const messageOf = (row: Row): StoredMessage => {
       typeof sender?.kind === 'string' ? (sender as MessageSenderRef) : unknownSender(bodySealed),
     bodySealed,
     bodyStatus: jsonOf<MessageBodyStatus | null>(row.body_status, null),
-    mentions: jsonOf<ConversationParticipantRef[]>(row.mentions, []),
+    // Most messages name nobody; the common empty list needs no parse and stays a fresh array.
+    mentions: row.mentions === '[]' ? [] : jsonOf<ConversationParticipantRef[]>(row.mentions, []),
     replyToMessageId: (row.reply_to_message_id as string | null) ?? null,
     threadRootMessageId: (row.thread_root_message_id as string | null) ?? null,
     version: row.version as number,
@@ -685,8 +728,8 @@ const projectOf = (row: Row): ProjectSummary => ({
   lifecycleState: 'active',
   visibility: 'workspace',
   sortOrder: 0,
-  createdAt: new Date(0).toISOString(),
-  updatedAt: new Date(0).toISOString(),
+  createdAt: EPOCH_ISO,
+  updatedAt: EPOCH_ISO,
   version: 1,
   ...recordOf(row.summary),
   id: row.id as string,
@@ -712,6 +755,10 @@ const turnField = (path: string, status = 'status') =>
 /** The lead_turns_unfinished index's own condition: a query that repeats it word for word reads it. */
 const unfinished = (status = 'status') =>
   `${turnField('$.state', status)} NOT IN ('completed', 'failed', 'cancelled')`
+const TURN_STATE = turnField('$.state')
+const TURN_STATE_ALIAS = turnField('$.state', 't.status')
+const UNFINISHED = unfinished()
+const UNFINISHED_ALIAS = unfinished('t.status')
 
 export class LocalStoreConflict extends Error {
   constructor(readonly code: 'VERSION_CONFLICT' | 'NOT_FOUND') {
@@ -752,10 +799,9 @@ function externalAgentTables(
     const current = externalDelivery(deliveryKey)
     if (!current) return undefined
     const next = { ...current, ...patch }
-    db.query(
+    const row = one(
       `UPDATE ${deliveries} SET state = ?, failure_code = ?, late = ?, attempts = ?,
-         updated_at = ? WHERE delivery_key = ?`
-    ).run(
+         updated_at = ? WHERE delivery_key = ? RETURNING *`,
       next.state,
       next.state === 'failed' ? next.failureCode : null,
       next.late ? 1 : 0,
@@ -763,7 +809,7 @@ function externalAgentTables(
       now,
       deliveryKey
     )
-    return externalDelivery(deliveryKey)
+    return row ? externalDeliveryOf(row) : undefined
   }
   function rememberReplyAcknowledgement(connectionId: string, replyId: string) {
     db.query(
@@ -772,15 +818,21 @@ function externalAgentTables(
   }
   return {
     externalLinks(): StoredExternalLink[] {
-      return all(`SELECT * FROM ${links} ORDER BY created_at`)
-        .map(externalLinkOf)
-        .filter((link) => link.agentId !== unfinishedLink(link.connectionId))
+      const found: StoredExternalLink[] = []
+      for (const row of all(`SELECT * FROM ${links} ORDER BY created_at`)) {
+        const link = externalLinkOf(row)
+        if (link.agentId !== unfinishedLink(link.connectionId)) found.push(link)
+      }
+      return found
     },
     /** Links whose agent was never made: the app stopped, or the disk was full, in between. */
     unfinishedExternalLinks(): StoredExternalLink[] {
-      return all(`SELECT * FROM ${links}`)
-        .map(externalLinkOf)
-        .filter((link) => link.agentId === unfinishedLink(link.connectionId))
+      const found: StoredExternalLink[] = []
+      for (const row of all(`SELECT * FROM ${links}`)) {
+        const link = externalLinkOf(row)
+        if (link.agentId === unfinishedLink(link.connectionId)) found.push(link)
+      }
+      return found
     },
     /**
      * Records a signed-in workspace's link before its agent is made there, so a stop in between is
@@ -812,10 +864,9 @@ function externalAgentTables(
     insertExternalLink(link: StoredExternalLink): StoredExternalLink {
       if (signedIn) {
         if (!link.workspaceId) throw new Error('external link workspace missing')
-        db.query(
+        const row = one(
           `INSERT INTO ${links} (agent_id, workspace_id, connection_id, provider, state, webhook_set,
-             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
+             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
           link.agentId,
           link.workspaceId,
           link.connectionId,
@@ -825,20 +876,20 @@ function externalAgentTables(
           link.createdAt,
           link.updatedAt
         )
-      } else
-        db.query(
-          `INSERT INTO ${links} (agent_id, connection_id, provider, state, webhook_set,
-             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          link.agentId,
-          link.connectionId,
-          link.provider,
-          link.state,
-          link.webhookSet ? 1 : 0,
-          link.createdAt,
-          link.updatedAt
-        )
-      return externalLink(link.agentId)!
+        return externalLinkOf(row!)
+      }
+      const row = one(
+        `INSERT INTO ${links} (agent_id, connection_id, provider, state, webhook_set,
+           created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        link.agentId,
+        link.connectionId,
+        link.provider,
+        link.state,
+        link.webhookSet ? 1 : 0,
+        link.createdAt,
+        link.updatedAt
+      )
+      return externalLinkOf(row!)
     },
     updateExternalLink(
       agentId: string,
@@ -849,19 +900,23 @@ function externalAgentTables(
       if (!current) return undefined
       // A revoked link stays revoked: a late answered ping never brings it back.
       const state = current.state === 'revoked' ? 'revoked' : (patch.state ?? current.state)
-      db.query(
-        `UPDATE ${links} SET state = ?, webhook_set = ?, updated_at = ? WHERE agent_id = ?`
-      ).run(state, (patch.webhookSet ?? current.webhookSet) ? 1 : 0, now, agentId)
-      return externalLink(agentId)
+      const row = one(
+        `UPDATE ${links} SET state = ?, webhook_set = ?, updated_at = ? WHERE agent_id = ? RETURNING *`,
+        state,
+        (patch.webhookSet ?? current.webhookSet) ? 1 : 0,
+        now,
+        agentId
+      )
+      return row ? externalLinkOf(row) : undefined
     },
     externalDelivery,
     /** Records a delivery once; a repeat with the same key answers the first. */
     insertExternalDelivery(delivery: StoredExternalDelivery): StoredExternalDelivery {
-      db.query(
+      const row = one(
         `INSERT INTO ${deliveries} (delivery_key, agent_id, connection_id, channel_id,
            message_id, purpose, claim, state, failure_code, late, attempts, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (delivery_key) DO NOTHING`
-      ).run(
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (delivery_key) DO NOTHING
+         RETURNING *`,
         delivery.deliveryKey,
         delivery.agentId,
         delivery.connectionId,
@@ -876,7 +931,7 @@ function externalAgentTables(
         delivery.createdAt,
         delivery.updatedAt
       )
-      return externalDelivery(delivery.deliveryKey)!
+      return row ? externalDeliveryOf(row) : externalDelivery(delivery.deliveryKey)!
     },
     updateExternalDelivery,
     rememberReplyAcknowledgement,
@@ -1129,15 +1184,20 @@ export function openLocalAgentStore(path: string) {
     },
     /** Whether a project's chats hold a message, or a task is filed under it. */
     projectInUse(workspaceId: string, projectId: string): boolean {
-      return (
+      if (
         one(
           `SELECT 1 FROM project_channel_bindings AS binding
              JOIN messages ON messages.channel_id = binding.channel_id
             WHERE binding.workspace_id = ? AND binding.project_id = ? LIMIT 1`,
           workspaceId,
           projectId
-        ) !== null || this.listTasks(workspaceId).some((task) => task.projectId === projectId)
+        ) !== null
       )
+        return true
+      for (const row of all('SELECT summary FROM tasks WHERE workspace_id = ?', workspaceId)) {
+        if (summaryOf<TaskSummary>(row)?.projectId === projectId) return true
+      }
+      return false
     },
 
     // ---- tasks ----------------------------------------------------------------------------
@@ -1149,13 +1209,15 @@ export function openLocalAgentStore(path: string) {
     /** A task on this machine by id alone: this machine keeps one workspace's board. */
     taskById(id: string): TaskSummary | undefined {
       const row = one('SELECT summary FROM tasks WHERE id = ? LIMIT 1', id)
-      return row ? summariesOf<TaskSummary>([row])[0] : undefined
+      return row ? summaryOf<TaskSummary>(row) : undefined
     },
     /** The task whose conversation a channel is, if any: never a job, which names the chat that asked. */
     taskOfChannel(channelId: string): TaskSummary | undefined {
-      return summariesOf<TaskSummary>(all('SELECT summary FROM tasks')).find(
-        (task) => !task.job && task.conversation?.channelId === channelId
-      )
+      for (const row of all('SELECT summary FROM tasks')) {
+        const task = summaryOf<TaskSummary>(row)
+        if (task && !task.job && task.conversation?.channelId === channelId) return task
+      }
+      return undefined
     },
     task(workspaceId: string, id: string): TaskSummary | undefined {
       const row = one(
@@ -1163,7 +1225,7 @@ export function openLocalAgentStore(path: string) {
         workspaceId,
         id
       )
-      return row ? summariesOf<TaskSummary>([row])[0] : undefined
+      return row ? summaryOf<TaskSummary>(row) : undefined
     },
     taskByKey(workspaceId: string, key: string): TaskSummary | undefined {
       const row = one(
@@ -1171,7 +1233,7 @@ export function openLocalAgentStore(path: string) {
         workspaceId,
         key
       )
-      return row ? summariesOf<TaskSummary>([row])[0] : undefined
+      return row ? summaryOf<TaskSummary>(row) : undefined
     },
     /** Whether a task was recorded under `key`, also one whose record is damaged. */
     taskKeyTaken: (workspaceId: string, key: string): boolean =>
@@ -1242,9 +1304,14 @@ export function openLocalAgentStore(path: string) {
         workspaceId,
         projectId
       )
-      const [bound] = rows.flatMap((row) => bindingOf(row) ?? [])
+      let found = false
+      for (const row of rows) {
+        found = true
+        const binding = bindingOf(row)
+        if (binding) return binding.scope
+      }
       // Conversations whose owner cannot be read belong to somebody, never to whoever asks.
-      return bound?.scope ?? (rows.length ? { ...UNKNOWN_OWNER, workspaceId } : undefined)
+      return found ? { ...UNKNOWN_OWNER, workspaceId } : undefined
     },
     /**
      * The project-chat ownership rows one list or refresh needs, read once instead of asking per
@@ -1252,8 +1319,7 @@ export function openLocalAgentStore(path: string) {
      */
     projectDirectory(workspaceId: string): ProjectChannelDirectory {
       const bindings = new Map<string, ProjectChannelBinding>()
-      const owners = new Map<string, Scope>()
-      const pendingOwners = new Map<string, Scope | undefined>()
+      const owners = new Map<string, Scope | null>()
       for (const row of all(
         'SELECT channel_id, workspace_id, project_id, binding FROM project_channel_bindings ORDER BY rowid'
       )) {
@@ -1261,26 +1327,27 @@ export function openLocalAgentStore(path: string) {
         if (binding) bindings.set(row.channel_id as string, binding)
         if (row.workspace_id !== workspaceId) continue
         const projectId = row.project_id as string
-        if (!pendingOwners.has(projectId)) pendingOwners.set(projectId, binding?.scope)
-        else if (pendingOwners.get(projectId) === undefined && binding)
-          pendingOwners.set(projectId, binding.scope)
+        const owner = owners.get(projectId)
+        if (owner === undefined) owners.set(projectId, binding ? binding.scope : null)
+        else if (owner === null && binding) owners.set(projectId, binding.scope)
       }
-      for (const [projectId, owner] of pendingOwners)
-        owners.set(projectId, owner ?? { ...UNKNOWN_OWNER, workspaceId })
+      for (const [projectId, owner] of owners)
+        if (owner === null) owners.set(projectId, { ...UNKNOWN_OWNER, workspaceId })
       const projects = new Map<string, Readonly<{ summary: ProjectSummary; deleted: boolean }>>()
+      const listed: ProjectSummary[] = []
       for (const row of all(
         'SELECT workspace_id, id, summary, deleted FROM projects WHERE workspace_id = ?',
         workspaceId
-      ))
-        projects.set(row.id as string, {
-          summary: projectOf(row),
-          deleted: Boolean(row.deleted),
-        })
-      const listed = [...projects.values()]
-        .filter((project) => !project.deleted)
-        .map((project) => project.summary)
-        .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
-      return { bindings, owners, projects, listed }
+      )) {
+        const summary = projectOf(row)
+        const deleted = Boolean(row.deleted)
+        projects.set(row.id as string, { summary, deleted })
+        if (!deleted) listed.push(summary)
+      }
+      const ordered = listed.toSorted(
+        (a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)
+      )
+      return { bindings, owners: owners as Map<string, Scope>, projects, listed: ordered }
     },
     insertProjectChannel(channel: StoredChannel, binding: ProjectChannelBinding): StoredChannel {
       return this.transaction(() => {
@@ -1448,10 +1515,12 @@ export function openLocalAgentStore(path: string) {
 
     // ---- channels -------------------------------------------------------------------------
     listChannels(): StoredChannel[] {
-      return all(
-        'SELECT * FROM channels WHERE lifecycle_state = ? ORDER BY sort_order, created_at',
-        'active'
-      ).map(channelOf)
+      const channels: StoredChannel[] = []
+      for (const row of all('SELECT * FROM channels WHERE lifecycle_state = ?', 'active').toSorted(
+        byOrderThenCreated
+      ))
+        channels.push(channelOf(row))
+      return channels
     },
     channel(id: string): StoredChannel | undefined {
       const row = one('SELECT * FROM channels WHERE id = ?', id)
@@ -1463,11 +1532,14 @@ export function openLocalAgentStore(path: string) {
     },
     /** Channels whose key starts with `prefix`, across lifecycles, in list order. */
     channelsByKeyPrefix(prefix: string): StoredChannel[] {
-      return all(
-        'SELECT * FROM channels WHERE substr(idempotency_key, 1, ?) = ? ORDER BY sort_order, created_at',
+      const channels: StoredChannel[] = []
+      for (const row of all(
+        'SELECT * FROM channels WHERE substr(idempotency_key, 1, ?) = ?',
         prefix.length,
         prefix
-      ).map(channelOf)
+      ).toSorted(byOrderThenCreated))
+        channels.push(channelOf(row))
+      return channels
     },
     insertChannel(channel: StoredChannel): StoredChannel {
       db.query(
@@ -1491,14 +1563,13 @@ export function openLocalAgentStore(path: string) {
     },
     /** Creates a group with its agents, in one commit. */
     insertGroupChannel(channel: StoredChannel, agentIds: readonly string[]): StoredChannel {
+      const insertAgent = db.query(
+        'INSERT INTO channel_agents (channel_id, agent_id, position) VALUES (?, ?, ?)'
+      )
       return db
         .transaction(() => {
           this.insertChannel(channel)
-          agentIds.forEach((agentId, position) =>
-            db
-              .query('INSERT INTO channel_agents (channel_id, agent_id, position) VALUES (?, ?, ?)')
-              .run(channel.id, agentId, position)
-          )
+          agentIds.forEach((agentId, position) => insertAgent.run(channel.id, agentId, position))
           return channel
         })
         .immediate()
@@ -1529,15 +1600,21 @@ export function openLocalAgentStore(path: string) {
       patch: Partial<Pick<StoredChannel, 'title' | 'visibility' | 'lifecycleState'>>,
       now: string
     ): StoredChannel {
+      const row = one(
+        `UPDATE channels SET title = COALESCE(?, title), visibility = COALESCE(?, visibility),
+           lifecycle_state = COALESCE(?, lifecycle_state), version = version + 1, updated_at = ?
+         WHERE id = ? AND version = ? RETURNING *`,
+        patch.title ?? null,
+        patch.visibility ?? null,
+        patch.lifecycleState ?? null,
+        now,
+        id,
+        expectedVersion
+      )
+      if (row) return channelOf(row)
       const current = this.channel(id)
       if (!current) throw new LocalStoreConflict('NOT_FOUND')
-      if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
-      const next = { ...current, ...patch, version: current.version + 1, updatedAt: now }
-      db.query(
-        `UPDATE channels SET title = ?, visibility = ?, lifecycle_state = ?, version = ?,
-           updated_at = ? WHERE id = ?`
-      ).run(next.title, next.visibility, next.lifecycleState, next.version, next.updatedAt, id)
-      return next
+      throw new LocalStoreConflict('VERSION_CONFLICT')
     },
 
     // ---- messages -------------------------------------------------------------------------
@@ -1593,6 +1670,10 @@ export function openLocalAgentStore(path: string) {
       // (another process sharing the file cannot take it in between), and the append commits once.
       return db
         .transaction(() => {
+          const sender = JSON.stringify(message.sender)
+          const bodySealed = message.bodySealed ? JSON.stringify(message.bodySealed) : null
+          const bodyStatus = message.bodyStatus ? JSON.stringify(message.bodyStatus) : null
+          const mentions = JSON.stringify(message.mentions)
           const sequence = this.latestSequence(message.channelId) + 1
           db.query(
             `INSERT INTO messages (id, channel_id, sequence, sender, body_sealed, body_status, mentions,
@@ -1603,10 +1684,10 @@ export function openLocalAgentStore(path: string) {
             message.id,
             message.channelId,
             sequence,
-            JSON.stringify(message.sender),
-            message.bodySealed ? JSON.stringify(message.bodySealed) : null,
-            message.bodyStatus ? JSON.stringify(message.bodyStatus) : null,
-            JSON.stringify(message.mentions),
+            sender,
+            bodySealed,
+            bodyStatus,
+            mentions,
             message.replyToMessageId,
             message.threadRootMessageId,
             message.createdAt,
@@ -1617,7 +1698,24 @@ export function openLocalAgentStore(path: string) {
             message.updatedAt,
             message.channelId
           )
-          return this.message(message.id)!
+          return messageOf({
+            id: message.id,
+            channel_id: message.channelId,
+            sequence,
+            sender,
+            body_sealed: bodySealed,
+            body_status: bodyStatus,
+            mentions,
+            reply_to_message_id: message.replyToMessageId,
+            thread_root_message_id: message.threadRootMessageId,
+            version: 1,
+            deleted: 0,
+            deleted_at: null,
+            edited_at: null,
+            created_at: message.createdAt,
+            updated_at: message.updatedAt,
+            idempotency_key: message.idempotencyKey,
+          })
         })
         .immediate()
     },
@@ -1653,7 +1751,10 @@ export function openLocalAgentStore(path: string) {
           take
         )
         const more = rows.length > page.limit
-        return { messages: rows.slice(0, page.limit).toReversed().map(messageOf), more }
+        const count = Math.max(0, Math.min(rows.length, page.limit))
+        const messages: StoredMessage[] = []
+        for (let index = count - 1; index >= 0; index -= 1) messages.push(messageOf(rows[index]!))
+        return { messages, more }
       }
       rows = all(
         `SELECT * FROM messages WHERE channel_id = ? ${threadSql} AND sequence > ?
@@ -1663,10 +1764,10 @@ export function openLocalAgentStore(path: string) {
         page.afterSequence ?? 0,
         take
       )
-      return {
-        messages: rows.slice(0, page.limit).map(messageOf),
-        more: rows.length > page.limit,
-      }
+      const count = Math.max(0, Math.min(rows.length, page.limit))
+      const messages: StoredMessage[] = []
+      for (let index = 0; index < count; index += 1) messages.push(messageOf(rows[index]!))
+      return { messages, more: rows.length > page.limit }
     },
     /** An agent's first answer to one message, as the message it replied to records it. */
     agentReply(channelId: string, replyToMessageId: string, agentId: string) {
@@ -1686,24 +1787,33 @@ export function openLocalAgentStore(path: string) {
       bodySealed: SealedMessageBody,
       now: string
     ): StoredMessage {
+      const row = one(
+        `UPDATE messages SET body_sealed = ?, version = version + 1, edited_at = ?, updated_at = ?
+         WHERE id = ? AND version = ? RETURNING *`,
+        JSON.stringify(bodySealed),
+        now,
+        now,
+        id,
+        expectedVersion
+      )
+      if (row) return messageOf(row)
       const current = this.message(id)
       if (!current) throw new LocalStoreConflict('NOT_FOUND')
-      if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
-      db.query(
-        `UPDATE messages SET body_sealed = ?, version = version + 1, edited_at = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(JSON.stringify(bodySealed), now, now, id)
-      return this.message(id)!
+      throw new LocalStoreConflict('VERSION_CONFLICT')
     },
     deleteMessage(id: string, expectedVersion: number, now: string): StoredMessage {
+      const row = one(
+        `UPDATE messages SET deleted = 1, deleted_at = ?, body_sealed = NULL, body_status = NULL,
+           version = version + 1, updated_at = ? WHERE id = ? AND version = ? RETURNING *`,
+        now,
+        now,
+        id,
+        expectedVersion
+      )
+      if (row) return messageOf(row)
       const current = this.message(id)
       if (!current) throw new LocalStoreConflict('NOT_FOUND')
-      if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
-      db.query(
-        `UPDATE messages SET deleted = 1, deleted_at = ?, body_sealed = NULL, body_status = NULL,
-           version = version + 1, updated_at = ? WHERE id = ?`
-      ).run(now, now, id)
-      return this.message(id)!
+      throw new LocalStoreConflict('VERSION_CONFLICT')
     },
 
     // ---- lead turns -----------------------------------------------------------------------
@@ -1713,16 +1823,19 @@ export function openLocalAgentStore(path: string) {
     },
     /** Turns from a previous Telegram binding can finish after a reconnect. */
     openMessagingTurns(agentId: string, except: string): StoredLeadTurn[] {
-      return all(
+      const rows = all(
         `SELECT t.* FROM lead_turns t JOIN channels c ON c.id = t.channel_id
          WHERE c.agent_id = ? AND c.idempotency_key GLOB 'messaging:*' AND t.intent_id <> ?
          AND (json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.dispatchId') IS NOT NULL
-           OR json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.state') IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling'))
-         AND json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
+           OR ${TURN_STATE_ALIAS} IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling'))
+         AND ${TURN_STATE_ALIAS} NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
          ORDER BY t.created_seq`,
         agentId,
         except
-      ).map(turnOf)
+      )
+      const turns: StoredLeadTurn[] = []
+      for (const row of rows) turns.push(turnOf(row))
+      return turns
     },
     leadTurnForMessage(messageId: string): StoredLeadTurn | undefined {
       const row = one(
@@ -1733,10 +1846,13 @@ export function openLocalAgentStore(path: string) {
     },
     /** Every turn a message started, in the order they were admitted (one per agent in a group). */
     messageLeadTurns(messageId: string): StoredLeadTurn[] {
-      return all(
+      const rows = all(
         'SELECT * FROM lead_turns WHERE message_id = ? ORDER BY created_seq',
         messageId
-      ).map(turnOf)
+      )
+      const turns: StoredLeadTurn[] = []
+      for (const row of rows) turns.push(turnOf(row))
+      return turns
     },
     /** The agents a group message addressed, in order; undefined for a message that named none. */
     messageAddress(messageId: string): string[] | undefined {
@@ -1751,15 +1867,20 @@ export function openLocalAgentStore(path: string) {
     },
     /** A group's addressed messages, oldest first, with whom each addressed. */
     channelAddresses(channelId: string): { messageId: string; agentIds: string[] }[] {
-      return all(
+      const rows = all(
         `SELECT a.message_id, a.agent_ids FROM message_addresses a
            JOIN messages m ON m.id = a.message_id
            WHERE a.channel_id = ? ORDER BY m.sequence`,
         channelId
-      ).map((row) => ({
-        messageId: row.message_id as string,
-        agentIds: jsonOf<string[]>(row.agent_ids, []),
-      }))
+      )
+      const addresses: { messageId: string; agentIds: string[] }[] = []
+      for (const row of rows) {
+        addresses.push({
+          messageId: row.message_id as string,
+          agentIds: jsonOf<string[]>(row.agent_ids, []),
+        })
+      }
+      return addresses
     },
     /** The turn a host dispatched as `dispatchId`, as its status recorded it. */
     leadTurnForDispatch(dispatchId: string): StoredLeadTurn | undefined {
@@ -1771,11 +1892,14 @@ export function openLocalAgentStore(path: string) {
     },
     /** The channel's turns, newest first. */
     channelLeadTurns(channelId: string, limit: number): StoredLeadTurn[] {
-      return all(
+      const rows = all(
         'SELECT * FROM lead_turns WHERE channel_id = ? ORDER BY created_seq DESC LIMIT ?',
         channelId,
         limit
-      ).map(turnOf)
+      )
+      const turns: StoredLeadTurn[] = []
+      for (const row of rows) turns.push(turnOf(row))
+      return turns
     },
     /** The channel's newest turn of this machine; with `agentId`, that agent's. */
     latestLeadTurn(channelId: string, agentId?: string): StoredLeadTurn | undefined {
@@ -1815,50 +1939,58 @@ export function openLocalAgentStore(path: string) {
       sealed: SealedMessageBody,
       delivery?: LeadTurnDelivery
     ): StoredLeadTurn | undefined {
-      db.query(
-        'UPDATE lead_turns SET prompt_sealed = ?, delivery = ? WHERE intent_id = ? AND prompt_sealed IS NULL'
-      ).run(JSON.stringify(sealed), delivery ? JSON.stringify(delivery) : null, intentId)
-      return this.leadTurn(intentId)
+      const row = one(
+        `UPDATE lead_turns SET prompt_sealed = ?, delivery = ?
+         WHERE intent_id = ? AND prompt_sealed IS NULL RETURNING *`,
+        JSON.stringify(sealed),
+        delivery ? JSON.stringify(delivery) : null,
+        intentId
+      )
+      return row ? turnOf(row) : this.leadTurn(intentId)
     },
     /**
      * The channel's turns that have not settled, oldest first. With `agentId`, only that agent's (a
      * group's agents take their turns side by side, each one at a time).
      */
     openLeadTurns(channelId: string, agentId?: string): StoredLeadTurn[] {
-      return all(
+      const rows = all(
         `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
-           AND ${unfinished()}
-           AND ${turnField('$.state')} <> 'timed_out'
+           AND ${UNFINISHED}
+           AND ${TURN_STATE} <> 'timed_out'
            ${agentId === undefined ? '' : 'AND agent_id = ?'}
            ORDER BY created_seq`,
         ...(agentId === undefined ? [channelId] : [channelId, agentId])
-      ).map(turnOf)
+      )
+      const turns: StoredLeadTurn[] = []
+      for (const row of rows) turns.push(turnOf(row))
+      return turns
     },
     /** The conversations with a turn at work or waiting on the person, whichever turn came last. */
     liveTurnChannels(): ReadonlySet<string> {
-      return new Set(
-        all(
-          `SELECT channel_id FROM lead_turns WHERE restored = 0 AND ${unfinished()}
-             AND ${turnField('$.state')} IN ('running', 'awaiting_input')`
-        ).map((row) => row.channel_id as string)
-      )
+      const live = new Set<string>()
+      for (const row of all(
+        `SELECT channel_id FROM lead_turns WHERE restored = 0 AND ${UNFINISHED}
+           AND ${TURN_STATE} IN ('running', 'awaiting_input')`
+      ))
+        live.add(row.channel_id as string)
+      return live
     },
     /** The turns under way in conversations of this machine's own, by intent. */
     runningLeadTurns(): string[] {
       return all(
         `SELECT t.intent_id FROM lead_turns t JOIN channels c ON c.id = t.channel_id
-         WHERE t.restored = 0 AND ${unfinished('t.status')} AND c.lifecycle_state = 'active'
+         WHERE t.restored = 0 AND ${UNFINISHED_ALIAS} AND c.lifecycle_state = 'active'
            AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
-           AND ${turnField('$.state', 't.status')} IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
+           AND ${TURN_STATE_ALIAS} IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
       ).map((row) => String(row.intent_id))
     },
     /** The turns waiting on the person in conversations of this machine's own, by intent. */
     waitingLeadTurns(): string[] {
       return all(
         `SELECT t.intent_id FROM lead_turns t JOIN channels c ON c.id = t.channel_id
-         WHERE t.restored = 0 AND ${unfinished('t.status')} AND c.lifecycle_state = 'active'
+         WHERE t.restored = 0 AND ${UNFINISHED_ALIAS} AND c.lifecycle_state = 'active'
            AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
-           AND ${turnField('$.state', 't.status')} = 'awaiting_input'`
+           AND ${TURN_STATE_ALIAS} = 'awaiting_input'`
       ).map((row) => String(row.intent_id))
     },
     saveLeadTurnStatus(intentId: string, status: Record<string, unknown>): void {
@@ -1871,10 +2003,12 @@ export function openLocalAgentStore(path: string) {
     // ---- agents ---------------------------------------------------------------------------
     /** The roster: active agents and drafts not enabled yet; archived ones only when asked. */
     listAgents(includeArchived = false): StoredAgent[] {
-      return all(
-        `SELECT * FROM agents ${includeArchived ? '' : "WHERE lifecycle_state IN ('active', 'draft')"}
-         ORDER BY sort_order, created_at`
-      ).map(agentOf)
+      const agents: StoredAgent[] = []
+      for (const row of all(
+        `SELECT * FROM agents ${includeArchived ? '' : "WHERE lifecycle_state IN ('active', 'draft')"}`
+      ).toSorted(byOrderThenCreated))
+        agents.push(agentOf(row))
+      return agents
     },
     agent(id: string): StoredAgent | undefined {
       const row = one('SELECT * FROM agents WHERE id = ?', id)
@@ -1886,6 +2020,7 @@ export function openLocalAgentStore(path: string) {
     },
     insertAgent(agent: Omit<StoredAgent, 'sortOrder'>): StoredAgent {
       const next = (one('SELECT MAX(sort_order) AS s FROM agents')?.s as number | null) ?? 0
+      const sortOrder = next + 1
       db.query(
         `INSERT INTO agents (id, name, role_summary, lifecycle_state, revision, sort_order,
            created_at, updated_at, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1895,12 +2030,22 @@ export function openLocalAgentStore(path: string) {
         agent.roleSummary,
         agent.lifecycleState,
         agent.revision,
-        next + 1,
+        sortOrder,
         agent.createdAt,
         agent.updatedAt,
         agent.idempotencyKey
       )
-      return this.agent(agent.id)!
+      return {
+        id: agent.id,
+        name: agent.name,
+        roleSummary: agent.roleSummary ?? null,
+        lifecycleState: agent.lifecycleState,
+        revision: agent.revision,
+        sortOrder,
+        createdAt: agent.createdAt,
+        updatedAt: agent.updatedAt,
+        idempotencyKey: agent.idempotencyKey ?? null,
+      }
     },
     updateAgent(
       id: string,
@@ -1908,15 +2053,29 @@ export function openLocalAgentStore(path: string) {
       patch: Partial<Pick<StoredAgent, 'name' | 'roleSummary' | 'lifecycleState'>>,
       now: string
     ): StoredAgent {
+      const sets = ['revision = revision + 1', 'updated_at = ?']
+      const params: (string | number | null)[] = [now]
+      if (patch.name !== undefined) {
+        sets.push('name = ?')
+        params.push(patch.name)
+      }
+      if (patch.roleSummary !== undefined) {
+        sets.push('role_summary = ?')
+        params.push(patch.roleSummary)
+      }
+      if (patch.lifecycleState !== undefined) {
+        sets.push('lifecycle_state = ?')
+        params.push(patch.lifecycleState)
+      }
+      params.push(id, expectedRevision)
+      const row = one(
+        `UPDATE agents SET ${sets.join(', ')} WHERE id = ? AND revision = ? RETURNING *`,
+        ...params
+      )
+      if (row) return agentOf(row)
       const current = this.agent(id)
       if (!current) throw new LocalStoreConflict('NOT_FOUND')
-      if (current.revision !== expectedRevision) throw new LocalStoreConflict('VERSION_CONFLICT')
-      const next = { ...current, ...patch }
-      db.query(
-        `UPDATE agents SET name = ?, role_summary = ?, lifecycle_state = ?, revision = revision + 1,
-           updated_at = ? WHERE id = ? AND revision = ?`
-      ).run(next.name, next.roleSummary, next.lifecycleState, now, id, expectedRevision)
-      return this.agent(id)!
+      throw new LocalStoreConflict('VERSION_CONFLICT')
     },
 
     // ---- agent profiles -------------------------------------------------------------------
@@ -1948,13 +2107,20 @@ export function openLocalAgentStore(path: string) {
       now: string
     ): StoredAgentProfile {
       return this.transaction(() => {
-        const current = this.agentProfile(agentId)?.revision ?? 0
-        if (current !== expectedRevision) throw new LocalStoreConflict('VERSION_CONFLICT')
-        const revision = current + 1
-        db.query(
-          'INSERT INTO agent_profiles (agent_id, revision, body_sealed, created_at) VALUES (?, ?, ?, ?)'
-        ).run(agentId, revision, JSON.stringify(bodySealed), now)
-        return this.agentProfileAt(agentId, revision)!
+        const row = one(
+          `INSERT INTO agent_profiles (agent_id, revision, body_sealed, created_at)
+           SELECT ?, ?, ?, ? WHERE (
+             SELECT COALESCE(MAX(revision), 0) FROM agent_profiles WHERE agent_id = ?
+           ) = ? RETURNING *`,
+          agentId,
+          expectedRevision + 1,
+          JSON.stringify(bodySealed),
+          now,
+          agentId,
+          expectedRevision
+        )
+        if (!row) throw new LocalStoreConflict('VERSION_CONFLICT')
+        return agentProfileOf(row)
       })
     },
 
@@ -2026,21 +2192,18 @@ export function openLocalAgentStore(path: string) {
       next: Readonly<{ textSealed?: SealedMessageBody; status: StoredAgentMemoryStatus }>,
       now: string
     ): StoredAgentMemory | undefined {
-      const changed = db
-        .query(
-          `UPDATE agent_memory SET text_sealed = COALESCE(?, text_sealed), status = ?,
-             revision = revision + 1, updated_at = ?
-           WHERE id = ? AND agent_id = ? AND revision = ?`
-        )
-        .run(
-          next.textSealed ? JSON.stringify(next.textSealed) : null,
-          next.status,
-          now,
-          id,
-          agentId,
-          expectedRevision
-        ).changes
-      return changed > 0 ? this.agentMemoryEntry(id) : undefined
+      const row = one(
+        `UPDATE agent_memory SET text_sealed = COALESCE(?, text_sealed), status = ?,
+           revision = revision + 1, updated_at = ?
+         WHERE id = ? AND agent_id = ? AND revision = ? RETURNING *`,
+        next.textSealed ? JSON.stringify(next.textSealed) : null,
+        next.status,
+        now,
+        id,
+        agentId,
+        expectedRevision
+      )
+      return row ? agentMemoryOf(row) : undefined
     },
     deleteAgentMemory(id: string): boolean {
       return db.query('DELETE FROM agent_memory WHERE id = ?').run(id).changes > 0
@@ -2084,33 +2247,33 @@ export function openLocalAgentStore(path: string) {
            (SELECT created_at FROM messages
              WHERE channel_id = c.id AND thread_root_message_id IS NULL AND deleted = 0
              ORDER BY sequence DESC LIMIT 1) AS activity_at,
-           (SELECT COUNT(*) FROM (
+           (SELECT COUNT(*) FILTER (WHERE deleted = 0
+               AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user')
+              FROM (
                SELECT deleted, sender FROM messages
                WHERE channel_id = c.id AND thread_root_message_id IS NULL
                  AND sequence > COALESCE(r.last_read_sequence, 0)
                ORDER BY sequence ASC LIMIT 100
-             ) WHERE deleted = 0
-               AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user'
-           ) AS unread
+             )) AS unread
          FROM channels c LEFT JOIN read_state r ON r.channel_id = c.id
          ${only === undefined ? '' : 'WHERE c.id = ?'}`,
         ...(only === undefined ? [] : [only])
       )
-      return new Map(
-        rows.map((row) => [
-          row.id as string,
-          {
-            channelId: row.id as string,
-            lastReadSequence: (row.last_read_sequence as number | null) ?? 0,
-            manuallyUnread: row.manually_unread === 1,
-            readAt: (row.read_at as string | null) ?? null,
-            updatedAt: (row.updated_at as string | null) ?? null,
-            latestSequence: (row.latest as number | null) ?? 0,
-            ...(row.activity_at ? { latestActivityAt: row.activity_at as string } : {}),
-            unread: row.unread as number,
-          },
-        ])
-      )
+      const reads = new Map<string, ChannelRead>()
+      for (const row of rows) {
+        const channelId = row.id as string
+        reads.set(channelId, {
+          channelId,
+          lastReadSequence: (row.last_read_sequence as number | null) ?? 0,
+          manuallyUnread: row.manually_unread === 1,
+          readAt: (row.read_at as string | null) ?? null,
+          updatedAt: (row.updated_at as string | null) ?? null,
+          latestSequence: (row.latest as number | null) ?? 0,
+          ...(row.activity_at ? { latestActivityAt: row.activity_at as string } : {}),
+          unread: row.unread as number,
+        })
+      }
+      return reads
     },
     saveReadState(state: StoredReadState): void {
       db.query(
