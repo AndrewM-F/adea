@@ -76,7 +76,6 @@ import {
   verifiedStoredRelayKeyring,
 } from './pi-device-relay-primary'
 import {
-  keyringRevision,
   publishRelayKeyringEffect,
   RELAY_KEYRING_GUARD_HEADER,
   RELAY_KEYRING_STALE,
@@ -97,6 +96,8 @@ import {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 const REQUEST_ID = /^[0-9a-f]{32}$/
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
+const UTF8_DECODER = new TextDecoder()
+const UTF8_ENCODER = new TextEncoder()
 export type RelayRouteDependencies = Readonly<{
   namespace?: RelayNamespace | undefined
 }>
@@ -168,6 +169,56 @@ function routingFields(text: string): Readonly<Record<string, unknown>> | null {
   } catch {
     return null
   }
+}
+/**
+ * Keyring JSON is parsed repeatedly by the polled keyring, revisions and approver routes. The
+ * object is only read (and frozen here), so the isolate keeps a bounded share of the most recent
+ * keyring texts: a repeated poll with the same unchanged text parses nothing. Keyrings hold public
+ * keys and signatures only, and an entry is keyed by its exact text, so no two revisions or
+ * workspaces share an answer.
+ */
+const KEYRING_FIELDS_CACHE_MAX_ENTRIES = 128
+const KEYRING_FIELDS_CACHE_MAX_CHARS = 2 * 1024 * 1024
+const KEYRING_FIELDS_CACHE_MAX_ENTRY_CHARS = 512 * 1024
+type CachedKeyringFields = Readonly<{
+  fields: Readonly<Record<string, unknown>>
+  chars: number
+}>
+const keyringFieldsCache = new Map<string, CachedKeyringFields>()
+let keyringFieldsChars = 0
+function keyringFields(text: string): Readonly<Record<string, unknown>> | null {
+  const cached = keyringFieldsCache.get(text)
+  if (cached) return cached.fields
+  const fields = routingFields(text)
+  if (!fields || text.length > KEYRING_FIELDS_CACHE_MAX_ENTRY_CHARS) return fields
+  const frozen = Object.freeze(fields)
+  while (
+    keyringFieldsCache.size >= KEYRING_FIELDS_CACHE_MAX_ENTRIES ||
+    keyringFieldsChars + text.length > KEYRING_FIELDS_CACHE_MAX_CHARS
+  ) {
+    const oldest = keyringFieldsCache.keys().next().value
+    if (oldest === undefined) break
+    keyringFieldsChars -= keyringFieldsCache.get(oldest)!.chars
+    keyringFieldsCache.delete(oldest)
+  }
+  if (text.length <= KEYRING_FIELDS_CACHE_MAX_CHARS) {
+    keyringFieldsCache.set(text, { fields: frozen, chars: text.length })
+    keyringFieldsChars += text.length
+  }
+  return frozen
+}
+/** The revision of a keyring already parsed by {@link routingFields}, 0 when it names none. */
+function keyringRevisionOf(fields: Readonly<Record<string, unknown>> | null): number {
+  const revision = fields?.revision
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0
+    ? revision
+    : 0
+}
+/** Forgets the route's pure parse caches; for tests. */
+export function forgetRelayRouteCaches() {
+  keyringFieldsCache.clear()
+  keyringFieldsChars = 0
+  conversationRefs.clear()
 }
 function readBodyEffect(request: Request): Effect.Effect<string | null> {
   return readBoundedTextEffect(request, PI_DEVICE_RELAY_MAX_ENVELOPE).pipe(
@@ -390,14 +441,14 @@ export const handlePiDeviceRelayOctyHostProgram = (
       if (!(yield* managesWorkspaceEffect(access, params.workspaceId)))
         return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const body = yield* readBoundedRequestBytesEffect(request, 256)
-      const asked = body ? routingFields(new TextDecoder().decode(body)) : null
+      const asked = body ? routingFields(UTF8_DECODER.decode(body)) : null
       const host = asked?.host
       if (!asked || !isPiDeviceOctyHostChoice(host))
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       if (host !== null && host !== 'off') {
         const database = yield* (yield* RequestDatabase).client
         const nodes = yield* Effect.promise(() =>
-          listRuntimeNodesForUser(database, params.workspaceId)
+          listRuntimeNodesForUser(database, params.workspaceId, { withKeys: false })
         )
         const paired = nodes.some(
           (node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId === host
@@ -462,7 +513,7 @@ export const handlePiDeviceRelayBackgroundProgram = (
           return yield* Effect.fail(new WorkspaceRouteUnavailable())
         const body = yield* readBoundedRequestBytesEffect(request, 512)
         const change = body
-          ? parsePiDeviceBackgroundChange(routingFields(new TextDecoder().decode(body)))
+          ? parsePiDeviceBackgroundChange(routingFields(UTF8_DECODER.decode(body)))
           : null
         if (!change) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         answer = yield* relayObjectResponseEffect(
@@ -555,7 +606,7 @@ export const handlePiDeviceRelayMachinesProgram = (
         relay !== null && typeof relay === 'object' ? (relay as Record<string, unknown>) : null
       if (!read || (read.keyring !== null && typeof read.keyring !== 'string'))
         return yield* Effect.fail(new RelayServiceUnavailable())
-      const keyring = read.keyring === null ? null : routingFields(read.keyring)
+      const keyring = read.keyring === null ? null : keyringFields(read.keyring)
       if (read.keyring !== null && !keyring)
         return yield* Effect.fail(new RelayServiceUnavailable())
       const presence = parsePiDeviceRelayPresence(read.presence) ? read.presence : null
@@ -593,19 +644,24 @@ function visibleMachinesEffect(access: RelayAccess, workspaceId: string) {
         ))
       if (!invoke && !groupScoped) return null
       // The picker shows no key, and the client drops them from the list: their query is skipped.
-      const listed = (yield* settledStep(async () =>
+      const listed = yield* settledStep(async () =>
         listRuntimeNodesForUser(access.database, workspaceId, {
           ...(decision ? { decision } : {}),
           withKeys: false,
         })
-      )).filter((node) => !node.forgottenAt)
+      )
       const own = groupScoped
         ? yield* settledStep(async () =>
             runtimeNodeIdsOwnedBy(access.database, workspaceId, principal.userId)
           )
         : undefined
-      const visible = own ? listed.filter((node) => own.has(node.id)) : listed
-      return visible.map(({ forgottenAt: _forgottenAt, ...node }) => node)
+      const visible: Array<Omit<(typeof listed)[number], 'forgottenAt'>> = []
+      for (const node of listed) {
+        if (node.forgottenAt || (own && !own.has(node.id))) continue
+        const { forgottenAt: _forgottenAt, ...kept } = node
+        visible.push(kept)
+      }
+      return visible
     })
   )
 }
@@ -767,10 +823,11 @@ export function relayAccessEffect(
         const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
         if (!namespace || !kept.scope) return workspaceUnavailableResponse(request, 503)
         const controlPlaneWorkspaceId = kept.scope.workspaceId
+        let keptDatabase: AgentHqDatabase | undefined
         return {
           resolution: kept.resolution,
           get database() {
-            return openDatabase()
+            return (keptDatabase ??= openDatabase())
           },
           namespace,
           workspaceId: controlPlaneWorkspaceId,
@@ -911,7 +968,7 @@ function storedRelayKeyringEffect(
         '/keyring'
       )
       const fields =
-        stored.status === 200 ? routingFields(yield* settledStep(async () => stored.text())) : null
+        stored.status === 200 ? keyringFields(yield* settledStep(async () => stored.text())) : null
       return yield* verifiedKeyringAndAnchorEffect(access, nodes, fields)
     })
   )
@@ -925,9 +982,11 @@ function verifiedKeyringAndAnchorEffect(
     Effect.gen(function* () {
       const anchor = relayKeyringAnchor(nodes, fields)
       return {
-        keyring: yield* settledStep(async () =>
-          verifiedStoredRelayKeyring(fields, anchor, access.workspaceId)
-        ),
+        keyring: fields
+          ? yield* settledStep(async () =>
+              verifiedStoredRelayKeyring(fields, anchor, access.workspaceId)
+            )
+          : null,
         anchor,
       }
     })
@@ -966,6 +1025,22 @@ function workspaceApproversEffect(
     })
   )
 }
+/** Just `sealedNames`, without the presence round trip or approver scans readable-names discards. */
+function workspaceSealedNamesEffect(
+  access: RelayAccess,
+  workspaceId: string,
+  fields: Readonly<Record<string, unknown>> | null
+) {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const nodes = yield* settledStep(async () =>
+        listRuntimeNodesForUser(access.database, workspaceId)
+      )
+      const { keyring } = yield* verifiedKeyringAndAnchorEffect(access, nodes, fields)
+      return fields && !keyring ? null : relaySealedNamesReady(nodes, keyring)
+    })
+  )
+}
 const READABLE_NAMES_CURSOR =
   /^(?:channel|task|artifact):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 /** Ten records of a sealed title, objective and twenty checks each. */
@@ -973,7 +1048,7 @@ const RESEALED_NAMES_MAX_BYTES = 2 * 1024 * 1024
 
 /** A write's records by shape; whether each text is sealed for its record is the store's check. */
 function resealedNames(body: Uint8Array | null): readonly ResealedNames[] | null {
-  const records = body ? routingFields(new TextDecoder().decode(body))?.records : null
+  const records = body ? routingFields(UTF8_DECODER.decode(body))?.records : null
   if (!Array.isArray(records) || records.length === 0 || records.length > READABLE_NAMES_PAGE)
     return null
   return records.every(
@@ -1017,8 +1092,8 @@ export const handlePiDeviceRelayReadableNamesProgram = (
       if (stored.status !== 200 && stored.status !== 404)
         return yield* Effect.fail(new RelayServiceUnavailable())
       const fields =
-        stored.status === 404 ? null : routingFields(yield* settledStep(() => stored.text()))
-      const { sealedNames } = yield* workspaceApproversEffect(access, params.workspaceId, fields)
+        stored.status === 404 ? null : keyringFields(yield* settledStep(() => stored.text()))
+      const sealedNames = yield* workspaceSealedNamesEffect(access, params.workspaceId, fields)
       if (sealedNames !== true) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const principal = access.resolution.principal
       if (request.method !== 'POST') {
@@ -1119,17 +1194,20 @@ export const handlePiDeviceRelayKeyringProgram = (
         access.workspaceId,
         '/keyring'
       )
-      const storedText =
-        storedResponse.status === 200 ? yield* settledStep(() => storedResponse.text()) : null
-      const stored = storedText === null ? null : routingFields(storedText)
+      const stored =
+        storedResponse.status === 200
+          ? keyringFields(yield* settledStep(() => storedResponse.text()))
+          : null
       const database = yield* (yield* RequestDatabase).client
       const nodes = yield* Effect.promise(() =>
         listRuntimeNodesForUser(database, params.workspaceId)
       )
       const anchor = relayKeyringAnchor(nodes, stored)
-      const trusted = yield* Effect.promise(() =>
-        verifiedStoredRelayKeyring(stored, anchor, access.workspaceId)
-      )
+      const trusted = stored
+        ? yield* Effect.promise(() =>
+            verifiedStoredRelayKeyring(stored, anchor, access.workspaceId)
+          )
+        : null
       // A stored keyring that no longer verifies is never replaced unchecked: anything could follow
       // it, a lower revision included. The candidate must extend the stored one (revision, digest
       // link, revocations, manager chain), so this route never stores a rollback or a branch.
@@ -1152,7 +1230,7 @@ export const handlePiDeviceRelayKeyringProgram = (
         access.namespace,
         access.workspaceId,
         keyring,
-        storedText === null ? 0 : keyringRevision(storedText)
+        keyringRevisionOf(stored)
       )
       if (answer === 'conflict')
         return workspaceJsonResponse(
@@ -1198,10 +1276,8 @@ export const handlePiDeviceRelayKeyringReadProgram = (
     Effect.gen(function* () {
       const url = new URL(request.url)
       const recipient = url.searchParams.get('recipient')
-      if (
-        url.searchParams.get('approvers') === '1' &&
-        !(dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY)
-      )
+      const wantsApprovers = url.searchParams.get('approvers') === '1'
+      if (wantsApprovers && !(dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY))
         return yield* Effect.fail(new RelayNotConfigured())
       const access = yield* relayAccessRoute(
         request,
@@ -1222,15 +1298,14 @@ export const handlePiDeviceRelayKeyringReadProgram = (
       if (stored.status !== 200 && stored.status !== 404)
         return yield* Effect.fail(new RelayServiceUnavailable())
       const keyring =
-        stored.status === 404 ? null : routingFields(yield* settledStep(() => stored.text()))
+        stored.status === 404 ? null : keyringFields(yield* settledStep(() => stored.text()))
       if (stored.status === 200 && !keyring)
         return yield* Effect.fail(new RelayServiceUnavailable())
-      const approvers =
-        url.searchParams.get('approvers') === '1'
-          ? yield* workspaceApproversEffect(access, params.workspaceId, keyring).pipe(
-              Effect.catchDefect(() => Effect.succeed({ approvers: [], sealedNames: null }))
-            )
-          : {}
+      const approvers = wantsApprovers
+        ? yield* workspaceApproversEffect(access, params.workspaceId, keyring).pipe(
+            Effect.catchDefect(() => Effect.succeed({ approvers: [], sealedNames: null }))
+          )
+        : {}
       if (!keyring)
         return workspaceJsonResponse({ keyring: null, ...approvers }, access.resolution, request)
       // `?after=<revision>`: the kept revisions between that one and the newest, oldest first, so a
@@ -1252,12 +1327,16 @@ export const handlePiDeviceRelayKeyringReadProgram = (
             keyrings?: unknown
           } | null
         )?.keyrings
-        revisions = Array.isArray(keyrings)
-          ? keyrings.flatMap((text) => {
-              const fields = typeof text === 'string' ? routingFields(text) : null
-              return fields ? [fields] : []
-            })
-          : []
+        if (Array.isArray(keyrings)) {
+          revisions = []
+          for (const text of keyrings) {
+            if (typeof text !== 'string') continue
+            const fields = keyringFields(text)
+            if (fields) revisions.push(fields)
+          }
+        } else {
+          revisions = []
+        }
       }
       // `?recipient=<key id>`: that key's content key wraps, as `relay/content-keys/:id` serves them,
       // so a machine's minute round is one request. Left out when they cannot be read: the machine
@@ -1510,7 +1589,8 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
         )
       }
       if (created.status !== 201) return yield* Effect.fail(new RelayServiceUnavailable())
-      const approval = parsePiRelaySessionApproval(yield* settledStep(() => created.clone().json()))
+      const createdBody = yield* settledStep(() => created.json())
+      const approval = parsePiRelaySessionApproval(createdBody)
       if (approval)
         notifyAfterResponse([
           {
@@ -1520,12 +1600,7 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
             link: { workspaceId: params.workspaceId },
           },
         ])
-      return workspaceJsonResponse(
-        yield* settledStep(() => created.json()),
-        access.resolution,
-        request,
-        { status: 201 }
-      )
+      return workspaceJsonResponse(createdBody, access.resolution, request, { status: 201 })
     })
   )
 export function handlePiDeviceRelaySessionApprovals(
@@ -1577,7 +1652,7 @@ export const handlePiDeviceRelaySessionApprovalProgram = (
       const path = `/session-approvals?principal=${encodeURIComponent(principalId)}&request=${params.requestId}`
       if (request.method === 'PUT') {
         const body = yield* readBoundedRequestBytesEffect(request, 86)
-        const signature = body ? new TextDecoder().decode(body) : null
+        const signature = body ? UTF8_DECODER.decode(body) : null
         if (!isPiRelayDeviceDenialSignature(signature))
           return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
         const listed = yield* relayObjectResponseEffect(access.namespace, access.workspaceId, path)
@@ -1656,6 +1731,13 @@ export function handlePiDeviceRelaySessionApproval(
  * never carries its session, with the messages from before the others joined, into the group.
  * A group's other Agent (`askedAgentId`) keeps sessions of its own, apart from the lead's.
  */
+const CONVERSATION_REF_CACHE_LIMIT = 256
+const conversationRefs = new Map<string, string>()
+/**
+ * The reference is a pure function of these four strings, so the isolate keeps a bounded number
+ * of recent results: a repeated handover for the same conversation does not hash again. Length
+ * prefixes keep the key collision-free for any string values.
+ */
 export async function conversationSessionRef(
   workspaceId: string,
   channelId: string,
@@ -1664,11 +1746,21 @@ export async function conversationSessionRef(
 ) {
   const addresser = groupAddresserUserId ? `:group:${groupAddresserUserId}` : ''
   const asked = askedAgentId ? `:agent:${askedAgentId}` : ''
+  const key = `${workspaceId.length}:${workspaceId}${channelId.length}:${channelId}${addresser.length}:${addresser}${asked.length}:${asked}`
+  const known = conversationRefs.get(key)
+  if (known !== undefined) return known
   const digest = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(`adea-conversation:${workspaceId}:${channelId}${addresser}${asked}`)
+    UTF8_ENCODER.encode(`adea-conversation:${workspaceId}:${channelId}${addresser}${asked}`)
   )
-  return `conv_${Buffer.from(digest).toString('hex')}`
+  const ref = `conv_${Buffer.from(digest).toString('hex')}`
+  while (conversationRefs.size >= CONVERSATION_REF_CACHE_LIMIT) {
+    const oldest = conversationRefs.keys().next().value
+    if (oldest === undefined) break
+    conversationRefs.delete(oldest)
+  }
+  conversationRefs.set(key, ref)
+  return ref
 }
 
 /**
@@ -1689,14 +1781,15 @@ export const handlePiDeviceRelayLeadIntentProgram = (
 ): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
   Effect.scoped(
     Effect.gen(function* () {
+      const intentIdValid = UUID.test(params.intentId)
       const access = yield* relayAccessRoute(
         request,
         params.workspaceId,
         dependencies,
         'runtime.invoke',
-        groupMemberTurn(params)
+        groupMemberTurn(params, intentIdValid)
       )
-      if (!UUID.test(params.intentId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      if (!intentIdValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const database = yield* (yield* RequestDatabase).client
       const handover = yield* Effect.promise(() =>
         withCurrentLeadTurnProduct(
@@ -1771,9 +1864,12 @@ export function handlePiDeviceRelayLeadIntent(
  * group they are admitted to now (#388).
  */
 const groupMemberTurn =
-  (params: Readonly<{ workspaceId: string; intentId: string }>): RelayGroupMemberCheck =>
+  (
+    params: Readonly<{ workspaceId: string; intentId: string }>,
+    intentIdValid?: boolean
+  ): RelayGroupMemberCheck =>
   (database, userId) =>
-    UUID.test(params.intentId)
+    (intentIdValid ?? UUID.test(params.intentId))
       ? groupMemberLeadTurn(database, params.workspaceId, params.intentId, userId)
       : Promise.resolve(false)
 
@@ -1808,6 +1904,7 @@ const RELAY_LEAD_TURN_STEPS = [
   'child-cancel',
   'child-publication',
 ] as const
+const RELAY_LEAD_TURN_STEP_SET: ReadonlySet<string> = new Set(RELAY_LEAD_TURN_STEPS)
 /** The steps an open window repeats every few seconds while a turn runs. They start nothing. */
 const RELAY_LEAD_TURN_POLLS: ReadonlySet<string> = new Set(['status', 'children', 'progress'])
 const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
@@ -1838,16 +1935,18 @@ export const handleLeadTurnRelayProgram = (
 ): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
   Effect.scoped(
     Effect.gen(function* () {
+      const intentIdValid = UUID.test(params.intentId)
       const access = yield* relayAccessRoute(
         request,
         params.workspaceId,
         dependencies,
         'runtime.invoke',
-        groupMemberTurn(params)
+        groupMemberTurn(params, intentIdValid)
       )
-      const operation = RELAY_LEAD_TURN_STEPS.find((step) => step === params.step)
-      if (!operation || !UUID.test(params.intentId))
-        return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const operation = RELAY_LEAD_TURN_STEP_SET.has(params.step)
+        ? (params.step as (typeof RELAY_LEAD_TURN_STEPS)[number])
+        : undefined
+      if (!operation || !intentIdValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const text = yield* readBoundedTextEffect(request, PI_DEVICE_RELAY_MAX_ENVELOPE * 2).pipe(
         Effect.mapError(() => new WorkspaceRouteInvalidRequest())
       )
@@ -1859,21 +1958,22 @@ export const handleLeadTurnRelayProgram = (
         '/keyring'
       )
       const keyring =
-        stored.status === 200 ? routingFields(yield* settledStep(() => stored.text())) : null
+        stored.status === 200 ? keyringFields(yield* settledStep(() => stored.text())) : null
       const database = yield* (yield* RequestDatabase).client
       const nodes = yield* Effect.promise(() =>
         listRuntimeNodesForUser(database, params.workspaceId)
       )
       const now = yield* Effect.sync(() => dependencies.now?.() ?? Date.now())
+      const deviceIds = new Set<string>()
+      for (const node of nodes) {
+        if (node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
+          deviceIds.add(node.controlPlaneRuntimeNodeRefId)
+      }
       const attested = yield* attestedLeadAnswersEffect({
         answers: body.answers,
         keyring,
         primary: relayKeyringAnchor(nodes, keyring),
-        deviceIds: new Set(
-          nodes
-            .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
-            .map((node) => node.controlPlaneRuntimeNodeRefId!)
-        ),
+        deviceIds,
         workspaceId: access.workspaceId,
         now: new Date(now),
       })
