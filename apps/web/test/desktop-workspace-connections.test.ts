@@ -305,6 +305,37 @@ describe('desktop workspace connections bridge', () => {
     expect(stale.connections.version).toBe(1)
   })
 
+  test('a load after an install finished joins no read from before it', async () => {
+    const gate = deferred<void>()
+    let installed = false
+    const { runtime } = runtimeWith(async (command) => {
+      if (command.operation === 'dev.connections.get')
+        return connections(1, installed ? {} : { availableHarnesses: [] })
+      if (command.operation === 'dev.harness.installStatus')
+        return {
+          scope: SCOPE,
+          harnessId: 'pi',
+          state: 'ready',
+          installationId: REF_ID,
+          version: '1.2.3',
+          observedAt: new Date().toISOString(),
+        }
+      if (command.operation === 'dev.repo.credentialRefs') await gate.promise
+      return { items: [], observedAt: new Date().toISOString() }
+    })
+    const service = createDesktopWorkspaceConnectionsService(runtime)
+    const before = service.load()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    installed = true
+    expect((await service.installHarness!.status('pi')).state).toBe('ready')
+    const after = service.load()
+    gate.resolve()
+    expect((await before).connections.availableHarnesses).toEqual([])
+    expect((await after).connections.availableHarnesses.map((entry) => entry.harnessId)).toEqual([
+      'pi',
+    ])
+  })
+
   test('a rejected load is not cached and the next load tries again', async () => {
     let fail = true
     const { runtime, commands } = loadRuntime({

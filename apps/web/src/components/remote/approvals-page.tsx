@@ -55,6 +55,7 @@ export function ApprovalsPage() {
                       {(approval) => (
                         <ApprovalRow
                           approval={approval()}
+                          read={read()}
                           old={old()}
                           onDecided={() => void refetch()}
                         />

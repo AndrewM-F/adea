@@ -46,16 +46,14 @@ function fileIdentities(paths: readonly string[]): string | undefined {
   return parts.join('|')
 }
 
-type IdentityMemoEntry<T> =
-  | Readonly<{ identity: string; failed: false; value: T }>
-  | Readonly<{ identity: string; failed: true; error: unknown }>
+type IdentityMemoEntry<T> = Readonly<{ identity: string; value: T }>
 
 export type IdentityMemo<T> = Readonly<{ get(): T; invalidate(): void }>
 
 /**
  * Reuses a loaded value while the files behind `identity` are unchanged. A racing
- * write is never cached, a stable refusal stays refused, and an unobservable
- * identity bypasses the cache.
+ * write is never cached, and an unobservable identity bypasses the cache. Nor is a
+ * failure: a read can fail while its file is unchanged, and the next one may not.
  */
 export function createIdentityMemo<T>(
   options: Readonly<{ identity: () => string | undefined; load: () => T }>
@@ -63,26 +61,11 @@ export function createIdentityMemo<T>(
   let cached: IdentityMemoEntry<T> | undefined
   const get = (): T => {
     const identity = options.identity()
-    if (identity !== undefined && cached?.identity === identity) {
-      if (cached.failed) throw cached.error
-      return cached.value
-    }
-    let value: T | undefined
-    let failure: { error: unknown } | undefined
-    try {
-      value = options.load()
-    } catch (error) {
-      failure = { error }
-    }
-    if (identity !== undefined && options.identity() === identity) {
-      cached = failure
-        ? { identity, failed: true, error: failure.error }
-        : { identity, failed: false, value: value! }
-    } else {
-      cached = undefined
-    }
-    if (failure) throw failure.error
-    return value!
+    if (identity !== undefined && cached?.identity === identity) return cached.value
+    cached = undefined
+    const value = options.load()
+    if (identity !== undefined && options.identity() === identity) cached = { identity, value }
+    return value
   }
   return {
     get,

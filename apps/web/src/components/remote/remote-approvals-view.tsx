@@ -48,13 +48,17 @@ export const remoteApprovalKey = (approval: RemoteApproval) =>
  */
 export function ApprovalRow(props: {
   approval: RemoteApproval
+  /** The read that listed it: an unchanged request keeps its row, so only this tells reads apart. */
+  read?: RemoteApprovals
   old?: boolean
   onDecided: () => void
 }) {
   const [busy, setBusy] = createSignal<'approve' | 'deny'>()
-  // Decided stays decided until the list is read again, which leaves the request out.
-  const [decided, setDecided] = createSignal<RemoteApproval>()
-  const closed = () => busy() !== undefined || decided() === props.approval
+  // Decided stays decided until the list is read again, which leaves the request out. One that is
+  // still listed then can be answered again.
+  const listing = () => props.read ?? props.approval
+  const [decided, setDecided] = createSignal<RemoteApprovals | RemoteApproval>()
+  const closed = () => busy() !== undefined || decided() === listing()
   const [failure, setFailure] = createSignal<string>()
   createNoticeToast(failure, { key: `remote-approval-${remoteApprovalKey(props.approval)}` })
   const decide = async (decision: 'approve' | 'deny') => {
@@ -64,7 +68,7 @@ export function ApprovalRow(props: {
     setFailure(undefined)
     try {
       await decideRemoteApproval(approval, decision)
-      setDecided(() => approval)
+      setDecided(() => listing())
       setBusy(undefined)
       props.onDecided()
     } catch (error) {

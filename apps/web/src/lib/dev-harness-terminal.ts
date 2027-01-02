@@ -162,21 +162,35 @@ export async function launchDefaultHarnessTerminal(
   const key = factReadKey(target.scope, input.workspaceId)
   const remembered = rememberedLaunchFacts(target.scope, input.workspaceId)
   const known = remembered && remembered.installations.length > 0 ? remembered : undefined
+  const selection = input.selection ?? launchSelectionMemory().last
+  const choose = (from: LaunchFacts) =>
+    resolveTerminalLaunchChoice(from.installations, selection, input.harness)
+  const startable = (from: LaunchFacts) => {
+    const family = choose(from)?.installation.family
+    return family !== undefined && (input.harness === undefined || family === input.harness)
+  }
   let facts: LaunchFacts
   if (known) {
     void prepareFacts(prepared, key)
     facts = known
   } else {
-    const read = launchFactRead(prepared, key)
-    const awaited = await beforeAbort(read, signal)
+    const joined = launchReads.has(key)
+    let read = launchFactRead(prepared, key)
+    let awaited = await beforeAbort(read, signal)
+    // A read joined under way may be from before an install finished: one that finds nothing to
+    // start is read again before the launch is refused.
+    if (joined && awaited !== aborted && !startable(awaited)) {
+      if (launchReads.get(key) === read) launchReads.delete(key)
+      read = launchFactRead(prepared, key)
+      awaited = await beforeAbort(read, signal)
+    }
     if (awaited === aborted) {
       if (launchReads.get(key) === read) launchReads.delete(key)
       return TOO_LONG
     }
     facts = awaited
   }
-  const selection = input.selection ?? launchSelectionMemory().last
-  const choice = resolveTerminalLaunchChoice(facts.installations, selection, input.harness)
+  const choice = choose(facts)
   if (!choice && input.harness !== undefined)
     return {
       ok: false,
