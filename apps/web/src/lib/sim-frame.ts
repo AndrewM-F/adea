@@ -2,10 +2,8 @@ import {
   canonicalBridgeOrigin,
   createCharacterSaveClient,
   parseHostMessage,
-  parseHostSceneMessage,
   SIM_BRIDGE_CHANNEL,
   SIM_BRIDGE_VERSION,
-  SIM_THEMES,
   type SimFrameMessage,
   type SimFrameSceneMessage,
   type SimHostMessage,
@@ -13,16 +11,26 @@ import {
   type SimNavigateTarget,
   type SimTheme,
 } from '@adea-ai/spatial/sim-bridge'
+import { parseFrameSceneMessage } from './sim-frame-scene'
 
 /** `scene` takes validated workspace scene messages; an engine without it refuses them. */
 type Mount = { unmount(): void; scene?: { receive(message: SimHostSceneMessage): void } }
 type Launch = Extract<SimHostMessage, { type: 'host.launch' }>['payload']
 
 const REFUSED_SCENE_REASONS = new Set(['invalid', 'too_large', 'version_unsupported'] as const)
+const BRIDGE_ID = /^[A-Za-z0-9_-]{16,64}$/
+
+/** An own data property without walking the prototype or running a sender-controlled getter. */
+function ownDataValue(value: unknown, key: string): unknown {
+  if (typeof value !== 'object' || value === null) return undefined
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined
+}
 
 function sceneRevision(data: unknown): number | null {
-  const payload = (data as { payload?: { revision?: unknown } } | null)?.payload
-  const revision = payload && typeof payload === 'object' ? payload.revision : undefined
+  const payload = ownDataValue(data, 'payload')
+  if (payload === null || typeof payload !== 'object') return null
+  const revision = ownDataValue(payload, 'revision')
   return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
     ? revision
     : null
@@ -35,15 +43,15 @@ function sceneRevision(data: unknown): number | null {
  */
 export function applySimFrameTheme(doc: Document, theme: SimTheme): void {
   const root = doc.documentElement
-  root.classList.toggle('dark', theme === 'dark')
-  root.dataset.theme = theme
-  root.style.colorScheme = theme
+  const dark = theme === 'dark'
+  if (root.classList.contains?.('dark') !== dark) root.classList.toggle('dark', dark)
+  if (root.dataset.theme !== theme) root.dataset.theme = theme
+  if (root.style.colorScheme !== theme) root.style.colorScheme = theme
 }
 
 /** The look before the host says: the fragment's hint, else the system preference, else light. */
 function initialSimFrameTheme(win: Window, hint: string | null): SimTheme {
-  const named = SIM_THEMES.find((theme) => theme === hint)
-  if (named) return named
+  if (hint === 'light' || hint === 'dark') return hint
   try {
     return win.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
   } catch {
@@ -81,23 +89,32 @@ export function startSimFrame(options: {
   if (
     !parentOrigin ||
     !options.parentOrigins.includes(parentOrigin) ||
-    !/^[A-Za-z0-9_-]{16,64}$/.test(bridgeId) ||
+    !BRIDGE_ID.test(bridgeId) ||
     win.parent === win
   ) {
     return () => {}
   }
+  const sceneName = fragment.get('scene') === 'work' ? 'work' : 'home'
+  const themeHint = fragment.get('theme')
   // The fragment has no code or session, and is cleared once its context is captured.
   win.history.replaceState(null, '', win.location.pathname)
   // The first paint already matches the host; `host.theme` confirms it and follows every change.
-  applyTheme(initialSimFrameTheme(win, fragment.get('theme')))
+  applyTheme(initialSimFrameTheme(win, themeHint))
   let stopped = false
   let launched = false
   let handle: Mount | undefined
   const abort = new AbortController()
+  const context = { parentOrigin, parentWindow: win.parent, bridgeId }
   const post = (message: SimFrameMessage) => {
     if (!stopped)
       win.parent.postMessage(
-        { channel: SIM_BRIDGE_CHANNEL, version: SIM_BRIDGE_VERSION, bridgeId, ...message },
+        {
+          channel: SIM_BRIDGE_CHANNEL,
+          version: SIM_BRIDGE_VERSION,
+          bridgeId,
+          type: message.type,
+          payload: message.payload,
+        },
         parentOrigin
       )
   }
@@ -112,56 +129,30 @@ export function startSimFrame(options: {
     win.removeEventListener('message', message)
     win.removeEventListener('pagehide', stop)
   }
+  const refuseScene = (data: unknown, code: 'invalid' | 'too_large' | 'version_unsupported') => {
+    const revision = sceneRevision(data)
+    if (revision !== null) post({ type: 'frame.scene.nack', payload: { revision, code } })
+  }
   // Workspace scene messages (docs/specs/sim-bridge-scene.md) reach the engine only while it runs,
   // only after the scene validator, and a refusal that names a revision is answered once.
   const scene = (event: MessageEvent) => {
     if (stopped || !handle) return
-    const context = { parentOrigin, parentWindow: win.parent, bridgeId }
-    const parsed = parseHostSceneMessage(event, context)
-    const refuse = (code: 'invalid' | 'too_large' | 'version_unsupported') => {
-      const revision = sceneRevision(event.data)
-      if (revision !== null) post({ type: 'frame.scene.nack', payload: { revision, code } })
-    }
+    const parsed = parseFrameSceneMessage(event, context)
     if (!parsed.ok) {
-      const ours =
-        event.origin === parentOrigin &&
-        event.source === win.parent &&
-        (event.data as { bridgeId?: unknown }).bridgeId === bridgeId
-      if (ours && REFUSED_SCENE_REASONS.has(parsed.reason as 'invalid'))
-        refuse(parsed.reason as 'invalid')
+      if (
+        ownDataValue(event.data, 'bridgeId') === bridgeId &&
+        REFUSED_SCENE_REASONS.has(parsed.reason as 'invalid')
+      )
+        refuseScene(event.data, parsed.reason as 'invalid')
       return
     }
     if (!handle.scene) {
-      refuse('version_unsupported')
+      refuseScene(event.data, 'version_unsupported')
       return
     }
     handle.scene.receive(parsed.message)
   }
-  const message = async (event: MessageEvent) => {
-    const type = (event.data as { type?: unknown } | null)?.type
-    if (typeof type === 'string' && type.startsWith('host.scene.')) {
-      scene(event)
-      return
-    }
-    const parsed = parseHostMessage(event, { parentOrigin, parentWindow: win.parent, bridgeId })
-    if (!parsed.ok) return
-    saves.receive(parsed.message)
-    if (parsed.message.type === 'host.dispose') {
-      stop()
-      return
-    }
-    if (parsed.message.type === 'host.theme') {
-      applyTheme(parsed.message.payload.theme)
-      return
-    }
-    if (parsed.message.type !== 'host.launch') return
-    if (launched || stopped) return
-    launched = true
-    const launch = parsed.message.payload
-    if (Date.parse(launch.expiresAt) <= Date.now()) {
-      post({ type: 'frame.error', payload: { code: 'launch_rejected' } })
-      return
-    }
+  const exchangeAndMount = async (launch: Launch): Promise<void> => {
     try {
       const accepted = await options.exchange(
         { schemaVersion: 1, code: launch.code, bridgeId },
@@ -174,7 +165,7 @@ export function startSimFrame(options: {
       }
       const mounted = await options.mount(
         launch,
-        fragment.get('scene') === 'work' ? 'work' : 'home',
+        sceneName,
         () => post({ type: 'frame.close', payload: {} }),
         {
           saveCharacter: (character, request) =>
@@ -196,6 +187,38 @@ export function startSimFrame(options: {
     } catch {
       post({ type: 'frame.error', payload: { code: 'engine_failed' } })
     }
+  }
+  const message = (event: MessageEvent): Promise<void> | void => {
+    const parent = win.parent
+    // Both parsers check the exact origin and parent window before reading the envelope; doing
+    // it once here keeps foreign and malformed traffic off the decoding and allocation paths.
+    if (event.origin !== parentOrigin || event.source == null || event.source !== parent) return
+    context.parentWindow = parent
+    const type = ownDataValue(event.data, 'type')
+    if (typeof type === 'string' && type.startsWith('host.scene.')) {
+      scene(event)
+      return
+    }
+    const parsed = parseHostMessage(event, context)
+    if (!parsed.ok) return
+    saves.receive(parsed.message)
+    if (parsed.message.type === 'host.dispose') {
+      stop()
+      return
+    }
+    if (parsed.message.type === 'host.theme') {
+      applyTheme(parsed.message.payload.theme)
+      return
+    }
+    if (parsed.message.type !== 'host.launch') return
+    if (launched || stopped) return
+    launched = true
+    const launch = parsed.message.payload
+    if (Date.parse(launch.expiresAt) <= Date.now()) {
+      post({ type: 'frame.error', payload: { code: 'launch_rejected' } })
+      return
+    }
+    return exchangeAndMount(launch)
   }
   win.addEventListener('message', message)
   win.addEventListener('pagehide', stop)
