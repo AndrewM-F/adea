@@ -25,6 +25,7 @@ import type { DevError, DevStreamFrame, DevStreamGrant } from '@adea-ai/types/de
 import {
   assertDevStreamRelayEnvelope,
   decodeDevStreamRelayBase64,
+  DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX,
   type DevStreamVideoRelayChunk,
 } from '@adea-ai/types/dev-runtime-video'
 import type { DevStreamTransport, DevStreamTransportSocket } from '@adea-ai/dev-view/platform'
@@ -48,6 +49,300 @@ const RELAY_COMMANDS = {
   frame: 'desktop_file_stream_frame',
   close: 'desktop_file_stream_close',
 } as const
+
+// JSON envelope sizes without allocating the serialized frame. The constants are
+// the fixed braces, commas, keys and literal values of each canonical frame;
+// dynamic string values go through jsonStringLength/jsonStringBytes and numbers
+// through jsonNumberLength. Anything non-canonical falls back to the strict
+// assertDevStreamRelayEnvelope check.
+const RELAY_ENVELOPE_FIXED_BYTES = 22
+const INPUT_FRAME_FIXED_BYTES = 53
+const DATA_FRAME_FIXED_BYTES = 36
+const ACK_FRAME_FIXED_BYTES = 57
+const OPENED_FRAME_FIXED_BYTES = 59
+const CLOSE_FRAME_FIXED_BYTES = 24
+const CLOSE_REASON_FRAME_FIXED_BYTES = 34
+const HEARTBEAT_FRAME_FIXED_BYTES = 53
+const RESYNC_FRAME_FIXED_BYTES = 49
+const VIDEO_CHUNK_FRAME_FIXED_BYTES = 181
+const DATA_KEYS = ['type', 'sequence', 'bytes'] as const
+const INPUT_KEYS = ['type', 'sequence', 'generation', 'bytes'] as const
+const ACK_KEYS = ['type', 'throughSequence', 'availableCreditBytes'] as const
+const OPENED_KEYS = ['type', 'protocol', 'generation', 'nextSequence'] as const
+const CLOSE_KEYS = ['type', 'code', 'reason'] as const
+const HEARTBEAT_KEYS = ['type', 'observedAt', 'throughSequence'] as const
+const RESYNC_KEYS = ['type', 'reason', 'checkpointSequence'] as const
+const VIDEO_CHUNK_KEYS = [
+  'type',
+  'generation',
+  'sequence',
+  'timestampMs',
+  'viewportSequence',
+  'keyframe',
+  'width',
+  'height',
+  'chunkIndex',
+  'chunkCount',
+  'byteOffset',
+  'totalBytes',
+  'bytes',
+] as const
+
+/** Length of JSON.stringify(text), without building the serialized string. */
+function jsonStringLength(text: string): number {
+  let length = 2
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (
+      code === 0x22 ||
+      code === 0x5c ||
+      code === 0x08 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0c ||
+      code === 0x0d
+    ) {
+      length += 2
+    } else if (code < 0x20) {
+      length += 6
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (index + 1 < text.length) {
+        const next = text.charCodeAt(index + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          length += 2
+          index += 1
+        } else length += 6
+      } else length += 6
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      length += 6
+    } else length += 1
+  }
+  return length
+}
+
+/** UTF-8 byte length of JSON.stringify(text), without building the serialized string. */
+function jsonStringBytes(text: string): number {
+  let bytes = 2
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (
+      code === 0x22 ||
+      code === 0x5c ||
+      code === 0x08 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0c ||
+      code === 0x0d
+    ) {
+      bytes += 2
+    } else if (code < 0x20) {
+      bytes += 6
+    } else if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (index + 1 < text.length) {
+        const next = text.charCodeAt(index + 1)
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4
+          index += 1
+        } else bytes += 6
+      } else bytes += 6
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6
+    } else {
+      bytes += 3
+    }
+  }
+  return bytes
+}
+
+function jsonNumberLength(value: number): number {
+  return Number.isFinite(value) ? String(value).length : 4
+}
+
+function allowedKeyCount(record: object, allowed: readonly string[]): number {
+  let count = 0
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue
+    if (!allowed.includes(key)) return -1
+    count += 1
+  }
+  return count
+}
+
+function isPlainRelayFrameObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) return false
+  return !('toJSON' in value)
+}
+
+/** Exact envelope size for canonical inbound frames, or undefined to use the strict fallback. */
+function fastRelayEnvelopeBytes(streamId: unknown, frame: unknown): number | undefined {
+  if (typeof streamId !== 'string' || !isPlainRelayFrameObject(frame)) return undefined
+  const record = frame
+  const envelope = RELAY_ENVELOPE_FIXED_BYTES + jsonStringBytes(streamId)
+  switch (record.type) {
+    case 'data': {
+      if (allowedKeyCount(record, DATA_KEYS) !== 3) return undefined
+      const sequence = record.sequence
+      const bytes = record.bytes
+      if (typeof sequence !== 'string' || typeof bytes !== 'string') return undefined
+      return envelope + DATA_FRAME_FIXED_BYTES + jsonStringBytes(sequence) + bytes.length + 2
+    }
+    case 'input': {
+      if (allowedKeyCount(record, INPUT_KEYS) !== 4) return undefined
+      const sequence = record.sequence
+      const generation = record.generation
+      const bytes = record.bytes
+      if (
+        typeof sequence !== 'string' ||
+        typeof generation !== 'number' ||
+        typeof bytes !== 'string'
+      )
+        return undefined
+      return (
+        envelope +
+        INPUT_FRAME_FIXED_BYTES +
+        jsonStringBytes(sequence) +
+        jsonNumberLength(generation) +
+        bytes.length
+      )
+    }
+    case 'ack': {
+      if (allowedKeyCount(record, ACK_KEYS) !== 3) return undefined
+      const throughSequence = record.throughSequence
+      const availableCreditBytes = record.availableCreditBytes
+      if (typeof throughSequence !== 'string' || typeof availableCreditBytes !== 'number')
+        return undefined
+      return (
+        envelope +
+        ACK_FRAME_FIXED_BYTES +
+        jsonStringBytes(throughSequence) +
+        jsonNumberLength(availableCreditBytes)
+      )
+    }
+    case 'opened': {
+      if (allowedKeyCount(record, OPENED_KEYS) !== 4) return undefined
+      const protocol = record.protocol
+      const generation = record.generation
+      const nextSequence = record.nextSequence
+      if (
+        typeof protocol !== 'string' ||
+        typeof generation !== 'number' ||
+        typeof nextSequence !== 'string'
+      )
+        return undefined
+      return (
+        envelope +
+        OPENED_FRAME_FIXED_BYTES +
+        jsonStringBytes(protocol) +
+        jsonNumberLength(generation) +
+        jsonStringBytes(nextSequence)
+      )
+    }
+    case 'close': {
+      const keyCount = allowedKeyCount(record, CLOSE_KEYS)
+      if (keyCount !== 2 && keyCount !== 3) return undefined
+      const code = record.code
+      if (typeof code !== 'string') return undefined
+      if (keyCount === 2) {
+        return envelope + CLOSE_FRAME_FIXED_BYTES + jsonStringBytes(code)
+      }
+      const reason = record.reason
+      if (reason === undefined) {
+        return envelope + CLOSE_FRAME_FIXED_BYTES + jsonStringBytes(code)
+      }
+      if (typeof reason !== 'string') return undefined
+      return (
+        envelope + CLOSE_REASON_FRAME_FIXED_BYTES + jsonStringBytes(code) + jsonStringBytes(reason)
+      )
+    }
+    case 'heartbeat': {
+      if (allowedKeyCount(record, HEARTBEAT_KEYS) !== 3) return undefined
+      const observedAt = record.observedAt
+      const throughSequence = record.throughSequence
+      if (typeof observedAt !== 'string' || typeof throughSequence !== 'string') return undefined
+      return (
+        envelope +
+        HEARTBEAT_FRAME_FIXED_BYTES +
+        jsonStringBytes(observedAt) +
+        jsonStringBytes(throughSequence)
+      )
+    }
+    case 'resync': {
+      if (allowedKeyCount(record, RESYNC_KEYS) !== 3) return undefined
+      const reason = record.reason
+      const checkpointSequence = record.checkpointSequence
+      if (typeof reason !== 'string' || typeof checkpointSequence !== 'string') return undefined
+      return (
+        envelope +
+        RESYNC_FRAME_FIXED_BYTES +
+        jsonStringBytes(reason) +
+        jsonStringBytes(checkpointSequence)
+      )
+    }
+    case 'video_chunk': {
+      if (allowedKeyCount(record, VIDEO_CHUNK_KEYS) !== VIDEO_CHUNK_KEYS.length) return undefined
+      const generation = record.generation
+      const sequence = record.sequence
+      const timestampMs = record.timestampMs
+      const viewportSequence = record.viewportSequence
+      const keyframe = record.keyframe
+      const width = record.width
+      const height = record.height
+      const chunkIndex = record.chunkIndex
+      const chunkCount = record.chunkCount
+      const byteOffset = record.byteOffset
+      const totalBytes = record.totalBytes
+      const bytes = record.bytes
+      if (
+        typeof generation !== 'number' ||
+        typeof sequence !== 'string' ||
+        typeof timestampMs !== 'number' ||
+        typeof viewportSequence !== 'number' ||
+        typeof keyframe !== 'boolean' ||
+        typeof width !== 'number' ||
+        typeof height !== 'number' ||
+        typeof chunkIndex !== 'number' ||
+        typeof chunkCount !== 'number' ||
+        typeof byteOffset !== 'number' ||
+        typeof totalBytes !== 'number' ||
+        typeof bytes !== 'string'
+      )
+        return undefined
+      return (
+        envelope +
+        VIDEO_CHUNK_FRAME_FIXED_BYTES +
+        jsonNumberLength(generation) +
+        jsonStringBytes(sequence) +
+        jsonNumberLength(timestampMs) +
+        jsonNumberLength(viewportSequence) +
+        (keyframe ? 4 : 5) +
+        jsonNumberLength(width) +
+        jsonNumberLength(height) +
+        jsonNumberLength(chunkIndex) +
+        jsonNumberLength(chunkCount) +
+        jsonNumberLength(byteOffset) +
+        jsonNumberLength(totalBytes) +
+        bytes.length
+      )
+    }
+    default:
+      return undefined
+  }
+}
+
+function assertRelayEnvelope(streamId: unknown, frame: unknown): void {
+  const bytes = fastRelayEnvelopeBytes(streamId, frame)
+  if (bytes === undefined) {
+    assertDevStreamRelayEnvelope({ streamId, frame })
+    return
+  }
+  if (bytes > DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX) throw new Error('relay envelope exceeds 128 KiB')
+}
 
 /** One relay-leg frame: the JSON-safe mirror of a `DevStreamFrame` (`bytes`
  *  is base64). Must stay shape-compatible with the shell's relay codec. */
@@ -119,20 +414,27 @@ export function fromRelayFrame(payload: RelayFrame, maxFrameBytes = 64 * 1024): 
   }
 }
 
+type Base64Bytes = { toBase64?: () => string }
+const nativeToBase64 =
+  typeof (Uint8Array.prototype as unknown as Base64Bytes).toBase64 === 'function'
+
 function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let index = 0; index < bytes.length; index += 1)
-    binary += String.fromCharCode(bytes[index] as number)
-  return btoa(binary)
+  if (nativeToBase64) return (bytes as unknown as Required<Base64Bytes>).toBase64()
+  // A multiple of 3 below 32 KiB so every slice but the last encodes without padding.
+  const step = 32_766
+  const parts: string[] = []
+  for (let offset = 0; offset < bytes.length; offset += step) {
+    const end = Math.min(offset + step, bytes.length)
+    const chunk = bytes.subarray(offset, end)
+    parts.push(btoa(String.fromCharCode.apply(null, chunk as unknown as number[])))
+  }
+  return parts.join('')
 }
 
 function randomNonce(): string {
   const bytes = new Uint8Array(16)
   crypto.getRandomValues(bytes)
-  let binary = ''
-  for (let index = 0; index < bytes.length; index += 1)
-    binary += String.fromCharCode(bytes[index] as number)
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 type InputFrame = Extract<DevStreamFrame, { type: 'input' }>
@@ -143,11 +445,14 @@ type InputFrame = Extract<DevStreamFrame, { type: 'input' }>
  * tells a pane's own replies from a person's typing by the frame.
  */
 export function isTypedText(frame: DevStreamFrame): frame is InputFrame {
-  return (
-    frame.type === 'input' &&
-    frame.bytes.byteLength > 0 &&
-    frame.bytes.every((byte) => byte >= 0x20 && byte !== 0x7f)
-  )
+  if (frame.type !== 'input') return false
+  const bytes = frame.bytes
+  if (bytes.byteLength === 0) return false
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index]!
+    if (!(byte >= 0x20 && byte !== 0x7f)) return false
+  }
+  return true
 }
 
 /** One frame carrying the bytes of a contiguous batch, at the first frame's offset. */
@@ -156,14 +461,42 @@ export function joinTypedText<Frame extends DevStreamFrame>(
 ): Frame {
   const first = batch[0]!.frame
   if (batch.length === 1 || first.type !== 'input') return first
-  const parts = batch.map(({ frame }) => (frame as Frame & InputFrame).bytes)
-  const bytes = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0))
+  const parts = Array.from({ length: batch.length }) as Uint8Array[]
+  let total = 0
+  for (let index = 0; index < batch.length; index += 1) {
+    const part = (batch[index]!.frame as Frame & InputFrame).bytes
+    parts[index] = part
+    total += part.byteLength
+  }
+  const bytes = new Uint8Array(total)
   let offset = 0
-  for (const part of parts) {
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!
     bytes.set(part, offset)
     offset += part.byteLength
   }
   return { ...first, bytes }
+}
+
+function inputHeaderJsonLength(frame: InputFrame): number | undefined {
+  if (allowedKeyCount(frame, INPUT_KEYS) !== 4) return undefined
+  const sequence = frame.sequence
+  const generation = frame.generation
+  if (typeof sequence !== 'string' || typeof generation !== 'number') return undefined
+  return INPUT_FRAME_FIXED_BYTES + jsonStringLength(sequence) + jsonNumberLength(generation)
+}
+
+function ackFrameJsonLength(frame: Extract<DevStreamFrame, { type: 'ack' }>): number | undefined {
+  if (allowedKeyCount(frame, ACK_KEYS) !== 3) return undefined
+  const throughSequence = frame.throughSequence
+  const availableCreditBytes = frame.availableCreditBytes
+  if (typeof throughSequence !== 'string' || typeof availableCreditBytes !== 'number')
+    return undefined
+  return (
+    ACK_FRAME_FIXED_BYTES +
+    jsonStringLength(throughSequence) +
+    jsonNumberLength(availableCreditBytes)
+  )
 }
 
 type RelayListener = (message: unknown) => void
@@ -283,14 +616,17 @@ export function createDesktopStreamTransport(options: {
           })
         : undefined
     type PendingFrame = { frame: DevStreamFrame; bytes: number }
-    const queued: PendingFrame[] = []
+    let queued: PendingFrame[] = []
     let bufferedBytes = 0
     let terminalInputBytes = 0
     let retainedFrames = 0
     const terminalInputQueueMaxBytes = 1024 * 1024
 
     function discardQueued(): void {
-      for (const pending of queued.splice(0)) release(pending)
+      const count = queued.length
+      if (count === 0) return
+      for (let index = 0; index < count; index += 1) release(queued[index]!)
+      queued.length = 0
     }
 
     function release(pending: PendingFrame): void {
@@ -312,30 +648,38 @@ export function createDesktopStreamTransport(options: {
       },
       send(frame: DevStreamFrame) {
         if (settled) return
-        if (frame.type !== 'ack' && frame.type !== 'input') return
-        if (frame.type === 'input') {
-          if (frame.bytes.byteLength > grant.maxFrameBytes) {
+        const frameType = frame.type
+        if (frameType !== 'ack' && frameType !== 'input') return
+        let inputBytes: Uint8Array | undefined
+        if (frameType === 'input') {
+          inputBytes = frame.bytes
+          const inputLength = inputBytes.byteLength
+          if (inputLength > grant.maxFrameBytes) {
             fail(relayError('invalid_state', 'stream input exceeds the grant frame limit').error)
             return
           }
           if (
             grant.protocol === 'terminal-bytes-v1' &&
-            terminalInputBytes + frame.bytes.byteLength > terminalInputQueueMaxBytes
+            terminalInputBytes + inputLength > terminalInputQueueMaxBytes
           ) {
             fail(relayError('backpressure', 'terminal relay input queue is full').error)
             return
           }
         }
-        // Retain a snapshot; callers may reuse a mutable byte array after send.
-        const retained =
-          frame.type === 'input' ? { ...frame, bytes: frame.bytes.slice() } : { ...frame }
         // Account for the JSON-safe byte encoding and the frame header. This is
         // the local relay backlog, not the kernel socket or host input queue.
-        const bytes =
-          frame.type === 'input'
-            ? 4 * Math.ceil(frame.bytes.byteLength / 3) +
-              JSON.stringify({ ...frame, bytes: '' }).length
-            : JSON.stringify(frame).length
+        let bytes: number
+        if (frameType === 'input') {
+          const payloadBytes = 4 * Math.ceil(inputBytes!.byteLength / 3)
+          const headerBytes = inputHeaderJsonLength(frame as InputFrame)
+          bytes =
+            headerBytes !== undefined
+              ? payloadBytes + headerBytes
+              : payloadBytes + JSON.stringify({ ...frame, bytes: '' }).length
+        } else {
+          const headerBytes = ackFrameJsonLength(frame as Extract<DevStreamFrame, { type: 'ack' }>)
+          bytes = headerBytes !== undefined ? headerBytes : JSON.stringify(frame).length
+        }
         if (
           grant.protocol === 'terminal-bytes-v1' &&
           (bufferedBytes + bytes > terminalInputQueueMaxBytes || retainedFrames >= 4096)
@@ -343,10 +687,13 @@ export function createDesktopStreamTransport(options: {
           fail(relayError('backpressure', 'terminal relay frame queue is full').error)
           return
         }
+        // Retain a snapshot; callers may reuse a mutable byte array after send.
+        const retained =
+          frameType === 'input' ? { ...frame, bytes: inputBytes!.slice() } : { ...frame }
         const pending = { frame: retained, bytes }
         retainedFrames += 1
         bufferedBytes += bytes
-        if (frame.type === 'input') terminalInputBytes += frame.bytes.byteLength
+        if (frameType === 'input') terminalInputBytes += inputBytes!.byteLength
         if (!bound) {
           queued.push(pending)
           return
@@ -390,21 +737,54 @@ export function createDesktopStreamTransport(options: {
 
     async function deliver(frame: DevStreamFrame): Promise<void> {
       if (settled || (frame.type !== 'ack' && frame.type !== 'input')) return
-      const framePayload: Record<string, unknown> =
-        frame.type === 'ack'
-          ? {
-              type: 'ack',
-              throughSequence: frame.throughSequence,
-              availableCreditBytes: frame.availableCreditBytes,
-            }
-          : {
-              type: 'input',
-              sequence: frame.sequence,
-              generation: frame.generation,
-              bytes: toBase64(frame.bytes),
-            }
+      let framePayload: Record<string, unknown>
+      let envelopeBytes: number | undefined
+      if (frame.type === 'ack') {
+        framePayload = {
+          type: 'ack',
+          throughSequence: frame.throughSequence,
+          availableCreditBytes: frame.availableCreditBytes,
+        }
+        if (
+          typeof grant.grantId === 'string' &&
+          typeof frame.throughSequence === 'string' &&
+          typeof frame.availableCreditBytes === 'number'
+        ) {
+          envelopeBytes =
+            RELAY_ENVELOPE_FIXED_BYTES +
+            jsonStringBytes(grant.grantId) +
+            ACK_FRAME_FIXED_BYTES +
+            jsonStringBytes(frame.throughSequence) +
+            jsonNumberLength(frame.availableCreditBytes)
+        }
+      } else {
+        const encoded = toBase64(frame.bytes)
+        framePayload = {
+          type: 'input',
+          sequence: frame.sequence,
+          generation: frame.generation,
+          bytes: encoded,
+        }
+        if (
+          typeof grant.grantId === 'string' &&
+          typeof frame.sequence === 'string' &&
+          typeof frame.generation === 'number'
+        ) {
+          envelopeBytes =
+            RELAY_ENVELOPE_FIXED_BYTES +
+            jsonStringBytes(grant.grantId) +
+            INPUT_FRAME_FIXED_BYTES +
+            jsonStringBytes(frame.sequence) +
+            jsonNumberLength(frame.generation) +
+            encoded.length
+        }
+      }
       try {
-        assertDevStreamRelayEnvelope({ streamId: grant.grantId, frame: framePayload })
+        if (envelopeBytes === undefined) {
+          assertDevStreamRelayEnvelope({ streamId: grant.grantId, frame: framePayload })
+        } else if (envelopeBytes > DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX) {
+          throw new Error('relay envelope exceeds 128 KiB')
+        }
         const result = (await bridge.invoke(RELAY_COMMANDS.frame, {
           channelId: bindIdentity?.channelId,
           clientCredentialId: bindIdentity?.clientCredentialId,
@@ -434,15 +814,37 @@ export function createDesktopStreamTransport(options: {
     // flight leaves together in the next one: a round trip per character
     // otherwise lags further behind the typist with every key.
     const outgoing: PendingFrame[] = []
+    let outgoingHead = 0
     let delivering = false
     function enqueue(pending: PendingFrame): void {
       outgoing.push(pending)
       if (!delivering) void deliverOutgoing()
     }
 
+    function compactOutgoing(): void {
+      if (outgoingHead === outgoing.length) {
+        outgoing.length = 0
+        outgoingHead = 0
+      } else if (outgoingHead >= 1024 && outgoingHead * 2 >= outgoing.length) {
+        outgoing.copyWithin(0, outgoingHead)
+        outgoing.length -= outgoingHead
+        outgoingHead = 0
+      }
+    }
+
+    function releaseRemainingOutgoing(): void {
+      for (let index = outgoingHead; index < outgoing.length; index += 1) release(outgoing[index]!)
+      outgoing.length = 0
+      outgoingHead = 0
+    }
+
     async function deliverOutgoing(): Promise<void> {
       delivering = true
-      while (outgoing.length > 0) {
+      while (outgoingHead < outgoing.length) {
+        if (settled) {
+          releaseRemainingOutgoing()
+          break
+        }
         const batch = takeBatch()
         try {
           await deliver(joinTypedText(batch))
@@ -456,24 +858,41 @@ export function createDesktopStreamTransport(options: {
 
     /** The oldest frame, with the typed text that directly follows it when it is typed text too. */
     function takeBatch(): PendingFrame[] {
-      const batch = outgoing.splice(0, 1)
-      if (grant.protocol !== 'terminal-bytes-v1') return batch
-      let last = batch[0]!.frame
-      let size = last.type === 'input' ? last.bytes.byteLength : 0
-      while (isTypedText(last)) {
-        const next = outgoing[0]?.frame
-        if (
-          !next ||
-          !isTypedText(next) ||
-          next.generation !== last.generation ||
-          BigInt(next.sequence) !== BigInt(last.sequence) + BigInt(last.bytes.byteLength) ||
-          size + next.bytes.byteLength > grant.maxFrameBytes
-        )
-          break
-        size += next.bytes.byteLength
-        last = next
-        batch.push(outgoing.shift()!)
+      const firstPending = outgoing[outgoingHead]!
+      outgoingHead += 1
+      if (grant.protocol !== 'terminal-bytes-v1') {
+        compactOutgoing()
+        return [firstPending]
       }
+      const first = firstPending.frame
+      if (!isTypedText(first)) {
+        compactOutgoing()
+        return [firstPending]
+      }
+      const firstInput = first
+      const generation = firstInput.generation
+      let size = firstInput.bytes.byteLength
+      let expectedSequence: bigint | undefined
+      const batch: PendingFrame[] = [firstPending]
+      while (outgoingHead < outgoing.length) {
+        const nextPending = outgoing[outgoingHead]!
+        const next = nextPending.frame
+        if (!isTypedText(next)) break
+        if (next.generation !== generation) break
+        const nextInput = next
+        if (expectedSequence === undefined) {
+          expectedSequence = BigInt(firstInput.sequence) + BigInt(firstInput.bytes.byteLength)
+        }
+        const nextSequence = BigInt(nextInput.sequence)
+        if (nextSequence !== expectedSequence) break
+        const nextBytes = nextInput.bytes.byteLength
+        if (size + nextBytes > grant.maxFrameBytes) break
+        size += nextBytes
+        expectedSequence = nextSequence + BigInt(nextBytes)
+        outgoingHead += 1
+        batch.push(nextPending)
+      }
+      compactOutgoing()
       return batch
     }
 
@@ -485,7 +904,7 @@ export function createDesktopStreamTransport(options: {
       )?.payload
       if (!event || event.streamId !== grant.grantId || !event.frame) return
       try {
-        assertDevStreamRelayEnvelope({ streamId: event.streamId, frame: event.frame })
+        assertRelayEnvelope(event.streamId, event.frame)
         if (event.frame.type === 'video_chunk') {
           if (!videoReassembler) throw new Error('video chunks arrived on a non-browser stream')
           const frame = videoReassembler.push(event.frame)
@@ -572,7 +991,9 @@ export function createDesktopStreamTransport(options: {
           return
         }
         bound = true
-        for (const pending of queued.splice(0)) enqueue(pending)
+        const pendingQueue = queued
+        queued = []
+        for (let index = 0; index < pendingQueue.length; index += 1) enqueue(pendingQueue[index]!)
       } catch (error) {
         fail(
           relayError(
