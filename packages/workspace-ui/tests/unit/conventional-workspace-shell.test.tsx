@@ -692,6 +692,48 @@ test('a new conversation in the computer’s own workspace is a session of its P
   expect(writes).toEqual([])
 })
 
+const idea = () =>
+  [...document.querySelectorAll<HTMLElement>('button')].find(
+    (button) => button.textContent === 'Help me plan my week.'
+  )
+
+test('an idea picked at the end of the setup waits in the new session’s message', async () => {
+  localStorage.setItem(
+    'adea.agent-onboarding.v1',
+    JSON.stringify({ version: 1, status: 'in_progress', stage: 'conversation' })
+  )
+  const { roam } = fakeRoam(
+    {
+      'sessions.models': () => ({ complete: true, providers: [] }),
+      'setup.finish': () => null,
+    },
+    ({ op, handlers }) => {
+      if (op === 'setup.status')
+        handlers.onEvent({
+          workspace: 'space',
+          ready: true,
+          providers: [{ provider: 'openai', name: 'OpenAI' }],
+          model: { provider: 'openai', model: 'gpt-5.5', thinking: 'medium', offered: true },
+          modelEditable: true,
+          session: null,
+          tour: { step: 'session', finished: false },
+        })
+    }
+  )
+  const own = {
+    asked: [] as (string | undefined)[],
+    here: () => roam,
+    roamHost: async () => ({ on: true, state: 'ready' }),
+  }
+  mountShell({ own })
+  await until(() => idea() !== undefined, 'the setup')
+  expect(openChat()).toBeUndefined()
+  idea()!.click()
+  await until(() => newSession() !== null, 'the new session')
+  expect(newSession()!.querySelector('textarea')?.value).toBe('Help me plan my week.')
+  expect(draft('new-conversation')).toBe('')
+})
+
 test('a computer that runs no Pi Roam still starts a conversation', async () => {
   const own = ownWorkspace(false)
   mountShell({ own })

@@ -1,9 +1,23 @@
 import { RoamError } from '@adea-ai/types/roam/core'
-import type { RoamVaultProblem } from '@adea-ai/types/roam/providers'
+import type { RoamProvider, RoamVaultProblem } from '@adea-ai/types/roam/providers'
+import type { StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 
 import { roamErrorText } from './setup-state'
 
 export const VAULT_PROBLEM = 'Saved keys can’t be read'
+
+/** How a provider is doing, as its status chip says it. */
+export function providerState(provider: RoamProvider): { tone: StatusTone; label: string } {
+  if (provider.unreadable) return { tone: 'warning', label: 'Can’t be read' }
+  if (provider.signInAgain && provider.method === 'oauth')
+    return { tone: 'warning', label: 'Sign in again' }
+  if (provider.signInAgain || !provider.set) return { tone: 'warning', label: 'Needs a key' }
+  return { tone: 'success', label: provider.method === 'oauth' ? 'Signed in' : 'Connected' }
+}
+
+/** Whether agents can answer with one of these now. */
+export const hasUsableKey = (providers: readonly RoamProvider[]) =>
+  providers.some((each) => each.set && !each.signInAgain && !each.unreadable)
 
 /** What to put back, and where. Starting over isn't offered: it would lose every saved key. */
 export function vaultProblemText({ problem, file }: RoamVaultProblem): string {

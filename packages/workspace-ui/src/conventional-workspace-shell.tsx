@@ -9,6 +9,7 @@ import {
   createSignal,
   flush,
   Loading,
+  omit,
   onCleanup,
   onSettled,
   Show,
@@ -48,6 +49,8 @@ import {
   agentModelProfilesService,
   createAgentWithModelProfile,
 } from './agent-model-profiles-service'
+import type { AgentSetupRoam } from './agent-onboarding/agent-onboarding'
+import { AgentViewSetup } from './agent-onboarding/agent-view-setup'
 import { externalAgentService } from './external-agent-labels'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
@@ -108,11 +111,19 @@ const WorkspaceLeadProvisioner = lazy(() =>
 const LazyAgentRoster = lazy(() =>
   import('./agent-roster').then((module) => ({ default: module.AgentRoster }))
 )
-function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
+function AgentRoster(
+  props: ComponentProps<typeof LazyAgentRoster> & {
+    /** Agent view's setup, in its place while agents can't answer yet. */
+    firstRun: Omit<ComponentProps<typeof AgentViewSetup>, 'children'>
+  }
+) {
+  const roster = omit(props, 'firstRun')
   return (
-    <Loading fallback={<LoadingBar label="Loading agents" />}>
-      <LazyAgentRoster {...props} />
-    </Loading>
+    <AgentViewSetup {...props.firstRun}>
+      <Loading fallback={<LoadingBar label="Loading agents" />}>
+        <LazyAgentRoster {...roster} />
+      </Loading>
+    </AgentViewSetup>
   )
 }
 // The Synced section opens sealed files and history, so its code loads only when it is opened.
@@ -640,17 +651,19 @@ export function ConventionalWorkspaceShell(props: {
       notifyError('Unread conversations could not be marked as read.', { key: READ_MARK_NOTICE })
     )
 
-  const openNewConversation = async (agentId?: string) => {
+  /** `idea` starts its message. What was typed for an earlier one is kept for the next. */
+  const openNewConversation = async (agentId?: string, idea?: string) => {
+    const store = workspaceStore.getState()
+    const typed = store.drafts[NEW_CONVERSATION_DRAFT] ?? ''
     if (startsInRoam(agentId)) {
       // What was typed for it comes along, such as the text of a prompt link.
-      const store = workspaceStore.getState()
-      const text = store.drafts[NEW_CONVERSATION_DRAFT] ?? ''
-      if (await startInRoam(text)) {
-        store.setDraft(NEW_CONVERSATION_DRAFT, '')
+      if (await startInRoam(idea ?? typed)) {
+        if (idea === undefined) store.setDraft(NEW_CONVERSATION_DRAFT, '')
         if (window.matchMedia('(max-width: 48rem)').matches) store.setMobileSidebarOpen(false)
         return
       }
     }
+    if (idea && !typed) store.setDraft(NEW_CONVERSATION_DRAFT, idea)
     setNewConversationStart({ agentId })
     setSelectedArtifactId(null)
     setSearchTargetMessageId(null)
@@ -664,7 +677,7 @@ export function ConventionalWorkspaceShell(props: {
   // workspace they were started in, so a switch to another workspace closes them.
   createNewConversationIntake({
     workspaceId: () => controller.workspaceId,
-    open: openNewConversation,
+    open: (agentId) => openNewConversation(agentId),
     onWorkspaceSwitch: () => {
       setNewConversation(false)
       openings.clear()
@@ -730,6 +743,20 @@ export function ConventionalWorkspaceShell(props: {
     }
     await openNewConversation(agentId)
   }
+  /** Agents that live with a provider, where this computer can link them. */
+  const linkedAgents = () =>
+    controller.client.canLinkExternalAgents(controller.workspaceId!)
+      ? {
+          ...externalAgentService(
+            controller.client,
+            controller.workspaceId!,
+            () => void controller.refreshAgents()
+          ),
+          ...(props.services?.account?.authenticated === false
+            ? { signIn: props.services.account.onSignIn }
+            : {}),
+        }
+      : undefined
   const onAgentsPage = () => chatShown() && chatSurface() === 'agents'
   let openingChannelId = ''
   const bindOpeningSend = useBoundMessageSend(
@@ -1358,6 +1385,19 @@ export function ConventionalWorkspaceShell(props: {
                     }
                   >
                     <AgentRoster
+                      firstRun={{
+                        roam: services()?.roam as unknown as AgentSetupRoam | undefined,
+                        host: services()?.roamHost,
+                        apps: {
+                          client: controller.client,
+                          workspaceId: controller.workspaceId!,
+                          agents: controller.agents,
+                          externalAgents: linkedAgents(),
+                          onAgentsChanged: () => void controller.refreshAgents(),
+                          onOpenChat: (agentId) => void openAgentChat(agentId),
+                        },
+                        onStart: (text) => void openNewConversation(undefined, text),
+                      }}
                       {...(services()?.standingRules ? { rules: services()!.standingRules! } : {})}
                       agents={controller.agents}
                       models={{
@@ -1461,20 +1501,7 @@ export function ConventionalWorkspaceShell(props: {
                         return revision
                       }}
                       projects={controller.projects}
-                      externalAgents={
-                        controller.client.canLinkExternalAgents(controller.workspaceId!)
-                          ? {
-                              ...externalAgentService(
-                                controller.client,
-                                controller.workspaceId!,
-                                () => void controller.refreshAgents()
-                              ),
-                              ...(props.services?.account?.authenticated === false
-                                ? { signIn: props.services.account.onSignIn }
-                                : {}),
-                            }
-                          : undefined
-                      }
+                      externalAgents={linkedAgents()}
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
                       // Each agent's Channels: Telegram, Slack and Discord through ADEA Desktop.
                       {...(controller.workspaceId &&
