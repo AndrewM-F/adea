@@ -97,15 +97,18 @@ export function watchWindowCapture(listener: (state: WindowCaptureState) => void
   let unlisten: (() => void) | undefined
   void listen<Record<string, unknown> | null>('desktop-window-capture-state', (event) => {
     const payload = event?.payload
-    if (stopped || !payload || typeof payload.capturing !== 'boolean') return
-    listener({
-      capturing: payload.capturing,
-      windowId: typeof payload.windowId === 'string' ? payload.windowId : 'main',
-      origin: payload.origin === 'shortcut' ? 'shortcut' : 'settings',
-      ...(typeof payload.status === 'string'
-        ? { status: payload.status as WindowCaptureOutcome['status'] }
-        : {}),
-    })
+    if (stopped || !payload) return
+    const capturing = payload.capturing
+    if (typeof capturing !== 'boolean') return
+    const windowIdValue = payload.windowId
+    const windowId = typeof windowIdValue === 'string' ? windowIdValue : 'main'
+    const origin = payload.origin === 'shortcut' ? 'shortcut' : 'settings'
+    const status = payload.status
+    listener(
+      typeof status === 'string'
+        ? { capturing, windowId, origin, status: status as WindowCaptureOutcome['status'] }
+        : { capturing, windowId, origin }
+    )
   }).then(
     (dispose) => {
       if (stopped) dispose()
@@ -172,6 +175,21 @@ export const desktopSettingsProvider = createDesktopSettingsProvider((command, a
 })
 
 const WINDOW_OPACITY_CHANGED_EVENT = 'window-opacity-changed'
+
+// Loaded lazily so this module stays importable outside the web client, but cached so repeated
+// registrations (hot reload, tests) reuse one module load. A failed load is retried.
+type WindowLayersModule = typeof import('./window-layers')
+let windowLayersLoad: Promise<WindowLayersModule> | undefined
+function loadWindowLayers(): Promise<WindowLayersModule> {
+  if (!windowLayersLoad) {
+    const loading = import('./window-layers')
+    windowLayersLoad = loading
+    void loading.catch(() => {
+      if (windowLayersLoad === loading) windowLayersLoad = undefined
+    })
+  }
+  return windowLayersLoad
+}
 
 /**
  * Appearance › Window Opacity on the desktop. A pick is saved as `windowOpacity` in the persisted
@@ -243,7 +261,7 @@ export function registerDesktopWindowOpacity(): () => void {
   let disposed = false
   // Where the shell layers the page (macOS), the page paints the level itself.
   let stopLayers: (() => void) | undefined
-  void import('./window-layers')
+  void loadWindowLayers()
     .then(({ applyWindowLayers }) => {
       if (!disposed && typeof document !== 'undefined') stopLayers = applyWindowLayers()
     })
