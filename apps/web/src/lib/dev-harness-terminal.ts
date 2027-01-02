@@ -11,14 +11,13 @@ import type { DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { launchSelectionMemory } from '@adea-ai/workspace-ui/launch-selection-memory'
 
 import {
-  deviceLaunchChoice,
-  preferredInstallation,
   readLaunchFacts,
-  withLaunchableModels,
   readUnstartableHarness,
   rememberedLaunchFacts,
+  type LaunchFacts,
   type LaunchSelection,
 } from './dev-launch-decision'
+import { resolveTerminalLaunchChoice } from './dev-harness-terminal-choice'
 
 // Workspace navigation names the result type from here: a type import of the Dev View barrel there
 // would break its lazy-boundary check.
@@ -95,8 +94,16 @@ type PrepareInput = Readonly<{
   scope: Scope
 }>
 
+const factReadKey = (scope: Scope, workspaceId: string) =>
+  `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}\u0000${workspaceId}`
+
 /** The facts read in flight per machine and workspace, so overlapping prepares read once. */
 const factReads = new Map<string, Promise<unknown>>()
+/** The facts read in flight per machine and workspace, so overlapping cold launches read once. */
+const launchReads = new Map<string, Promise<LaunchFacts>>()
+
+const HARNESS_DEFAULT = { kind: 'harness_default' } as const
+const readDefaultModel = () => Promise.resolve(HARNESS_DEFAULT)
 
 const readFacts = (input: PrepareInput) =>
   readLaunchFacts({
@@ -104,16 +111,22 @@ const readFacts = (input: PrepareInput) =>
     runtime: input.runtime,
     scope: input.scope,
     workspaceId: input.workspaceId,
-    readDefaultModel: async () => ({ kind: 'harness_default' }),
+    readDefaultModel,
   })
 
-/**
- * Reads what a launch needs (the installed harnesses, the workspace's agent) ahead of it, so a
- * new session's harness starts on the runtime call alone. The default harness itself is chosen at
- * launch from Settings' order, never from this read.
- */
-export function prepareDefaultHarnessTerminal(input: PrepareInput): Promise<unknown> {
-  const key = `${input.scope.accountId}\u0000${input.scope.workspaceId}\u0000${input.scope.runtimeNodeId}\u0000${input.workspaceId}`
+function launchFactRead(input: PrepareInput, key: string): Promise<LaunchFacts> {
+  const inFlight = launchReads.get(key)
+  if (inFlight) return inFlight
+  const read = readFacts(input)
+  const settled = () => {
+    if (launchReads.get(key) === read) launchReads.delete(key)
+  }
+  read.then(settled, settled)
+  launchReads.set(key, read)
+  return read
+}
+
+function prepareFacts(input: PrepareInput, key: string): Promise<unknown> {
   const inFlight = factReads.get(key)
   if (inFlight) return inFlight
   const read = readFacts(input)
@@ -121,6 +134,15 @@ export function prepareDefaultHarnessTerminal(input: PrepareInput): Promise<unkn
     .finally(() => factReads.delete(key))
   factReads.set(key, read)
   return read
+}
+
+/**
+ * Reads what a launch needs (the installed harnesses, the workspace's agent) ahead of it, so a
+ * new session's harness starts on the runtime call alone. The default harness itself is chosen at
+ * launch from Settings' order, never from this read.
+ */
+export function prepareDefaultHarnessTerminal(input: PrepareInput): Promise<unknown> {
+  return prepareFacts(input, factReadKey(input.scope, input.workspaceId))
 }
 
 export async function launchDefaultHarnessTerminal(
@@ -137,21 +159,24 @@ export async function launchDefaultHarnessTerminal(
     workspaceId: input.workspaceId,
     scope: target.scope,
   }
+  const key = factReadKey(target.scope, input.workspaceId)
   const remembered = rememberedLaunchFacts(target.scope, input.workspaceId)
   const known = remembered && remembered.installations.length > 0 ? remembered : undefined
-  if (known) void prepareDefaultHarnessTerminal(prepared)
-  const facts = known ?? (await beforeAbort(readFacts(prepared), signal))
-  if (facts === aborted) return TOO_LONG
+  let facts: LaunchFacts
+  if (known) {
+    void prepareFacts(prepared, key)
+    facts = known
+  } else {
+    const read = launchFactRead(prepared, key)
+    const awaited = await beforeAbort(read, signal)
+    if (awaited === aborted) {
+      if (launchReads.get(key) === read) launchReads.delete(key)
+      return TOO_LONG
+    }
+    facts = awaited
+  }
   const selection = input.selection ?? launchSelectionMemory().last
-  const wanted = input.harness ?? preferredInstallation(facts.installations)?.family
-  const choice = deviceLaunchChoice(
-    withLaunchableModels(facts.installations, true),
-    wanted !== undefined && selection.harnessId === wanted
-      ? selection
-      : wanted !== undefined
-        ? { harnessId: wanted }
-        : {}
-  )
+  const choice = resolveTerminalLaunchChoice(facts.installations, selection, input.harness)
   if (!choice && input.harness !== undefined)
     return {
       ok: false,
