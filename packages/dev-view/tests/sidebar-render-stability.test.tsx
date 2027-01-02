@@ -233,7 +233,9 @@ describe('the Dev sidebar render at 1,000+ sessions', () => {
     } finally {
       view.cleanup()
     }
-  }, 15_000)
+    // It counts work and never measures time. Three full mounts take 3 s alone, 8 s late in a full
+    // run and 20 s on a busy 4 GB runner (test-suite job 19467701887).
+  }, 60_000)
 
   test('source changes still propagate to hidden targets and visible rows', () => {
     let editorLabelReads = 0
