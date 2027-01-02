@@ -17,6 +17,7 @@ import {
   deviceLaunchChoice,
   forgetLaunchFacts,
   preferredInstallation,
+  rememberedLaunchFacts,
   withLaunchableModels,
   type LaunchInstallation,
   type LaunchSelection,
@@ -107,6 +108,7 @@ const errorReply = (command: DevCommand, code: string, message: string) =>
 function runtimeFixture(
   options: Readonly<{
     items?: readonly unknown[]
+    itemsForRead?: (call: number) => readonly unknown[]
     onCommand?: (command: DevCommand, call: number) => void | Promise<void>
     launchReply?: (command: DevCommand) => DevReply
   }> = {}
@@ -120,13 +122,15 @@ function runtimeFixture(
       const call = counts.get(command.operation) ?? 0
       counts.set(command.operation, call + 1)
       await options.onCommand?.(command, call)
-      if (command.operation === 'dev.harness.inventory')
+      if (command.operation === 'dev.harness.inventory') {
+        const readItems = options.itemsForRead?.(call) ?? items
         return reply(command, {
           scope: command.scope,
-          items,
-          freshness: items.map(() => 'fresh'),
+          items: readItems,
+          freshness: readItems.map(() => 'fresh'),
           observedAt: '2026-11-01T00:00:00.000Z',
         })
+      }
       if (command.operation === 'dev.session.list')
         return reply(command, {
           scope: command.scope,
@@ -413,6 +417,117 @@ test('a cancelled cold read detaches so the next launch reads fresh and only it 
   gate.resolve()
   await new Promise((resolve) => setTimeout(resolve, 5))
   expect(gated.count('dev.session.launchHarness')).toBe(1)
+})
+
+function rotatingInventory(scope: Scope) {
+  const installation = makeInstallations(1, 0)[0]!
+  const old = inventoryItems([{ ...installation, id: 'inst-pi-old' }], scope)
+  const next = inventoryItems([{ ...installation, id: 'inst-pi-new' }], scope)
+  return (call: number) => (call === 0 ? old : next)
+}
+
+test('an older shared read cannot replace newer successful launch facts after one waiter cancels', async () => {
+  const scope = freshScope()
+  const gate = Promise.withResolvers<void>()
+  const client = clientFor()
+  const fixture = runtimeFixture({
+    itemsForRead: rotatingInventory(scope),
+    onCommand(command, call) {
+      if (command.operation === 'dev.harness.inventory' && call === 0) return gate.promise
+    },
+  })
+  const controller = new AbortController()
+  const start = (signal?: AbortSignal) =>
+    launchWith(fixture.runtime, scope, {
+      client: client.client,
+      ...(signal ? { signal } : {}),
+      harness: 'pi',
+    })
+  const a = start(controller.signal)
+  const b = start()
+  expect(fixture.count('dev.harness.inventory')).toBe(1)
+  controller.abort()
+  expect(await a).toEqual({ ok: false, message: 'it took too long' })
+  expect(await start()).toEqual({ ok: true, terminalId: 'term_1' })
+  expect(fixture.count('dev.harness.inventory')).toBe(2)
+  gate.resolve()
+  expect(await b).toEqual({ ok: true, terminalId: 'term_1' })
+  expect(await start()).toEqual({ ok: true, terminalId: 'term_1' })
+  expect(fixture.count('dev.harness.inventory')).toBe(3)
+  expect(client.calls()).toBe(3)
+  expect(
+    fixture.commands
+      .filter((command) => command.operation === 'dev.session.launchHarness')
+      .map((command) => (command.body as { harnessInstallationId?: string }).harnessInstallationId)
+  ).toEqual(['inst-pi-new', 'inst-pi-old', 'inst-pi-new'])
+})
+
+test('forgetting launch facts prevents an in-flight prepare from repopulating the cache', async () => {
+  const scope = freshScope()
+  const gate = Promise.withResolvers<void>()
+  const fixture = runtimeFixture({
+    itemsForRead: rotatingInventory(scope),
+    onCommand(command, call) {
+      if (command.operation === 'dev.harness.inventory' && call === 0) return gate.promise
+    },
+  })
+  const read = prepareDefaultHarnessTerminal({
+    client: defaultClient,
+    runtime: fixture.runtime,
+    scope,
+    workspaceId: scope.workspaceId,
+  })
+  forgetLaunchFacts()
+  gate.resolve()
+  await read
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)).toBeUndefined()
+  expect(await launchWith(fixture.runtime, scope, { harness: 'pi' })).toEqual({
+    ok: true,
+    terminalId: 'term_1',
+  })
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)?.installations[0]?.id).toBe('inst-pi-new')
+})
+
+test('a newer failed read does not prevent an older successful read from being remembered', async () => {
+  const scope = freshScope()
+  const gate = Promise.withResolvers<void>()
+  const fixture = runtimeFixture({
+    itemsForRead: rotatingInventory(scope),
+    onCommand(command, call) {
+      if (command.operation !== 'dev.harness.inventory') return
+      if (call === 0) return gate.promise
+      if (call === 1) throw new Error('inventory unavailable')
+    },
+  })
+  const controller = new AbortController()
+  const a = launchWith(fixture.runtime, scope, { signal: controller.signal })
+  const b = launchWith(fixture.runtime, scope)
+  controller.abort()
+  await a
+  await expect(launchWith(fixture.runtime, scope)).rejects.toThrow('inventory unavailable')
+  gate.resolve()
+  expect(await b).toEqual({ ok: true, terminalId: 'term_1' })
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)?.installations[0]?.id).toBe('inst-pi-old')
+})
+
+test('a failed background refresh keeps the remembered successful facts', async () => {
+  const scope = freshScope()
+  const fixture = runtimeFixture({
+    itemsForRead: rotatingInventory(scope),
+    onCommand(command, call) {
+      if (command.operation === 'dev.harness.inventory' && call === 1)
+        throw new Error('inventory unavailable')
+    },
+  })
+  expect(await launchWith(fixture.runtime, scope)).toEqual({ ok: true, terminalId: 'term_1' })
+  const input = {
+    client: defaultClient,
+    runtime: fixture.runtime,
+    scope,
+    workspaceId: scope.workspaceId,
+  }
+  expect(await prepareDefaultHarnessTerminal(input)).toBeUndefined()
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)?.installations[0]?.id).toBe('inst-pi-old')
 })
 
 test('a failed read still rejects the launch or resolves prepare undefined and retries next time', async () => {

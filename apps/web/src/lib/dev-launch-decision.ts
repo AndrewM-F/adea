@@ -462,28 +462,36 @@ export function preferredInstallation(
 }
 
 /**
- * The facts last read for a workspace on a machine, kept while the app runs. Opening a session
+ * The newest successfully read facts for a workspace on a machine, kept while the app runs. Opening a session
  * shows them at once and re-reads behind them, so nobody waits on the machine's harnesses to be
  * read again for every session. Only a successful read is kept.
  */
-const rememberedFacts = new Map<string, LaunchFacts>()
+const rememberedFacts = new Map<string, { facts: LaunchFacts; revision: number }>()
+let factsReadRevision = 0
+let forgotThrough = 0
 const factsKey = (scope: Scope, workspaceId: string) =>
   `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}\u0000${workspaceId}`
 
-/** What the last successful `readLaunchFacts` for this workspace and machine returned, if any. */
+/** What the latest-started successful `readLaunchFacts` for this workspace and machine returned, if any. */
 export function rememberedLaunchFacts(scope: Scope, workspaceId: string): LaunchFacts | undefined {
-  return rememberedFacts.get(factsKey(scope, workspaceId))
+  return rememberedFacts.get(factsKey(scope, workspaceId))?.facts
 }
 
 /** Drops every remembered read (tests, sign-out). */
 export function forgetLaunchFacts(): void {
   rememberedFacts.clear()
+  forgotThrough = factsReadRevision
 }
 
 /** Fails closed: any unreadable fact means no launch decision is offered. */
 export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
+  const revision = ++factsReadRevision
+  const key = factsKey(input.scope, input.workspaceId)
   const facts = await loadLaunchFacts(input)
-  rememberedFacts.set(factsKey(input.scope, input.workspaceId), facts)
+  // Each caller receives its own facts. A slower, older read cannot replace newer successful
+  // facts for the next launch; a newer failed read changes nothing.
+  if (revision > forgotThrough && revision > (rememberedFacts.get(key)?.revision ?? 0))
+    rememberedFacts.set(key, { facts, revision })
   return facts
 }
 
