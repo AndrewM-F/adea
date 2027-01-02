@@ -164,9 +164,9 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
       listMessagesForUser(database, workspaceId, channelIds[0]!, owner, { limit: 50, tail: true })
     )
     expect(page.result.messages).toHaveLength(3)
-    // Begin, isolation, the project scope, the channel, the page, its mentions and its artifact
-    // references, commit.
-    expect(page.statements).toHaveLength(8)
+    // Begin, isolation, the project scope, the channel, the page, its mentions and artifact
+    // references in one union, commit.
+    expect(page.statements).toHaveLength(7)
   })
 
   test('a search applies channel access inside its own statement', async () => {
