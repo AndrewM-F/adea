@@ -1,10 +1,12 @@
 import {
+  isWindowOpacityChoice,
   normalizeWindowGlass,
   normalizeWindowTransparency,
   type WindowOpacityChoice,
 } from '@adea-ai/workspace-ui/window-opacity'
 import type {
   WorkspacePreferences,
+  WorkspacePreferencesChange,
   WorkspaceSettingsProvider,
 } from '@adea-ai/workspace-ui/platform'
 import {
@@ -31,7 +33,105 @@ type Snapshot = {
   unread: Record<string, unknown>
 }
 type PreferenceKey = keyof WorkspacePreferences
-const sameValue = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
+const unsupportedValue = Symbol('unsupported preference value')
+type JsonComparison = boolean | typeof unsupportedValue
+const isPlainJsonObject = (value: unknown): value is Record<string, unknown> => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return (prototype === Object.prototype || prototype === null) && !Object.hasOwn(value, 'toJSON')
+}
+const isPlainJsonArray = (value: unknown): value is unknown[] => {
+  if (!Array.isArray(value)) return false
+  return Object.getPrototypeOf(value) === Array.prototype && !Object.hasOwn(value, 'toJSON')
+}
+const isUnsupportedNested = (value: unknown): boolean =>
+  value === undefined ||
+  typeof value === 'function' ||
+  typeof value === 'symbol' ||
+  typeof value === 'bigint'
+/** JSON.stringify equality without serializing plain preference data. */
+function compareJson(left: unknown, right: unknown): JsonComparison {
+  if (left === right) return typeof left === 'bigint' ? unsupportedValue : true
+  if (typeof left === 'number' && !Number.isFinite(left)) left = null
+  if (typeof right === 'number' && !Number.isFinite(right)) right = null
+  if (left === right) return true
+  if (left === undefined || right === undefined) {
+    const other = left === undefined ? right : left
+    if (other === undefined) return true
+    if (
+      other === null ||
+      typeof other === 'string' ||
+      typeof other === 'boolean' ||
+      typeof other === 'number'
+    )
+      return false
+    if (isPlainJsonObject(other) || isPlainJsonArray(other)) return false
+    return unsupportedValue
+  }
+  if (left === null) {
+    if (typeof right === 'string' || typeof right === 'boolean' || typeof right === 'number')
+      return false
+    if (isPlainJsonObject(right) || isPlainJsonArray(right)) return false
+    return unsupportedValue
+  }
+  if (right === null) return compareJson(right, left)
+  if (typeof left !== 'object') {
+    if (typeof left === 'string' || typeof left === 'boolean' || typeof left === 'number') {
+      if (typeof right === 'string' || typeof right === 'boolean' || typeof right === 'number')
+        return false
+      if (isPlainJsonObject(right) || isPlainJsonArray(right)) return false
+    }
+    return unsupportedValue
+  }
+  if (typeof right !== 'object') {
+    if (typeof right === 'string' || typeof right === 'boolean' || typeof right === 'number') {
+      if (isPlainJsonObject(left) || isPlainJsonArray(left)) return false
+    }
+    return unsupportedValue
+  }
+  if (Array.isArray(left)) {
+    if (!isPlainJsonArray(left)) return unsupportedValue
+    if (!Array.isArray(right)) return isPlainJsonObject(right) ? false : unsupportedValue
+    if (!isPlainJsonArray(right)) return unsupportedValue
+    if (left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1) {
+      if (!Object.hasOwn(left, index) || !Object.hasOwn(right, index)) return unsupportedValue
+      const leftValue = left[index]
+      const rightValue = right[index]
+      if (isUnsupportedNested(leftValue) || isUnsupportedNested(rightValue)) return unsupportedValue
+      const equal = compareJson(leftValue, rightValue)
+      if (equal !== true) return equal
+    }
+    return true
+  }
+  if (Array.isArray(right)) {
+    if (!isPlainJsonObject(left) || !isPlainJsonArray(right)) return unsupportedValue
+    return false
+  }
+  return unsupportedValue
+}
+const sameValue = (left: unknown, right: unknown): boolean => {
+  const result = compareJson(left, right)
+  return result === unsupportedValue ? JSON.stringify(left) === JSON.stringify(right) : result
+}
+const rememberedPreferences = new WeakSet<object>()
+const rememberNormalized = <T extends WorkspacePreferences>(preferences: T): T => {
+  rememberedPreferences.add(preferences)
+  return preferences
+}
+const normalizeStoredPreferences = (value: unknown): WorkspacePreferences =>
+  rememberNormalized(normalizeWorkspacePreferences(value))
+const normalizeInputPreferences = (value: WorkspacePreferences): WorkspacePreferences =>
+  value !== null && typeof value === 'object' && rememberedPreferences.has(value)
+    ? value
+    : rememberNormalized(normalizeWorkspacePreferences(value))
+const freezeNormalized = (preferences: WorkspacePreferences): WorkspacePreferences =>
+  rememberNormalized(Object.freeze(preferences))
+const normalizedOpacityChoice = (value: unknown): WindowOpacityChoice =>
+  isWindowOpacityChoice(value) ? value : 'system'
+const emptyUnread: Record<string, unknown> = Object.freeze(
+  Object.create(null) as Record<string, unknown>
+)
 type Cancellation = { cancelled: boolean; dispatched: boolean; signal: Promise<void> }
 const cancelled = Symbol('cancelled preference operation')
 
@@ -110,28 +210,55 @@ async function wait<T>(operation: Promise<T>, cancellation: Cancellation): Promi
   ])
 }
 
-function snapshot(value: unknown): Snapshot {
+function snapshotRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid desktop preferences snapshot')
   const record = value as Record<string, unknown>
   if (typeof record.revision !== 'string' || !record.revision)
     throw new Error('Invalid desktop preferences revision')
-  const preferences = normalizeWorkspacePreferences(record.preferences)
-  const saved = record.preferences
-  const unread = Object.fromEntries(
-    Object.entries(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}).filter(
-      ([key, kept]) => key !== 'version' && !sameValue(kept, preferences[key as PreferenceKey])
-    )
-  )
-  return { revision: record.revision, preferences, unread }
+  return record
+}
+
+function unreadOf(saved: unknown, preferences: WorkspacePreferences): Record<string, unknown> {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return emptyUnread
+  const record = saved as Record<string, unknown>
+  let unread: Record<string, unknown> | undefined
+  for (const key of Object.keys(record)) {
+    if (key === 'version') continue
+    const kept = record[key]
+    if (sameValue(kept, preferences[key as PreferenceKey])) continue
+    unread ??= Object.create(null) as Record<string, unknown>
+    unread[key] = kept
+  }
+  return unread ?? emptyUnread
+}
+
+function parseSnapshot(value: unknown): Snapshot {
+  const record = snapshotRecord(value)
+  const preferences = normalizeStoredPreferences(record.preferences)
+  return {
+    revision: record.revision as string,
+    preferences,
+    unread: unreadOf(record.preferences, preferences),
+  }
+}
+
+function snapshotPreferences(value: unknown): WorkspacePreferences {
+  const record = snapshotRecord(value)
+  return normalizeStoredPreferences(record.preferences)
 }
 
 /** `next` as it is saved over `current`: with everything unread that it did not change. */
 function withUnread(current: Snapshot, next: WorkspacePreferences): WorkspacePreferences {
-  const kept = Object.entries(current.unread).filter(([key]) =>
-    sameValue(next[key as PreferenceKey], current.preferences[key as PreferenceKey])
-  )
-  return { ...next, ...Object.fromEntries(kept) }
+  const keys = Object.keys(current.unread)
+  if (keys.length === 0) return next
+  let kept: Record<string, unknown> | undefined
+  for (const key of keys) {
+    if (!sameValue(next[key as PreferenceKey], current.preferences[key as PreferenceKey])) continue
+    kept ??= Object.create(null) as Record<string, unknown>
+    kept[key] = current.unread[key]
+  }
+  return kept ? ({ ...next, ...kept } as WorkspacePreferences) : next
 }
 
 /** Serialize preference intents and fence a write whose result becomes uncertain. */
@@ -151,12 +278,6 @@ export function createFencedDesktopSettingsProvider(
   let latestOpacity: WindowOpacityChoice | undefined
   let latestTransparency: number | null | undefined
   let latestGlass: number | null | undefined
-  // A Window Opacity intent not saved yet wins over a settings write still carrying the old value.
-  const opacityIntents = () => ({
-    ...(latestOpacity === undefined ? {} : { windowOpacity: latestOpacity }),
-    ...(latestTransparency === undefined ? {} : { windowTransparency: latestTransparency }),
-    ...(latestGlass === undefined ? {} : { windowGlass: latestGlass }),
-  })
   // Once stored, the saved value rules: another window may have changed it since.
   const retireStoredIntents = (stored: WorkspacePreferences) => {
     if (latestOpacity === stored.windowOpacity) latestOpacity = undefined
@@ -166,7 +287,7 @@ export function createFencedDesktopSettingsProvider(
   let needsFence = false
 
   const fence = async (cancellation: Cancellation) => {
-    snapshot(
+    snapshotRecord(
       await wait(
         Promise.resolve().then(() => request('desktop_preferences_fence')),
         cancellation
@@ -223,13 +344,63 @@ export function createFencedDesktopSettingsProvider(
     })
   }
 
-  const read = async (cancellation: Cancellation) =>
-    snapshot(
-      await wait(
-        Promise.resolve().then(() => request('desktop_preferences_snapshot')),
-        cancellation
-      )
+  const requestSnapshot = (cancellation: Cancellation) =>
+    wait(
+      Promise.resolve().then(() => request('desktop_preferences_snapshot')),
+      cancellation
     )
+  const read = async (cancellation: Cancellation) =>
+    parseSnapshot(await requestSnapshot(cancellation))
+
+  const updatePreferences = (
+    current: WorkspacePreferences,
+    changes: WorkspacePreferencesChange
+  ): WorkspacePreferences => {
+    const hasOpacity = latestOpacity !== undefined
+    const hasTransparency = latestTransparency !== undefined
+    const hasGlass = latestGlass !== undefined
+    const hasIntents = hasOpacity || hasTransparency || hasGlass
+    if (Object.keys(changes).length === 0) {
+      if (!hasIntents) return current
+      return freezeNormalized({
+        ...current,
+        ...(hasOpacity ? { windowOpacity: normalizedOpacityChoice(latestOpacity) } : {}),
+        ...(hasTransparency ? { windowTransparency: latestTransparency } : {}),
+        ...(hasGlass ? { windowGlass: latestGlass } : {}),
+      })
+    }
+    const agentChanges = changes.agentNotifications
+    if (agentChanges != null && Object.keys(agentChanges).length > 0) {
+      const merged = changeWorkspacePreferences(current, changes)
+      return rememberNormalized(
+        normalizeWorkspacePreferences(
+          hasIntents
+            ? {
+                ...merged,
+                ...(hasOpacity ? { windowOpacity: normalizedOpacityChoice(latestOpacity) } : {}),
+                ...(hasTransparency ? { windowTransparency: latestTransparency } : {}),
+                ...(hasGlass ? { windowGlass: latestGlass } : {}),
+              }
+            : merged
+        )
+      )
+    }
+    const changesQuietHours = changes.quietHours !== undefined
+    const base = normalizeWorkspacePreferences({
+      ...current,
+      ...changes,
+      quietHours: changesQuietHours ? { ...current.quietHours, ...changes.quietHours } : undefined,
+      agentNotifications: undefined,
+    })
+    return freezeNormalized({
+      ...base,
+      quietHours: changesQuietHours ? base.quietHours : current.quietHours,
+      agentNotifications: current.agentNotifications,
+      ...(hasOpacity ? { windowOpacity: normalizedOpacityChoice(latestOpacity) } : {}),
+      ...(hasTransparency ? { windowTransparency: latestTransparency } : {}),
+      ...(hasGlass ? { windowGlass: latestGlass } : {}),
+    })
+  }
 
   const save = async (
     cancellation: Cancellation,
@@ -238,7 +409,7 @@ export function createFencedDesktopSettingsProvider(
     for (let attempt = 0; attempt < 3; attempt++) {
       cancellation.dispatched = false
       const current = await read(cancellation)
-      const next = normalizeWorkspacePreferences(makeNext(current.preferences))
+      const next = makeNext(current.preferences)
       if (cancellation.cancelled) throw cancelled
       let reply: unknown
       try {
@@ -298,51 +469,64 @@ export function createFencedDesktopSettingsProvider(
 
   return Object.freeze({
     whenSettled: () => pending,
-    load: () => enqueue(async (cancellation) => (await read(cancellation)).preferences, false),
+    load: () =>
+      enqueue(
+        async (cancellation) => snapshotPreferences(await requestSnapshot(cancellation)),
+        false
+      ),
     save(preferences) {
-      const input = normalizeWorkspacePreferences(preferences)
+      const input = normalizeInputPreferences(preferences)
       return enqueue(
         (cancellation) =>
-          save(cancellation, (current) => ({
-            ...input,
-            windowOpacity: current.windowOpacity,
-            windowTransparency: current.windowTransparency,
-            windowGlass: current.windowGlass,
-            ...opacityIntents(),
-          })),
+          save(cancellation, (current) =>
+            freezeNormalized({
+              ...input,
+              windowOpacity:
+                latestOpacity === undefined
+                  ? current.windowOpacity
+                  : normalizedOpacityChoice(latestOpacity),
+              windowTransparency:
+                latestTransparency === undefined ? current.windowTransparency : latestTransparency,
+              windowGlass: latestGlass === undefined ? current.windowGlass : latestGlass,
+            })
+          ),
         true
       )
     },
     update(patch) {
       const changes = { ...patch }
       return enqueue(
-        (cancellation) =>
-          save(cancellation, (current) => ({
-            ...changeWorkspacePreferences(current, changes),
-            ...opacityIntents(),
-          })),
+        (cancellation) => save(cancellation, (current) => updatePreferences(current, changes)),
         true
       )
     },
     async updateWindowOpacity(choice) {
       latestOpacity = choice
       await enqueue(
-        (cancellation) => save(cancellation, (current) => ({ ...current, windowOpacity: choice })),
+        (cancellation) =>
+          save(cancellation, (current) =>
+            freezeNormalized({ ...current, windowOpacity: normalizedOpacityChoice(choice) })
+          ),
         true
       )
     },
     async updateWindowTransparency(value) {
-      latestTransparency = normalizeWindowTransparency(value)
+      const transparency = normalizeWindowTransparency(value)
+      latestTransparency = transparency
       await enqueue(
         (cancellation) =>
-          save(cancellation, (current) => ({ ...current, windowTransparency: value })),
+          save(cancellation, (current) =>
+            freezeNormalized({ ...current, windowTransparency: transparency })
+          ),
         true
       )
     },
     async updateWindowGlass(value) {
-      latestGlass = normalizeWindowGlass(value)
+      const glass = normalizeWindowGlass(value)
+      latestGlass = glass
       await enqueue(
-        (cancellation) => save(cancellation, (current) => ({ ...current, windowGlass: value })),
+        (cancellation) =>
+          save(cancellation, (current) => freezeNormalized({ ...current, windowGlass: glass })),
         true
       )
     },
