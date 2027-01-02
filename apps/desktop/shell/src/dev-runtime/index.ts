@@ -64,8 +64,21 @@ import {
   registerProjectSessionRuntime,
   type ProjectSessionRuntime,
 } from './project-session/register'
-import { terminalHostsAgent } from './project-session/archive-policy'
 import { registerHarnessRuntime, type HarnessRuntimeRegistration } from './harness/register'
+import { HARNESS_RUNS_FILE } from './harness/runs'
+import { authorityStoreFile } from './project-session/store-file'
+import {
+  createCachedHarnessHistory,
+  createControlGrantGate,
+  createIdentityMemo,
+  createKeyedIdentityMemo,
+  createPeerRefHostResolver,
+  fileIdentities,
+  fileIdentity,
+  isTerminalRunState,
+  projectPlacementActivity,
+  sessionResourceModeOf,
+} from './index-hot-paths'
 import type { HarnessDiscoverySource } from './discovery/types'
 import type { CheckpointRestoreAdapter } from './harness/checkpoints'
 import type { AcpLaneDriver } from './harness/acp-lane'
@@ -116,7 +129,6 @@ import {
   isSshTarget,
   SSH_TARGETS_MIGRATION,
 } from '../pi-device/control-grants'
-import type { PeerRef } from './peer/peer-host'
 import { projectFoldersContext, registerProjectFoldersRuntime } from './projects/folders-register'
 import { createProjectFolderStore, projectFoldersPath } from './projects/project-folders'
 import { createProjectInstanceStore, projectInstancesPath } from './projects/project-instances'
@@ -158,7 +170,6 @@ import { createWorktreeStorage } from './resources/worktree-storage'
 import { createRetainedDataProjection } from './resources/retained-data'
 import { createCleanupWorktreeFacts, type OwnedResourceRef } from './resources/cleanup-facts'
 import { createHarnessUsageAdapter, createTypedUnavailableUsageAdapter } from './usage/on-device'
-import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
 import { ccusageStatePath, createCcusageHost, type UsageAccountHome } from './usage/ccusage'
 import { createOnlinePrices } from './usage/online-prices'
@@ -183,6 +194,7 @@ import { registerSkillsRuntime } from './skills/register'
 import { createCcusageInstaller } from '../ccusage/install'
 import type {
   Project,
+  ProjectFolder,
   RetainedDataRecord,
   Scope,
 } from '../../../../../packages/types/src/dev-runtime'
@@ -601,6 +613,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // harness launch below resolves through this one seam; it reads only the
   // active scope's partition, so no workspace ever borrows another's binding.
   let harness: HarnessRuntimeRegistration | undefined
+  // Terminal input and placement read the run journal through this: unchanged
+  // runs reuse one projection instead of deep-copying every run per line.
+  const cachedHistory = createCachedHarnessHistory({
+    files: [
+      join(input.dataDir, HARNESS_RUNS_FILE),
+      join(input.dataDir, 'dev-runtime', 'harness', 'runs.json'),
+    ],
+    list: () => harness?.history.list() ?? [],
+  })
+  const historySnapshot = () => cachedHistory.snapshot()
   const latestVersions = createLatestVersionCache({ offline: nonessentialTrafficDisabled() })
   const connections = input.scope
     ? registerConnectionsRuntime({
@@ -703,11 +725,28 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // Plugins › Skills: inventory, search and preview with no account behind them, and plan and
   // apply for installs ADEA records in its own data folder.
   registerSkillsRuntime({ authority: input.authority, dataDir: input.dataDir })
+  // The host-owned service reads the durable worktree file on every lookup; keep
+  // its records indexed by that file's identity while repeated commands run.
+  // Injected test services keep their direct `getWorktree` path.
+  const cachedWorktreeRecords =
+    input.worktreeService === undefined && input.scope && worktreeService
+      ? createIdentityMemo({
+          identity: () =>
+            fileIdentity(join(input.dataDir, 'dev-runtime', 'worktrees', 'worktrees.json')),
+          load: () => {
+            const byId = new Map<string, WorktreeRecord>()
+            for (const record of worktreeService.listWorktrees({ scope: input.scope! }))
+              if (!byId.has(record.id)) byId.set(record.id, record)
+            return byId
+          },
+        })
+      : undefined
   /** Non-throwing lookup for the resolver seams: an unknown or out-of-scope
    *  worktree is `undefined`; every other failure (corrupt state) surfaces. */
   const lookupWorktree = (worktreeId: string): WorktreeRecord | undefined => {
     if (!worktreeService || !input.scope) return undefined
     try {
+      if (cachedWorktreeRecords) return cachedWorktreeRecords.get().get(worktreeId)
       return worktreeService.getWorktree(input.scope, worktreeId)
     } catch (error) {
       if (error instanceof WorktreeError && error.code === 'not_found') return undefined
@@ -731,8 +770,15 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // re-proves the session's root (revoked, missing, symlinked or replaced
   // roots refuse before anything spawns).
   const repoRegistry = createRepoRegistryStore(input.dataDir)
-  const scopedRepos = () =>
-    input.scope ? repoRegistry.load().filter((entry) => sameScope(entry.scope, input.scope!)) : []
+  const repoRegistryFile = join(input.dataDir, 'dev-runtime', 'repos', 'registry.json')
+  const scopedReposMemo = createIdentityMemo({
+    identity: () => fileIdentity(repoRegistryFile),
+    load: () =>
+      input.scope
+        ? repoRegistry.load().filter((entry) => sameScope(entry.scope, input.scope!))
+        : [],
+  })
+  const scopedRepos = () => scopedReposMemo.get()
   const assertSessionRoot = input.scope
     ? createSessionRootCheck({
         roots,
@@ -840,18 +886,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           return { id: minted.id }
         },
         releaseProjectRoots: ({ removed, remaining }) => {
+          // The records are read before the release mutates the registry: the
+          // prepared checkouts are found through them, and the same snapshot
+          // answers the root revocation.
+          const records = scopedRepos()
           const revoked = revokeReleasedRoots({
             roots,
             scope: input.scope!,
             removed,
             remaining,
-            repoRecords: scopedRepos(),
+            repoRecords: records,
           })
           input.appProjectsReleased?.(revoked)
-          // The removed project's repository and worktree records go too (files stay on disk):
-          // left `ready`, they still resolved the folder through the bookmark just revoked. The
-          // records are read first: the prepared checkouts are found through them.
-          const records = scopedRepos()
           const kept = new Set(remaining.flatMap((entry) => entry.repoIds))
           // The project's terminals, found while its worktree records still name it: a terminal
           // belongs to the project of its session (a shared repository's other project keeps its
@@ -1272,6 +1318,34 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           },
         })
       : undefined
+  // The project-folder read reconciles its stores; unchanged inputs reuse the
+  // indexed project view across repeated peer list checks instead of re-reading
+  // and re-planning every folder for every item.
+  const projectFolderCachePaths = input.scope
+    ? (() => {
+        const authorityDb = authorityStoreFile(input.dataDir, input.scope)
+        return [
+          projectFoldersPath(input.dataDir, input.scope),
+          projectInstancesPath(input.dataDir, input.scope),
+          authorityDb,
+          `${authorityDb}-wal`,
+          `${authorityDb}-shm`,
+          ...(machineRoots ? [join(input.dataDir, 'dev-runtime', 'ssh', 'roots.json')] : []),
+        ]
+      })()
+    : []
+  const projectFoldersOf: (projectId: string) => readonly ProjectFolder[] = projectFolders
+    ? (() => {
+        const memo = createKeyedIdentityMemo({
+          // While approved roots are only partly readable the reconciliation keeps
+          // folders it cannot rule out; read the stores directly in that state.
+          identity: () =>
+            machineRoots?.roots.incomplete() ? undefined : fileIdentities(projectFolderCachePaths),
+          load: (projectId: string) => projectFolders.folders(projectId),
+        })
+        return (projectId: string) => memo.get(projectId)
+      })()
+    : () => []
   // Folder sync between machines (adea#317): this computer's side of the pairs other machines run
   // into its folders (answered through the peer hosts below), and the pairs it runs itself over
   // its direct links. Each pair reaches only the one project folder it names on each end.
@@ -1311,7 +1385,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   /** The project's folders as a harness started in it is told about them. */
   const projectContext = (session: RuntimeSession): string | undefined => {
     if (!projectFolders) return undefined
-    return projectFoldersContext(projectFolders.folders(session.projectId), (folder) => {
+    return projectFoldersContext(projectFoldersOf(session.projectId), (folder) => {
       const host = parseFolderHostId(folder.hostId)
       if (host?.kind === 'ssh') return machineMeta.describe({ ssh: host.id }).nickname ?? host.id
       if (host?.kind === 'direct')
@@ -1422,7 +1496,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           onSessionInput: (id, terminalId) => {
             // Session sleep (adea#394) reads this: a session typed into recently stays awake.
             sessionInputAt.set(id, Date.now())
-            if (terminalHostsAgent(harness?.history.list() ?? [], id, terminalId))
+            if (harness && historySnapshot().terminalAgents.has(id, terminalId))
               projectSession?.markSessionActive(id)
             // A raw shell or TUI agent in a checkout GitButler manages: other sessions' turns there
             // no longer assign unclaimed changes, since this terminal may have made them (#327).
@@ -1474,25 +1548,14 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
    * folder's location session, a terminal's session, a project's folders. Unknown ids name none;
    * the request then fails as it would have anyway.
    */
-  const sessionHost = (runtimeSessionId: string): FolderHostId | undefined =>
-    projectSession?.getSession(runtimeSessionId)?.hostId ??
-    machineRoots?.roots.roots().find((root) => root.runtimeSessionId === runtimeSessionId)?.hostId
-  const peerRefHosts = (refs: readonly PeerRef[]): readonly FolderHostId[] =>
-    refs
-      .flatMap((ref): readonly (FolderHostId | undefined)[] => {
-        if (ref.kind === 'session') return [sessionHost(ref.id)]
-        if (ref.kind === 'terminal') {
-          const entry = terminal?.terminals().find((candidate) => candidate.terminalId === ref.id)
-          return entry ? [sessionHost(entry.runtimeSessionId)] : []
-        }
-        if (ref.kind === 'worktree')
-          // A checkout recorded here is on this machine; an SSH folder's root id names its machine.
-          return lookupWorktree(ref.id)
-            ? []
-            : [machineRoots?.roots.roots().find((root) => root.id === ref.id)?.hostId]
-        return (projectFolders?.folders(ref.id) ?? []).map((folder) => folder.hostId)
-      })
-      .filter((host): host is FolderHostId => host !== undefined)
+  const peerRefHosts = createPeerRefHostResolver({
+    session: (runtimeSessionId) => projectSession?.getSession(runtimeSessionId),
+    terminals: () => terminal?.terminals(),
+    // A checkout recorded here is on this machine; an SSH folder's root id names its machine.
+    worktreeExists: (worktreeId) => lookupWorktree(worktreeId) !== undefined,
+    roots: () => machineRoots?.roots.roots(),
+    folders: (projectId) => projectFoldersOf(projectId),
+  })
   let serveDataRoot = input.serveDataDir
   if (serveDataRoot) {
     try {
@@ -1519,15 +1582,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   }
 
   function sessionResourceMode(scope: Scope, runtimeSessionId: string) {
-    const session = projectSession?.getSession(runtimeSessionId)
-    if (!session || !sameScope(session.scope, scope)) return undefined
-    if (
-      session.hostId !== undefined &&
-      session.hostId !== 'local' &&
-      session.hostId !== deviceFolderHostId(scope.runtimeNodeId)
-    )
-      return 'external'
-    return session.executionMode === 'sandbox' ? 'sandbox' : 'host'
+    return sessionResourceModeOf(projectSession?.getSession(runtimeSessionId), scope)
   }
 
   // Dev work another machine asks of this one (adea#315) runs here, in this machine's own scope.
@@ -1585,29 +1640,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           activity() {
             // Only a session with a live terminal or agent run uses this machine. Its lifecycle says
             // nothing about that: it is `preparing` until its first agent, then `active` for good.
-            const running = new Map<string, boolean>()
-            for (const entry of terminal.terminals())
-              if (entry.state !== 'exited') running.set(entry.runtimeSessionId, false)
-            for (const run of harness?.history.list() ?? [])
-              if (!RUN_TERMINAL_STATES.includes(run.state))
-                running.set(
-                  run.runtimeSessionId,
-                  run.state === 'resolving' || run.state === 'starting'
-                )
-            let active = 0
-            let preparing = 0
-            for (const entry of projectSession?.localSessions() ?? []) {
-              const starting = running.get(entry.id)
-              if (
-                starting === undefined ||
-                entry.archived ||
-                sessionResourceMode(input.scope!, entry.id) === 'external'
-              )
-                continue
-              if (starting) preparing += 1
-              else active += 1
-            }
-            return { active, preparing }
+            return projectPlacementActivity({
+              terminals: terminal.terminals(),
+              runs: harness ? historySnapshot().runs : [],
+              sessions: projectSession?.localSessions() ?? [],
+              scope: input.scope!,
+            })
           },
           async start(worktreeId, mode, commit, operationId, granted) {
             const scope = input.scope!
@@ -1673,17 +1711,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       : undefined
   const peerDevHostFor = (scope: Scope, grantsDir: string, direct = false) => {
     const store = createControlGrantStore({ path: controlGrantsPath(grantsDir) })
-    const fullDirectGrant = (peerId: string) =>
-      store
-        .list()
-        .some(
-          (grant) =>
-            grant.peerId === peerId &&
-            grant.via === 'direct' &&
-            grant.access === 'full' &&
-            grant.target === undefined &&
-            grant.revokedAt === undefined
-        )
+    const grantGate = createControlGrantGate(() => store.list())
+    const fullDirectGrant = grantGate.fullDirectGrant
     return createPeerDevRuntimeHost({
       scope,
       dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
@@ -1711,13 +1740,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           }
         : {}),
       // A grant on an SSH machine alone never keeps a viewer of this machine's terminals.
-      granted: (peerId) =>
-        store
-          .list()
-          .some(
-            (grant) =>
-              grant.peerId === peerId && grant.target === undefined && grant.revokedAt === undefined
-          ),
+      granted: grantGate.granted,
       reach: peerReach,
       peerGitCheckoutAllowed(worktreeId) {
         const checkout = lookupWorktree(worktreeId)?.canonicalRoot
@@ -2152,21 +2175,50 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // generation-fenced, and gh is reached through the bounded runner seam —
   // without a verified scope the operations stay typed-unavailable through
   // the composition fallback.
-  // oxlint-disable-next-line no-shadow -- parameter intentionally overrides the optional outer service for the fallback seam
-  const registeredRepos = (worktreeService?: WorktreeService) => (): readonly GithubRepoContext[] =>
-    (worktreeService?.listRepos(input.scope!) ?? []).map((repo) => ({
+  // The host-owned service re-reads the repository registry per call; index its
+  // records and repo ids by the registry file's identity. Injected services keep
+  // their direct listRepos path.
+  const hostOwnsRepoList = input.worktreeService === undefined
+  const hostRepoContexts = createIdentityMemo({
+    identity: () => fileIdentity(repoRegistryFile),
+    load: () => {
+      const list: GithubRepoContext[] = scopedRepos().map((record) => {
+        const defaultBranch = record.defaultRef?.replace(/^refs\/heads\//, '')
+        return {
+          repoId: record.id,
+          canonicalRoot: record.canonicalRoot,
+          ...(record.remote !== undefined ? { remote: record.remote } : {}),
+          ...(defaultBranch ? { defaultBranch } : {}),
+        }
+      })
+      const byId = new Map<string, GithubRepoContext>()
+      for (const repo of list) if (!byId.has(repo.repoId)) byId.set(repo.repoId, repo)
+      return { list, byId }
+    },
+  })
+  const registeredRepos = (service?: WorktreeService) => (): readonly GithubRepoContext[] => {
+    if (hostOwnsRepoList && service === worktreeService) return hostRepoContexts.get().list
+    return (service?.listRepos(input.scope!) ?? []).map((repo) => ({
       repoId: repo.id,
       canonicalRoot: repo.canonicalRoot,
       ...(repo.remote !== undefined ? { remote: repo.remote } : {}),
       ...(repo.defaultBranch !== undefined ? { defaultBranch: repo.defaultBranch } : {}),
     }))
+  }
+  const resolveRegisteredRepo = (
+    service: WorktreeService | undefined,
+    repoId: string
+  ): GithubRepoContext | undefined => {
+    if (hostOwnsRepoList && service === worktreeService)
+      return hostRepoContexts.get().byId.get(repoId)
+    return registeredRepos(service)().find((repo) => repo.repoId === repoId)
+  }
   const github = input.scope
     ? registerGithubRuntime({
         authority: input.authority,
         scope: input.scope,
         dataDir: input.dataDir,
-        resolveRepo: (repoId) =>
-          registeredRepos(worktreeService)().find((repo) => repo.repoId === repoId),
+        resolveRepo: (repoId) => resolveRegisteredRepo(worktreeService, repoId),
         listRepos: registeredRepos(worktreeService),
         resolveWorktree: (worktreeId) => {
           const record = lookupWorktree(worktreeId)
@@ -2189,8 +2241,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ? registerGitlabRuntime({
         authority: input.authority,
         scope: input.scope,
-        resolveRepo: (repoId) =>
-          registeredRepos(worktreeService)().find((repo) => repo.repoId === repoId),
+        resolveRepo: (repoId) => resolveRegisteredRepo(worktreeService, repoId),
         listRepos: registeredRepos(worktreeService),
         ...(input.runGlab ? { runGlab: input.runGlab } : {}),
         ...(connections ? { resolveGitHosting: connections.resolveGitHosting } : {}),
@@ -2286,8 +2337,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         // through the runtime-session record. Terminal-state runs are not
         // attached; `unknown` is a holding state and still counts.
         if (harness && projectSession) {
-          for (const run of harness.history.list()) {
-            if (RUN_TERMINAL_STATES.includes(run.state)) continue
+          for (const run of historySnapshot().runs) {
+            if (isTerminalRunState(run.state)) continue
             const session = projectSession.getSession(run.runtimeSessionId)
             if (!session) continue
             owned.push({
@@ -2480,7 +2531,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       sessionServices = async (runtimeSessionId, wanted) => {
         const session = projectSession?.getSession(runtimeSessionId)
         if (!session || session.archived) return []
-        const mode = sessionResourceMode(scope, runtimeSessionId)
+        const mode = sessionResourceModeOf(session, scope)
         if (mode === 'sandbox')
           return ((await sandboxForwards?.open(runtimeSessionId, wanted)) ?? []).map((forward) => ({
             host: '127.0.0.1',
@@ -2507,12 +2558,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       resolvePreview = async ({ runtimeSessionId, worktreeId, listenerId }) => {
         const initial = projectSession?.getSession(runtimeSessionId)
         if (!initial || initial.worktreeId !== worktreeId || initial.archived) return undefined
-        const mode = sessionResourceMode(scope, runtimeSessionId)
+        const mode = sessionResourceModeOf(initial, scope)
         if (mode !== 'host' && mode !== 'sandbox') return undefined
         const current = () => {
           const session = projectSession?.getSession(runtimeSessionId)
           return (
-            sessionResourceMode(scope, runtimeSessionId) === mode &&
+            sessionResourceModeOf(session, scope) === mode &&
             session?.archived === false &&
             session.generation === initial.generation &&
             session.version === initial.version &&
@@ -2554,8 +2605,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       ports: browserDevices.ports,
       sessionPorts: async (sessionId, worktreeId) => {
         const scope = input.scope!
-        const mode = sessionResourceMode(scope, sessionId)
         const session = projectSession?.getSession(sessionId)
+        const mode = sessionResourceModeOf(session, scope)
         const refuse = (code: DevError['code'], message: string): never => {
           throw {
             code,
@@ -2598,7 +2649,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         const verified = await sandboxSessions.previewListeners(sessionId, worktreeId)
         const current = projectSession?.getSession(sessionId)
         if (
-          sessionResourceMode(scope, sessionId) !== 'sandbox' ||
+          sessionResourceModeOf(current, scope) !== 'sandbox' ||
           current?.archived !== false ||
           current.version !== session.version ||
           current.generation !== session.generation ||
