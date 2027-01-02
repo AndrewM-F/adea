@@ -813,7 +813,7 @@ export function createDesktopStreamTransport(options: {
     // so invokes go one at a time, never raced. Text typed while one is in
     // flight leaves together in the next one: a round trip per character
     // otherwise lags further behind the typist with every key.
-    const outgoing: PendingFrame[] = []
+    const outgoing: (PendingFrame | undefined)[] = []
     let outgoingHead = 0
     let delivering = false
     function enqueue(pending: PendingFrame): void {
@@ -859,6 +859,8 @@ export function createDesktopStreamTransport(options: {
     /** The oldest frame, with the typed text that directly follows it when it is typed text too. */
     function takeBatch(): PendingFrame[] {
       const firstPending = outgoing[outgoingHead]!
+      // The batch owns this frame now; do not retain its bytes until the next compaction.
+      outgoing[outgoingHead] = undefined
       outgoingHead += 1
       if (grant.protocol !== 'terminal-bytes-v1') {
         compactOutgoing()
@@ -889,6 +891,7 @@ export function createDesktopStreamTransport(options: {
         if (size + nextBytes > grant.maxFrameBytes) break
         size += nextBytes
         expectedSequence = nextSequence + BigInt(nextBytes)
+        outgoing[outgoingHead] = undefined
         outgoingHead += 1
         batch.push(nextPending)
       }
