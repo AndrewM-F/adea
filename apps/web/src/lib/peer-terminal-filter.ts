@@ -19,15 +19,58 @@ const SUB = 0x1a
 const C1_LEAD = 0xc2
 const C1_ST = 0x9c
 const C1_OSC = 0x9d
-/** DCS, SOS, PM and APC, as 8-bit C1 controls. */
-const C1_STRINGS: ReadonlySet<number> = new Set([0x90, 0x98, 0x9e, 0x9f])
-/** DCS, SOS, PM and APC after ESC: `P`, `X`, `^`, `_`. */
-const ESC_STRINGS: ReadonlySet<number> = new Set([0x50, 0x58, 0x5e, 0x5f])
-/** Titles (0, 1, 2), palette and default colors (4, 10, 11, 12 and their resets), prompt marks. */
-const KEPT_OSC: ReadonlySet<number> = new Set([0, 1, 2, 4, 10, 11, 12, 104, 110, 111, 112, 133])
+const OSC = 0x5d
+const ST_FINAL = 0x5c
+const OSC_SEPARATOR = 0x3b
 const MAX_OSC_DIGITS = 5
+/** An OSC introducer (ESC ] or C2 9D) plus at most five digits. */
+const MAX_HELD = 2 + MAX_OSC_DIGITS
 
-type State = 'ground' | 'esc' | 'c1' | 'osc' | 'drop' | 'drop-esc' | 'drop-c1'
+const GROUND = 0
+const ESCAPE = 1
+const C1_START = 2
+const OSC_STATE = 3
+const DROP = 4
+const DROP_ESCAPE = 5
+const DROP_C1 = 6
+
+type State =
+  | typeof GROUND
+  | typeof ESCAPE
+  | typeof C1_START
+  | typeof OSC_STATE
+  | typeof DROP
+  | typeof DROP_ESCAPE
+  | typeof DROP_C1
+
+/** DCS, SOS, PM and APC after ESC: `P`, `X`, `^`, `_`. */
+const isEscString = (byte: number): boolean =>
+  byte === 0x50 || byte === 0x58 || byte === 0x5e || byte === 0x5f
+
+/** DCS, SOS, PM and APC as 8-bit C1 controls. */
+const isC1String = (byte: number): boolean =>
+  byte === 0x90 || byte === 0x98 || byte === 0x9e || byte === 0x9f
+
+/** Titles (0, 1, 2), palette and default colors (4, 10, 11, 12 and their resets), prompt marks. */
+const isKeptOsc = (code: number): boolean => {
+  switch (code) {
+    case 0:
+    case 1:
+    case 2:
+    case 4:
+    case 10:
+    case 11:
+    case 12:
+    case 104:
+    case 110:
+    case 111:
+    case 112:
+    case 133:
+      return true
+    default:
+      return false
+  }
+}
 
 export type PeerOutputFilter = Readonly<{
   /** The bytes now decided: blanked where a sequence was dropped, held back where undecided. */
@@ -37,147 +80,175 @@ export type PeerOutputFilter = Readonly<{
 }>
 
 export function createPeerOutputFilter(): PeerOutputFilter {
-  let state: State = 'ground'
-  let held: number[] = []
-  let digits = ''
-  let out: number[] = []
-  const emit = (...values: number[]) => {
-    for (const value of values) out.push(value)
-  }
-  const blank = (count: number) => {
-    for (let i = 0; i < count; i += 1) out.push(0)
-  }
-
-  const step = (byte: number): void => {
-    switch (state) {
-      case 'ground':
-        if (byte === ESC || byte === C1_LEAD) {
-          held = [byte]
-          state = byte === ESC ? 'esc' : 'c1'
-        } else emit(byte)
-        return
-      case 'esc':
-        if (byte === 0x5d) {
-          held.push(byte)
-          digits = ''
-          state = 'osc'
-        } else if (ESC_STRINGS.has(byte)) {
-          blank(held.length + 1)
-          held = []
-          state = 'drop'
-        } else if (byte === ESC || byte === C1_LEAD) {
-          emit(...held)
-          held = [byte]
-          state = byte === ESC ? 'esc' : 'c1'
-        } else {
-          emit(...held, byte)
-          held = []
-          state = 'ground'
-        }
-        return
-      case 'c1':
-        if (byte === C1_OSC) {
-          held.push(byte)
-          digits = ''
-          state = 'osc'
-        } else if (C1_STRINGS.has(byte)) {
-          blank(held.length + 1)
-          held = []
-          state = 'drop'
-        } else if (byte === ESC || byte === C1_LEAD) {
-          emit(...held)
-          held = [byte]
-          state = byte === ESC ? 'esc' : 'c1'
-        } else {
-          emit(...held, byte)
-          held = []
-          state = 'ground'
-        }
-        return
-      case 'osc': {
-        if (byte >= 0x30 && byte <= 0x39 && digits.length < MAX_OSC_DIGITS) {
-          held.push(byte)
-          digits += String.fromCharCode(byte)
-          return
-        }
-        // The number is complete (or is not one): keep the sequence or blank it, then read this
-        // byte as the decided state would.
-        const keep =
-          digits !== '' &&
-          (byte === 0x3b || byte === BEL || byte === ESC || byte === C1_LEAD) &&
-          KEPT_OSC.has(Number(digits))
-        if (keep) {
-          // The rest of a kept OSC is plain text to this filter, so any introducer inside it is
-          // still read and decided here.
-          emit(...held)
-          state = 'ground'
-        } else {
-          blank(held.length)
-          state = 'drop'
-        }
-        held = []
-        step(byte)
-        return
-      }
-      case 'drop':
-        if (byte === BEL || byte === CAN || byte === SUB) {
-          blank(1)
-          state = 'ground'
-        } else if (byte === ESC) {
-          held = [byte]
-          state = 'drop-esc'
-        } else if (byte === C1_LEAD) {
-          held = [byte]
-          state = 'drop-c1'
-        } else blank(1)
-        return
-      case 'drop-esc':
-        if (byte === 0x5c) {
-          blank(2)
-          held = []
-          state = 'ground'
-        } else if (byte === ESC) {
-          // The first ESC only ended the string (tmux doubles ESC inside its passthrough); the
-          // second may begin a new sequence.
-          blank(1)
-          held = [byte]
-          state = 'esc'
-        } else {
-          // ESC ends the string and begins a new sequence.
-          state = 'esc'
-          step(byte)
-        }
-        return
-      case 'drop-c1':
-        if (byte === C1_ST) {
-          blank(2)
-          held = []
-          state = 'ground'
-        } else if (byte >= 0x80 && byte <= 0x9f) {
-          // Any other C1 control ends the string too, and may begin a new one.
-          state = 'c1'
-          step(byte)
-        } else {
-          // A character in U+00A0 to U+00BF: part of the dropped string.
-          blank(2)
-          held = []
-          state = 'drop'
-        }
-    }
-  }
+  let state: State = GROUND
+  // Introducers and OSC digits are the only bytes ever held; the fixed buffer removes per-sequence
+  // array allocations from the hot path.
+  const held = new Uint8Array(MAX_HELD)
+  let heldLen = 0
+  let oscCode = 0
+  let oscDigits = 0
 
   return {
     push(bytes) {
-      out = []
-      for (const byte of bytes) step(byte)
-      return Uint8Array.from(out)
+      const len = bytes.length
+      // The common unchanged case: ground state with no held bytes and no sequence introducer.
+      if (state === GROUND && heldLen === 0) {
+        if (bytes.indexOf(ESC) === -1 && bytes.indexOf(C1_LEAD) === -1) return bytes.slice()
+      }
+
+      // Each input byte and each byte held from an earlier read can leave at most one output byte.
+      const out = new Uint8Array(len + heldLen)
+      let outPos = 0
+      let index = 0
+      while (index < len) {
+        const byte = bytes[index]!
+        switch (state) {
+          case GROUND:
+            while (index < len) {
+              const next = bytes[index]!
+              if (next === ESC || next === C1_LEAD) {
+                held[0] = next
+                heldLen = 1
+                state = next === ESC ? ESCAPE : C1_START
+                index += 1
+                break
+              }
+              out[outPos] = next
+              outPos += 1
+              index += 1
+            }
+            break
+          case ESCAPE:
+          case C1_START: {
+            const isEsc = state === ESCAPE
+            if (byte === (isEsc ? OSC : C1_OSC)) {
+              held[heldLen] = byte
+              heldLen += 1
+              oscCode = 0
+              oscDigits = 0
+              state = OSC_STATE
+              index += 1
+            } else if (isEsc ? isEscString(byte) : isC1String(byte)) {
+              outPos += heldLen + 1
+              heldLen = 0
+              state = DROP
+              index += 1
+            } else if (byte === ESC || byte === C1_LEAD) {
+              for (let cursor = 0; cursor < heldLen; cursor += 1) {
+                out[outPos] = held[cursor]!
+                outPos += 1
+              }
+              held[0] = byte
+              heldLen = 1
+              state = byte === ESC ? ESCAPE : C1_START
+              index += 1
+            } else {
+              for (let cursor = 0; cursor < heldLen; cursor += 1) {
+                out[outPos] = held[cursor]!
+                outPos += 1
+              }
+              heldLen = 0
+              out[outPos] = byte
+              outPos += 1
+              state = GROUND
+              index += 1
+            }
+            break
+          }
+          case OSC_STATE: {
+            if (byte >= 0x30 && byte <= 0x39 && oscDigits < MAX_OSC_DIGITS) {
+              held[heldLen] = byte
+              heldLen += 1
+              oscCode = oscCode * 10 + (byte - 0x30)
+              oscDigits += 1
+              index += 1
+              break
+            }
+            // The number is complete (or is not one): keep the sequence or blank it, then read this
+            // byte as the decided state would.
+            const keep =
+              oscDigits > 0 &&
+              (byte === OSC_SEPARATOR || byte === BEL || byte === ESC || byte === C1_LEAD) &&
+              isKeptOsc(oscCode)
+            if (keep) {
+              // The rest of a kept OSC is plain text to this filter, so any introducer inside it is
+              // still read and decided here.
+              for (let cursor = 0; cursor < heldLen; cursor += 1) {
+                out[outPos] = held[cursor]!
+                outPos += 1
+              }
+              heldLen = 0
+              state = GROUND
+            } else {
+              // Blanked bytes stay zero in the fresh output buffer.
+              outPos += heldLen
+              heldLen = 0
+              state = DROP
+            }
+            break
+          }
+          case DROP:
+            if (byte === BEL || byte === CAN || byte === SUB) {
+              outPos += 1
+              state = GROUND
+            } else if (byte === ESC) {
+              held[0] = byte
+              heldLen = 1
+              state = DROP_ESCAPE
+            } else if (byte === C1_LEAD) {
+              held[0] = byte
+              heldLen = 1
+              state = DROP_C1
+            } else {
+              outPos += 1
+            }
+            index += 1
+            break
+          case DROP_ESCAPE:
+            if (byte === ST_FINAL) {
+              outPos += 2
+              heldLen = 0
+              state = GROUND
+              index += 1
+            } else if (byte === ESC) {
+              // The first ESC only ended the string (tmux doubles ESC inside its passthrough); the
+              // second may begin a new sequence.
+              outPos += 1
+              held[0] = ESC
+              heldLen = 1
+              state = ESCAPE
+              index += 1
+            } else {
+              // ESC ends the string and begins a new sequence.
+              state = ESCAPE
+            }
+            break
+          case DROP_C1:
+            if (byte === C1_ST) {
+              outPos += 2
+              heldLen = 0
+              state = GROUND
+              index += 1
+            } else if (byte >= 0x80 && byte <= 0x9f) {
+              // Any other C1 control ends the string too, and may begin a new one.
+              state = C1_START
+            } else {
+              // A character in U+00A0 to U+00BF: part of the dropped string.
+              outPos += 2
+              heldLen = 0
+              state = DROP
+              index += 1
+            }
+            break
+        }
+      }
+      return outPos === out.length ? out : out.subarray(0, outPos)
     },
     flush() {
-      out = []
-      blank(held.length)
-      held = []
-      state = 'ground'
-      return Uint8Array.from(out)
+      const out = new Uint8Array(heldLen)
+      heldLen = 0
+      state = GROUND
+      return out
     },
   }
 }
