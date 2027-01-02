@@ -835,8 +835,7 @@ test('ui.state and ui.snapshot preserve exact summaries, ordering, filtering and
 
 test('resolution, input typing, keys, navigation, eval and wait preserve their contracts', async () => {
   const m = counts()
-  const input = element(m, {
-    input: 'input',
+  const input = new FakeInput(m, {
     value: 'old',
     attrs: { 'aria-label': '  Name field new  ', placeholder: 'Type name' },
   })
@@ -1178,4 +1177,26 @@ test('stop restores capture, unsubscribes, ignores late events and allows a clea
   expect(state).toMatchObject({ ok: true, result: { title: 'Fixture' } })
   expect(restarted.fixture.listenerCount('error')).toBe(1)
   expect(restarted.fixture.m.listenCalls).toBe(1)
+})
+
+test('a console wrapper kept by another observer records only during its bridge lifetime', async () => {
+  const bridge = startBridge()
+  await drain()
+  const previousWarn = console.warn
+  const previousError = console.error
+  console.warn = (...args) => previousWarn(...args)
+  console.error = (...args) => previousError(...args)
+
+  stopDevControlBridge()
+  console.warn('while stopped')
+  startDevControlBridge(bridge.fixture.target as unknown as Window)
+  await drain()
+  console.error('after restart')
+  const reply = await invokeCommand(bridge.shell, 'ui.console')
+  expect(bridge.warnCalls).toEqual([['while stopped']])
+  expect(bridge.errorCalls).toEqual([['after restart']])
+  expect(reply.result).toMatchObject({
+    totalBuffered: 1,
+    entries: [{ level: 'error', message: 'after restart' }],
+  })
 })

@@ -123,17 +123,17 @@ function onUnhandledRejection(event: PromiseRejectionEvent): void {
   recordConsole('error', ['Unhandled rejection:', event.reason])
 }
 
-function installConsoleCapture(target: Window): () => void {
+function installConsoleCapture(target: Window, lifecycle: BridgeLifecycle): () => void {
   const originalError = globalThis.console.error
   const originalWarn = globalThis.console.warn
   const origError = originalError.bind(globalThis.console)
   const origWarn = originalWarn.bind(globalThis.console)
   const consoleError = (...args: unknown[]) => {
-    recordConsole('error', args)
+    if (!lifecycle.stopped) recordConsole('error', args)
     origError(...args)
   }
   const consoleWarn = (...args: unknown[]) => {
-    recordConsole('warn', args)
+    if (!lifecycle.stopped) recordConsole('warn', args)
     origWarn(...args)
   }
   globalThis.console.error = consoleError
@@ -501,7 +501,7 @@ export function startDevControlBridge(target: Window = window): void {
   started = true
   const lifecycle: BridgeLifecycle = { stopped: false }
   activeLifecycle = lifecycle
-  lifecycle.cleanupConsole = installConsoleCapture(target)
+  lifecycle.cleanupConsole = installConsoleCapture(target, lifecycle)
 
   void listen<ControlRequestPayload>(DEV_CONTROL_UI_REQUEST_EVENT, ({ payload }) => {
     if (lifecycle.stopped) return
