@@ -45,8 +45,7 @@ statuses. See the Dev Runtime spec's structured activity producer contract.
 
 The focused `dev-runtime-browser` entry re-exports the existing canonical CBOR
 decoder and lean envelope decoder without evaluating complete event admission.
-Full history and host admission continue to use `decodeRuntimeEvent` through
-`dev-runtime-wire`; no history validation or provenance check is replaced.
+Full history and host admission use `decodeRuntimeEvent` from `dev-runtime-wire`.
 
 The complete Dev Runtime entry exports the `FollowUpQueueRequest`,
 `FollowUpQueueSnapshot`, and `FollowUpQueueEventPayload` types. Host and queue

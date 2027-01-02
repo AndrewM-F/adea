@@ -1,7 +1,7 @@
-# Web Host Validation
+# Web host validation
 
-Use the toolchain pinned in the repository manifest and mise configuration, with
-`bun install --frozen-lockfile`. Run commands from the repository root unless a
+The checks to run before a change to the web host. Use the toolchain that
+`.mise.toml` pins, with `bun install --frozen-lockfile`. Run commands from the repository root unless a
 package directory is specified.
 
 ## Source and build checks
@@ -30,6 +30,6 @@ stream disconnect behavior.
 ## Evidence
 
 Record the tested commit, actual commands, results, and any skipped checks with
-the change. A prior migration's task counts, runtime versions, screenshots, or
-performance measurements are not current acceptance evidence. Hosted sign-in and
+the change. Counts, versions, screenshots and measurements from an earlier change are
+not evidence for this one. Hosted sign-in and
 native acceptance must be verified separately on their intended artifacts.

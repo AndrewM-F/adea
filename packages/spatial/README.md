@@ -17,10 +17,9 @@ telemetry validation without a rendering engine, binaries, or secrets.
   engine's `scenes/sim/assets/`; staged into the web public dir by
   `scripts/build/assets/sync-assets.ts`.
 
-Tracked scene data is a
-public mirror, not proof that every file matches a particular private source
-revision or distributed pack. Manifest and payload acceptance need separate
-checks against the intended pack.
+The tracked scene data is a public mirror. It does not prove that every file matches a
+particular private source revision or distributed pack; check manifests and payloads
+against the intended pack separately.
 
 ## Hosted Agent Sim bridge (`@adea-ai/spatial/sim-bridge`)
 
@@ -87,4 +86,4 @@ own: callers pass `MessageEvent`-shaped values in and post through `postToFrame`
 
 Not part of this package: the hosted entry, the backend endpoints, the private backing
 origin that authorizes assets before serving cached responses, and any credentials or
-deployment. Those are separate work.
+deployment.

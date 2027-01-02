@@ -13,30 +13,26 @@ membership-checked device workspace scope for the Dev runtime (see
 [Device workspace scope](#device-workspace-scope)). It does not change the
 sign-in handoff below.
 
-> **Implementation note (2026-09-13):** the desktop shell is Electrobun (Bun;
-> the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
-> The shell implements the
-> auth command family in `apps/desktop/shell/src/commands.ts`
-> (`desktop_auth_start` opens the URL in the system browser;
-> `desktop_auth_take_callback` is a single read-and-clear). The single web UI
-> runs in the shell through `apps/web/src/lib/desktop-runtime.ts` and
-> `apps/web/src/components/desktop-workspace-entry.tsx`; the shell serves the
-> web app's SPA build on loopback
-> (`apps/desktop/scripts/client.ts` → `apps/web/dist-desktop/client`), and
-> the client's in-app cloud calls ride the shell's same-origin `/api` proxy
-> (`apps/desktop/shell/src/cloud-proxy.ts`). The packaged `adea://auth/callback`
-> receiver is carried by the shell
-> (`apps/desktop/shell/src/auth-callback.ts` validates and queues the callback;
-> `apps/desktop/shell/src/auth-callback-channel.ts` subscribes to Electrobun's
-> `open-url` event), and the scheme is declared for packaging in
-> `apps/desktop/shell/electrobun.config.ts` (`app.urlSchemes`). That
-> declaration reaches the built bundle: the generated macOS app carries
-> `CFBundleURLTypes` → `CFBundleURLSchemes` = `adea` in its
-> `Contents/Info.plist` (pinned by
-> `apps/desktop/tests/packaged-scheme-target.test.ts`). Making macOS hand a
-> callback to an INSTALLED app still belongs to the signed packaging/release
-> lane; the shell carries the source configuration, the receiver, and the
-> bundle's registration entry, not the live registration.
+The desktop shell is Electrobun (Bun): the system webview on macOS (WKWebView) and
+Windows (WebView2), and the bundled CEF on Linux; see
+[ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
+
+- The shell implements the auth command family in
+  `apps/desktop/shell/src/commands.ts`. `desktop_auth_start` opens the URL in the system
+  browser; `desktop_auth_take_callback` is a single read-and-clear.
+- The one web UI runs in the shell through
+  `apps/web/src/lib/desktop-runtime.ts` and
+  `apps/web/src/components/desktop-workspace-entry.tsx`. The shell serves the web app's SPA
+  build on loopback (`apps/desktop/scripts/client.ts` builds `apps/web/dist-desktop/client`),
+  and the client's cloud calls go through the shell's same-origin `/api` proxy
+  (`apps/desktop/shell/src/cloud-proxy.ts`).
+- `apps/desktop/shell/src/auth-callback.ts` validates and queues the
+  `adea://auth/callback` URL; `apps/desktop/shell/src/auth-callback-channel.ts` subscribes to
+  Electrobun's `open-url` event.
+- `app.urlSchemes` in `apps/desktop/shell/electrobun.config.ts` declares `adea`,
+  which gives the macOS bundle its `CFBundleURLTypes` entry (pinned by
+  `apps/desktop/tests/packaged-scheme-target.test.ts`). That entry is not proof that macOS
+  hands a callback to an installed app; the packaging and release lane owns that check.
 
 ## Current storage boundary
 
@@ -124,35 +120,32 @@ lead-turn or Core execution authority: project chats retain the existing product
 conversation contract, while Pi lead conversations remain direct-agent chats.
 
 Sign-in is an upgrade, never a gate. The shell mints a durable device-local
-identity on first boot — a guest scope triple (account, workspace, runtime
+identity on first boot: a guest scope triple (account, workspace, runtime
 node) of random UUIDs persisted owner-only at `dev-runtime/identity/local.json`
-in the shell data directory — and every Dev Runtime command authorizes against
+in the shell data directory. Every Dev Runtime command authorizes against
 it when no cloud binding exists. The identity is created by the shell, never
 asserted by the renderer, so the "renderer never self-asserts a scope" rule
 holds with no account in the picture; a command naming any other scope is
 refused `channel_unauthorized` exactly as before. The guest scope is never
 rotated or deleted: projects, sessions, worktrees, and history keyed to it
 survive restarts and every sign-in/sign-out cycle. `local-copy.json` beside it
-holds the same record and stands in when `local.json` is damaged. A damaged
+holds the same record: when `local.json` is damaged or missing, the identity is
+restored from it and the damaged file is kept aside. A damaged
 binding, membership or selection file is set aside (`.corrupt-<time>`) and the
 shell starts without it; the next selection proves it again.
-
-Because everything local is keyed to it, the shell keeps a second copy in
-`dev-runtime/identity/local-copy.json`. When `local.json` is damaged or missing,
-the same identity is restored from the copy and the damaged file is kept aside.
 
 Cloud sign-in supersedes the guest scope until sign-out. `desktop_identity_bind`
 keeps its full cloud verification (credential liveness, workspace membership,
 node pairing); a successful bind notifies the composition, which revokes every
 channel minted under the guest scope. Sign-out (`desktop_identity_unbind`)
 drops the cloud binding, revokes its channels, and returns to the SAME
-device-local scope — the signed-out surface is alive, not stranded.
+device-local scope, so the signed-out app keeps working.
 `ensureNodeEligible` re-proves against the cloud only while a cloud binding is
 active; the device-local node is the shell's own machine, where the shell is
 the eligibility authority.
 
 `desktop_identity_scope` therefore always answers with the active scope, and
-`identityKind()` reports `guest` or `cloud` — surfaces read that to keep
+`identityKind()` reports `guest` or `cloud`. Surfaces read that to keep
 sign-in an optional entry point for features that genuinely require an account
 (remote linking, mobile companion), not a first-run wall.
 
@@ -400,17 +393,14 @@ no fragment, carrying exactly `code`, `nonce`, and `state` for success, or
 `error=early_access`, `nonce`, and `state` for denial. Both forms must match an
 unexpired, unused pending attempt. A denial consumes only that attempt, never
 creates or removes a session, and cannot contain a code or other parameters.
-The browser and native shell changes must ship together for denial recovery;
-older shells safely reject the new denial form. Legacy unbound error fragments
+Error fragments not bound to an attempt
 show the browser notice without opening a native callback. A valid callback is
 queued **once**, and the main window is brought to the front. On macOS callbacks
 arrive through Electrobun's `open-url` event. On Linux and Windows they arrive
 through the shell's instance socket or pipe, or as a launch argument when the app
 was not running (below).
 
-> **Electrobun shell (2026-10-19):** `apps/desktop/shell/src/auth-callback.ts`
-> enforces this contract — exactly `adea://auth/callback`, no credentials, no
-> fragment, exactly the success or denial parameter triple above — and probes the pending PKCE
+> `apps/desktop/shell/src/auth-callback.ts` enforces this contract and probes the pending PKCE
 > attempt on a clone of the shared
 > `packages/auth/src/desktop.ts` binding, so the renderer's consume stays the
 > authoritative single-use step. A validated callback is queued once into
@@ -615,8 +605,7 @@ keyring.
 `desktop_auth_*`, `desktop_user_session_*`, and `desktop_temporary_workspace_*`
 exist only in the shell's `handlers` registry
 (`apps/desktop/shell/src/commands.ts`), which the bundled main window reaches
-through `/__adea/invoke`. Since M10 #33 that path is no longer an open
-authority: the injected bridge performs `dev.runtime.handshake.v1` with a
+through `/__adea/invoke`. The injected bridge performs `dev.runtime.handshake.v1` with a
 single-use launch bootstrap and signs every request with a per-channel HMAC
 (`apps/desktop/shell/src/dev-runtime/channel/`); unauthenticated,
 cross-origin, rebinding, replayed, and tampered requests fail closed with
@@ -633,7 +622,7 @@ launch bootstrap itself is delivered only with document loads that present
 trusted browser fetch metadata, so a header-less local process cannot
 retrieve it from the served HTML. The bulk-stream relay family
 `desktop_file_stream_open`, `desktop_file_stream_frame`, and
-`desktop_file_stream_close` (Dev Runtime #399) composes in the shell entry
+`desktop_file_stream_close` composes in the shell entry
 alongside the identity family. It needs the channel authority and gateway
 instead of the `commands.ts` registry, and re-proves the channel binding on every
 operation: `open` consumes the attach through the authority's real

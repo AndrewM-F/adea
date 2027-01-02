@@ -29,8 +29,7 @@ The Capacitor CLI needs Node 24 or later. Android builds need JDK 21 and the And
 37). The Android emulator reaches this computer at `http://10.0.2.2:<port>`.
 
 `sync` writes the chosen build's id, name and version to files Gradle and Xcode read (not committed),
-puts its web address into each app's copy of the offline page,
-and rewrites the plugin paths Capacitor generates so no versioned Bun cache path is committed.
+puts its web address into each app's copy of the offline page, and rewrites the plugin paths Capacitor generates so no versioned Bun cache path is committed.
 
 ## What the app may do
 
@@ -90,8 +89,7 @@ real one: run it on an emulator without a screen lock, because it sets a PIN and
 ## Versions
 
 The app adds `OctyShell/<bridge version> (<channel>)`, with `; push` when the build can register for
-notifications, to its user agent. Raise `BRIDGE_VERSION` when a
-plugin is added or changes. The web client asks for an update when the app is older than its
+notifications, to its user agent. Raise `BRIDGE_VERSION` when a plugin is added or changes. The web client asks for an update when the app is older than its
 `MIN_BRIDGE_VERSION`, so raise that only after the stores carry the new app.
 
 The interface updates with each web deploy, and rolling that deploy back rolls the interface back.

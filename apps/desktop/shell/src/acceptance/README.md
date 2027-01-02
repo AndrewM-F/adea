@@ -1,7 +1,9 @@
-# Installed acceptance worker: source checkpoint
+# Installed acceptance worker
 
-The production shell entry and release configuration remain unchanged. A
-separate proposed acceptance configuration names a generated Worker bootstrap.
+This is source for an acceptance build of the desktop app that cannot run yet: the
+native patch stops before any view exists, and the admission gate is closed. The
+production shell entry and release configuration do not use it. A separate
+acceptance configuration names a generated Worker bootstrap.
 The entry generator pins the exact shell source SHA-256, injects a fresh
 in-memory auth port and an unavailable vault port, and writes both generated
 entries exclusively. A source change invalidates the digest and requires a new
@@ -10,13 +12,11 @@ acknowledgement (lease verified, CEF absent; ABI 2) before dynamically importing
 the shell Worker; static shell imports therefore do
 not execute before that barrier.
 
-The proposed acceptance-only native patch
+The acceptance-only native patch
 (`patches/electrobun-2.0.5-acceptance-native.patch`) applies to Electrobun
 v2.0.5, commit `d06abc9edf0b4e55116129cabbfe17bf89e11791`, the version the
-shell pins. It was ported from the 2.0.1 patch hunk by hunk with the same
-guards; 2.0.5's new `appdata://` protocol is refused as well, both when a view
-asks for it and if its reader is reached. Since the 2026-11-25 renderer change it runs
-only on a macOS bundle without CEF: the event loop refuses a bundle with CEF,
+shell pins. It refuses the `appdata://` protocol, both when a view asks for it and
+if its reader is reached. It runs only on a macOS bundle without CEF: the event loop refuses a bundle with CEF,
 `initializeCEF` is a hard stop, and there is no CEF root to select. It only
 allows one native WKWebView backed by a nonpersistent store; the native check
 happens before scheduling navigation and the Worker later checks the view ID
@@ -29,7 +29,7 @@ locks, a competing holder, collisions, changed modes, replaced entries,
 symlinks and any entry in the root besides the lease file. Lock checks establish an instantaneous
 observation, not uninterrupted ownership across a probe-to-relock race. The
 runner validates inherited descriptor identities, forwards them as descriptors
-3–5, and hashes the installed library against a supplied build digest before
+3 to 5, and hashes the installed library against a supplied build digest before
 starting a child. The supplied digest alone is not build provenance. The
 source-only `run_with_native_lease` helper creates the lease, passes it to a
 cooperative runner and waits for that runner before closing its own descriptors.
@@ -64,7 +64,7 @@ while its parent was alive. A separate orphaned-descendant control encountered
 `EPERM` on the group-liveness check after the parent had exited; its termination
 could not be confirmed. The fixture does not claim that case passed.
 
-This is **not yet runnable native acceptance**. Root must review the recorded
+This is **not yet runnable native acceptance**. A maintainer must review the recorded
 pinned compile inputs and output alongside the exact receipt and artifact; the
 local observation is not a signed compiler attestation, but it can be evaluated
 within the cooperative reviewed-artifact boundary. Verifying the full packaged
@@ -82,9 +82,6 @@ operation or browser-profile access. The installed-app acceptance guard remains
 closed. Full installed Chat/Dev, persistent-restart, accessibility, performance
 and soak acceptance remain open. The [Chat certification evidence map](../../../../../docs/guides/chat-certification-evidence-map.md)
 tracks each #536 row and the executable work still needed.
-The first native canary review checklist
-identifies the separate no-LaunchServices operation and its unresolved source
-gates; it does not authorize or provide a runnable native command.
 
 The patch also stops Electrobun's CEF render-process hooks (macOS, Linux and
 Windows helpers, and the Linux wrapper's unused handler) installing

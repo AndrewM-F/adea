@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://adea.dev/download/"><strong>Download for macOS and Linux</strong></a> ·
+  <a href="https://adea.dev/download/"><strong>Download for macOS, Linux and Windows</strong></a> ·
   <a href="https://adea.dev/docs/">Docs</a> ·
   <a href="https://adea.dev">Website</a> ·
   <a href="https://gitlab.com/adea-ai/ade/adea/-/work_items">Issues</a>
@@ -170,7 +170,8 @@ The desktop app is in Alpha: expect rough edges. The phone apps are in Developer
 
 [Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon or Intel (`.dmg`),
 Linux on x64 or ARM64 (`.deb` or AppImage) or Windows on x64. The download page lists what each Linux
-build needs.
+build needs. On Linux x64 you can also install and update Adea from its
+[APT, DNF and pacman repositories](https://adea.dev/docs/start/install/#linux-package-repositories).
 
 Or install from a terminal on macOS or Linux. This takes the newest Stable release, or the newest
 Daily while there is no Stable yet:

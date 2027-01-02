@@ -3,20 +3,18 @@
 The web host for the Adea browser workspace: a TanStack Start Worker built with
 Vite and the Cloudflare Vite plugin.
 
-**Deploy:** `bun run deploy` from `apps/web`. See [CLOUDFLARE.md](../CLOUDFLARE.md) for
-Worker setup, secrets, and caching.
+**Deploy:** every merge to `main` deploys it; `bun run deploy` from `apps/web` is the
+manual path. See [CLOUDFLARE.md](../CLOUDFLARE.md) for Worker setup, secrets, and caching.
 
 ## Architecture
 
 - `src/start/worker.ts` is the Worker entry. It captures Cloudflare bindings
-  (Hyperdrive), enforces the migration-era HTTP policy for dynamic responses,
+  (Hyperdrive), enforces the HTTP policy for dynamic responses,
   and runs the account entry policy before any workspace document is rendered.
-  Requests for the unsupported root scripts `/wp-login.php` and `/xmlrpc.php`
-  receive a small private/no-store 404 before document rendering. API paths,
-  invitation paths and auth return targets retain their existing handlers.
-  Secret-store hydration still precedes this policy; the rejection avoids SSR,
-  not all upstream Worker work. HEAD returns the same status/private headers
-  with an empty body; GET and POST retain the small text response.
+  Requests for `/wp-login.php` and `/xmlrpc.php`, which Adea does not serve,
+  get a small private, no-store 404 before any document is rendered. Secrets are
+  read before this policy runs, so the 404 saves the rendering, not all of the
+  Worker's work. HEAD gets the same status and headers with an empty body.
 - `src/start/routes/` holds the route tree: the root document, the auth
   documents and every API route. API routes are ordinary `createFileRoute(...)`
   files with `server.handlers` (`GET`/`POST`/`PATCH`/`DELETE`/`OPTIONS`), for
@@ -65,18 +63,18 @@ runtime imports fail closed because their Tailwind sources cannot be proven.
 
 The shared utility host, command helper and lazy status models use one
 nonrecursive chunk group in `vite.config.ts`; shared UI primitives use another.
-Other pane components and model dependencies retain their existing boundaries,
-and model dependencies must not become Chat dependencies. Short internal names
-for the navigation-icon and shared-primitive groups reduce repeated preload-path
-bytes without changing those boundaries. The byte budgets are in
+Other pane components and model dependencies stay in their own chunks, and model
+dependencies must not become Chat dependencies. The navigation-icon and
+shared-primitive groups have short internal names, which saves bytes in the preload
+paths that repeat them. The byte budgets are in
 `scripts/build/client-bundle-budgets.ts`, and `start:verify` checks every
 route/startup closure.
-Runtime-contract grouping is nonrecursive so focused reply DTO dependencies keep
-their existing lazy boundaries. The lean envelope, kind discriminators, Unicode
-and CBOR length helpers stay together; complete event semantics remain a separate
-module so history admission does not pull its validators into unrelated utilities.
-Shared lazy badge and empty primitives co-locate with the existing lazy UI helpers,
-using the same grouping qualified on the runtime queue integration.
+
+Runtime-contract grouping is nonrecursive too, so reply DTO dependencies stay lazy.
+The lean envelope, kind discriminators, Unicode and CBOR length helpers stay
+together. Complete event semantics are a separate module, so history admission does
+not pull its validators into unrelated utilities. The shared lazy badge and empty
+primitives sit with the other lazy UI helpers.
 
 ## Entry policy
 
@@ -94,7 +92,7 @@ stripped from inbound requests first, so a caller cannot forge it;
 
 ## Validation
 
-Use Node 26.15.0 and Bun 1.5.0. From the repository root:
+Use the Node and Bun versions that `.mise.toml` pins. From the repository root:
 
 ```sh
 bun install --frozen-lockfile
@@ -107,9 +105,10 @@ bun run --cwd apps/web start:test:local
 bun run --cwd apps/web start:test:auth-worker # Local auth Worker test without browser E2E
 ```
 
-`start:verify` builds first because the tracked route tree is generated; rebuild
-it after adding a route before running typecheck. `start:check-bundle` reads the compiled client output plus the build
-plugin's module evidence and fails rather than reporting success without them.
+`start:verify` builds first because the tracked route tree is generated. After
+adding a route, rebuild before you run typecheck. `start:check-bundle` reads the
+compiled client output and the build plugin's module evidence, and fails when either
+is missing.
 Web and canonical desktop client builds fail if they render a shared UI module
 the selective Tailwind sources missed (`@adea-ai/ui/vite` checks the bundle).
 The client graph disallows database, auth-server, and Worker-entry modules;
@@ -168,8 +167,9 @@ override to the same test database when starting it.
 ### Visual regression
 
 `bun run test:e2e:visual` runs `apps/web/e2e/conventional-workspace.spec.ts`
-with the committed pixel baselines, `-darwin` on macOS and `-linux` on Linux. A UI change that moves pixels refreshes both sets with
-`--update-snapshots`; the spec mocks every API response and needs no database.
+with the committed pixel baselines, `-darwin` on macOS and `-linux` on Linux. A UI
+change that moves pixels refreshes both sets with `--update-snapshots`. The spec mocks
+every API response and needs no database.
 
 ### Hosted acceptance
 
@@ -220,10 +220,9 @@ delete user data.
 
 Both `wrangler.jsonc` and the release deploy configuration in
 `cloudflare.config.ts` opt in to Cloudflare's `enable_request_signal` flag so
-an incoming disconnect can reach the event route's existing abort handler. That
-handler stops the poll loop, releases its connection slot and lets the retained
-request scope close its database client after in-flight work settles. The route's
-authorization and cleanup ordering are unchanged.
+an incoming disconnect reaches the event route's abort handler. That handler stops
+the poll loop, releases its connection slot and lets the request scope close its
+database client once in-flight work settles.
 
 Disconnect notification is write-driven in the native local fixture. An idle
 connection can wait until the next 15-second heartbeat; this is not a promise of
@@ -238,6 +237,6 @@ stream database connection once, and issue zero SQL in three settled ten-second
 windows. The client closes its response, request and socket explicitly. The
 fixture passes no production credentials, restricts Worker outbound traffic to
 loopback, and removes only its own processes, database and compose volume.
-`start:test:local` includes this regression after the existing browser checks.
+`start:test:local` runs it after the browser checks.
 These local results do not establish current production CPU,
 Hyperdrive usage, hosted-database cost reductions, or browser hidden/resume behavior.

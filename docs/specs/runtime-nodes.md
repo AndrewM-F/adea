@@ -239,7 +239,7 @@ its members pair, which is a handful. It resolves each node with two queries per
 node, which is the right shape at that scale, if a consumer ever appears with
 thousands of nodes, paginate or batch it then rather than carrying a silent cap.
 
-## Control Plane connection discovery (M11 #37)
+## Control Plane connection discovery
 
 `GET .../runtime-nodes/:runtimeNodeId/connections` uses the same workspace
 `runtime.invoke` permission and desktop-origin guard as the node identity API.

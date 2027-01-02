@@ -13,17 +13,18 @@ swap, the post-exit helper) belongs to the framework and is tested there. Adea
 owns the wiring: which descriptor each channel reads, the trust root, the install
 tree, and how manager states reach the version dialog.
 
-> **Implementation note:** the desktop shell is Electrobun (Bun; the
-> system webview on macOS, CEF on Windows and Linux); see
-> [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/). Published
-> macOS builds are ad-hoc signed only: they have no Developer ID signature and are
-> not notarized. A release tag runs only the hosted GitHub route
-> (`.gitlab-ci.yml`), whose build refuses to start with a macOS signing
-> certificate (`scripts/release/build-hosted-desktop.sh`). The Developer ID and
-> notarization steps in `scripts/release/desktop-release.sh` belong to the older
-> tag jobs, which that route switches off. See
-> [Install the bundle as shipped](#install-the-bundle-as-shipped) for why the
-> bundle must not be re-signed.
+The desktop shell is Electrobun (Bun). Its window uses the system webview on macOS
+(WKWebView) and Windows (WebView2), and the bundled CEF on Linux
+(`apps/desktop/shell/src/desktop-renderer.ts`); see
+[ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
+
+Published macOS builds are ad-hoc signed only: they have no Developer ID signature and
+are not notarized. A release tag runs only the hosted GitHub route (`.gitlab-ci.yml`),
+whose build refuses to start with a macOS signing certificate
+(`scripts/release/build-hosted-desktop.sh`). The Developer ID and notarization steps in
+`scripts/release/desktop-release.sh` belong to the tag jobs that route switches off. See
+[Install the bundle as shipped](#install-the-bundle-as-shipped) for why the bundle must
+not be re-signed.
 
 The shell runs on stock Electrobun 2.0.5. Electrobun's `BrowserWindow` does
 not forward a `partition` to its view, so installed-app acceptance constructs
@@ -41,14 +42,14 @@ validates and persists it.
 
 | Channel (UI)     | Release channel | Releases                             | Descriptor               |
 | ---------------- | --------------- | ------------------------------------ | ------------------------ |
-| Stable (default) | stable          | the promoted daily                   | `stable-<platform>.json` |
-| Pre-release      | daily           | `v<version>` Release Please releases | `daily-<platform>.json`  |
+| Stable (default) | stable          | the promoted Daily                   | `stable-<platform>.json` |
+| Daily            | daily           | `v<version>` Release Please releases | `daily-<platform>.json`  |
 
 There are no dev releases. A stored `dev` choice in the CLI config reads as
 `daily`.
 
-`<platform>` is `macos-arm64`, `windows-x64` or `linux-x64`; any other host
-reports updates as `unavailable`. Releases are published to the release feed
+`<platform>` is `macos-arm64`, `macos-x64`, `windows-x64`, `linux-x64` or `linux-arm64`; any
+other host reports updates as `unavailable`. Releases are published to the release feed
 named by `releaseFeed` in `apps/desktop/release-config.json`
 (`https://adea.dev/releases/adea/`, Cloudflare R2). Discovery reads the channel
 pointer `channels/<channel>.json` (stable discovery reads
@@ -57,11 +58,6 @@ descriptor and payload from that release's `<tag>/` path under the same prefix. 
 the webview. The running version is the packaged app's version (the release
 version stamped at build time), with an `ADEA_APP_VERSION` override for
 local runs.
-
-Releases before `v0.112.0` used dated versions (`v2026.10.30`, `v2026.10.31-dev.1524`).
-Those sort above every `0.x` version, so an installed dated build never offers the
-switch; reinstall once from adea.dev or `install.sh`/`install.ps1`, and updates flow
-normally from there. There is no bridge in the updater.
 
 ## Trust chain
 
@@ -145,16 +141,6 @@ The framework manager's phases map onto the dialog's: `idle`, `checking`,
 `current`, `available`, `downloading`, `staging → installing`,
 `staged → installed` (with `restart_required`) and `failed`; a host with no
 supported platform is `unavailable`.
-
-## Installs from before the framework lane
-
-Installs from the previous Adea-owned lane poll a signed `latest.json` that the
-framework lane does not publish, so they never update in place. On the stable
-channel their fallback check still sees a newer promoted release that carries
-the macOS app archive under its unchanged name (`Adea-<tag>-macos-arm64.app.tar.zst`)
-and offers it; installing hands the user to the releases page to reinstall.
-Installs on the old pre-release or dev channels report a failed check. After one
-manual reinstall the app is on the framework lane.
 
 ## Install the bundle as shipped
 

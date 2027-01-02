@@ -5,7 +5,7 @@ scene identifiers and URL-to-scene parsing.
 
 ## Scene graph (`@adea-ai/app-core/scene-graph`)
 
-The UI-free data layer for Virtual view (M26). Virtual view is an abstraction of
+The UI-free data layer for Virtual view. Virtual view is an abstraction of
 Agent view, so it maps the read models Agent view already holds into a
 scene-entity graph and never owns product state:
 
