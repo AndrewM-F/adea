@@ -838,4 +838,76 @@ describe('desktop stream transport performance bounds', () => {
     expect(socket.bufferedAmount).toBe(0)
     expect(shell.listenerCount()).toBe(0)
   })
+
+  test.each([
+    [0x03, 1],
+    [0x61, 4],
+  ])('sustained input byte %s releases consumed queue slots', async (byte, batchSize) => {
+    const grant = makeGrant('00000000-0000-4000-8000-00000000fe0b', 'write', 'terminal-bytes-v1')
+    const shell = makeShell({ holdFrame: true })
+    const transport = createDesktopStreamTransport({ bridge: shell.bridge })!
+    const socket = transport.connect(grant, { onFrame: () => {}, onClose: () => {} })
+    await flush()
+    const frameBytes = 16 * 1024
+    let next = 0
+    const send = () =>
+      socket.send({
+        type: 'input',
+        sequence: String(next++ * frameBytes),
+        generation: 4,
+        bytes: new Uint8Array(frameBytes).fill(byte),
+      })
+
+    // Observe the actual queue by intercepting its first synchronous enqueue.
+    // No GC timing or heap statistics are needed to establish whether a slot holds a reference.
+    let outgoing: unknown[] | undefined
+    const push = spyOn(Array.prototype, 'push')
+    try {
+      send()
+    } finally {
+      const enqueue = push.mock.calls.findIndex(([item]) => {
+        const pending = item as { frame?: InputFrame; bytes?: number } | undefined
+        return (
+          pending?.frame?.type === 'input' &&
+          pending.frame.sequence === '0' &&
+          pending.bytes !== undefined
+        )
+      })
+      outgoing = push.mock.contexts[enqueue] as unknown[] | undefined
+      push.mockRestore()
+    }
+
+    try {
+      expect(outgoing).toBeDefined()
+      // Sustain a small nonempty backlog of single control frames or batches of printable input.
+      // After 77 invokes, stale references would retain more than 1 MiB of consumed input.
+      const queueSize = batchSize * 2
+      for (let index = 0; index < queueSize; index += 1) send()
+      for (let index = 0; index < 77; index += 1) {
+        expect(shell.heldFrame).toBeDefined()
+        shell.heldFrame!.release()
+        await flush()
+        for (let count = 0; count < batchSize; count += 1) send()
+      }
+
+      expect(shell.frameInvokes).toHaveLength(78)
+      expect(socket.bufferedAmount).toBeLessThan(300 * 1024)
+      const pending = outgoing!.filter(Boolean) as { frame: InputFrame }[]
+      expect(pending.map(({ frame }) => frame.sequence)).toEqual(
+        Array.from({ length: queueSize }, (_, index) =>
+          String((next - queueSize + index) * frameBytes)
+        )
+      )
+      for (let index = 0; index < shell.frameInvokes.length; index += 1) {
+        const sequence = index === 0 ? 0 : 1 + (index - 1) * batchSize
+        expect(shell.frameInvokes[index]!.frame.sequence).toBe(String(sequence * frameBytes))
+      }
+    } finally {
+      socket.close(1000, 'done')
+      shell.heldFrame?.release()
+      await flush()
+    }
+    expect(socket.bufferedAmount).toBe(0)
+    expect(shell.listenerCount()).toBe(0)
+  })
 })
