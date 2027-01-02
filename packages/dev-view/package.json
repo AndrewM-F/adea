@@ -442,7 +442,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
-    "@iconify-json/thesvg-color": "^1.2.36",
+    "@iconify-json/thesvg-color": "1.2.36",
     "@solidjs/vite-plugin": "3.0.1",
     "vite": "^8.3.7"
   }
