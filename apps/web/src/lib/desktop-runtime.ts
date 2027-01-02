@@ -95,25 +95,17 @@ let runtime: DesktopRuntime | undefined
 
 type LiveSession = ReturnType<typeof createLiveDesktopSession>
 
-function desktopClientOptions(
-  live: LiveSession,
-  session?: DesktopSession,
-  temporaryCredential?: string
-) {
-  return {
+function createClient(live: LiveSession, session?: DesktopSession, temporaryCredential?: string) {
+  return createApiClient({
     // Same-origin through the shell's cloud proxy (apps/desktop/shell/src/cloud-proxy.ts).
     baseUrl: '/api',
     client: 'desktop' as const,
     getDesktopSession: session
       ? () => ({ credential: live.current(session).credential, sessionId: session.sessionId })
       : undefined,
-    ...(session ? { fetchImpl: live.fetch(() => session) } : {}),
+    fetchImpl: session ? live.fetch(() => session) : undefined,
     getTemporaryCredential: temporaryCredential ? () => temporaryCredential : undefined,
-  }
-}
-
-function createClient(live: LiveSession, session?: DesktopSession, temporaryCredential?: string) {
-  return createApiClient(desktopClientOptions(live, session, temporaryCredential))
+  })
 }
 
 function createAccountDirectoryClient(
@@ -138,7 +130,7 @@ function createAccountDirectoryClient(
             : undefined
         }
       : undefined,
-    ...(session ? { fetchImpl: live.fetch(() => untrack(session)) } : {}),
+    fetchImpl: session ? live.fetch(() => untrack(session)) : undefined,
     getTemporaryCredential: temporaryCredential ? () => temporaryCredential : undefined,
   })
 }
@@ -176,6 +168,11 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     vault: sessionVault,
   })
   const live = createLiveDesktopSession({ recheck: (refused) => sessionManager.recheck(refused) })
+  // Parsed once on first use, not at load: the cloud origin is immutable for this
+  // runtime, and invalid origins still fail on the call that needs them.
+  let cachedDeleteAccountUrl: string | undefined
+  let cachedPromptLinkPrefix: string | undefined
+  let cachedGuestLinkOrigin: string | undefined
 
   return Object.freeze({
     beginAuthorization: () => authorizationManager.begin(),
@@ -183,10 +180,13 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     consumeAuthorization: (rawCallbackUrl: string) => authorizationManager.consume(rawCallbackUrl),
     authorizationUrl: (attempt: DesktopAuthorizationAttempt) =>
       createDesktopAuthorizationUrl(cloudOrigin, attempt),
-    deleteAccountUrl: () => new URL('/auth/delete-account', cloudOrigin).toString(),
-    promptLinkUrl: (payload: string) =>
-      `${new URL('/', cloudOrigin).toString()}#prompt/v1/${payload}`,
-    guestLinkOrigin: () => new URL(cloudOrigin).origin,
+    deleteAccountUrl: () =>
+      (cachedDeleteAccountUrl ??= new URL('/auth/delete-account', cloudOrigin).toString()),
+    promptLinkUrl: (payload: string) => {
+      cachedPromptLinkPrefix ??= `${new URL('/', cloudOrigin).toString()}#prompt/v1/`
+      return `${cachedPromptLinkPrefix}${payload}`
+    },
+    guestLinkOrigin: () => (cachedGuestLinkOrigin ??= new URL(cloudOrigin).origin),
     createClient: (session, temporaryCredential) =>
       createClient(live, session, temporaryCredential),
     createAccountDirectoryClient: (session, temporaryCredential) =>
