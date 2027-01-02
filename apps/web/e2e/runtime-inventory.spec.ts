@@ -43,14 +43,18 @@ async function recordedRequests(page: Page): Promise<RecordedRequest[]> {
 }
 
 /**
- * General reads the owner's archived workspaces (#1175) and this workspace's archived projects, and
- * nothing else. Asserted exactly, so any other request from General fails the test rather than being
- * filtered out.
+ * General reads the owner's archived workspaces (#1175), this workspace's archived projects and its
+ * guest link switch (#409), and nothing else. Asserted exactly, so any other request from General
+ * fails the test rather than being filtered out. In path order: the switch's panel loads on its own,
+ * so its read can come before or after the others.
  */
 const GENERAL_REQUESTS: RecordedRequest[] = [
-  { method: 'GET', path: '/api/workspaces/archived' },
+  { method: 'GET', path: '/api/v1/workspaces/workspace-settings-e2e/guest-share-policy' },
   { method: 'GET', path: '/api/v1/workspaces/workspace-settings-e2e/projects' },
+  { method: 'GET', path: '/api/workspaces/archived' },
 ]
+const inPathOrder = (requests: RecordedRequest[]) =>
+  requests.toSorted((left, right) => (left.path < right.path ? -1 : 1))
 /**
  * Per-host reads (runtime inventory, health and grants) live under one host's `runtime-nodes/:id`
  * route. The bare `runtime-nodes` path is the host list the Connections tab renders before any host
@@ -63,7 +67,7 @@ test('inventory is lazy, separates health/grants and keeps pagination within the
   page,
 }) => {
   await openInventory(page, 'inventory', 'workspace-general')
-  await expect.poll(() => recordedRequests(page)).toEqual(GENERAL_REQUESTS)
+  await expect.poll(async () => inPathOrder(await recordedRequests(page))).toEqual(GENERAL_REQUESTS)
   await page.getByRole('tab', { name: 'Your machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
   // Opening the tab reads the host list and no host's inventory, health or grants: those wait for a host to open.
