@@ -25,43 +25,82 @@ import { decodeHarnessInstallStatus } from '@adea-ai/types/dev-runtime'
 import type {
   HarnessLaunchDefaultsState,
   WorkspaceConnectionsService,
+  WorkspaceConnectionsSnapshot,
 } from '@adea-ai/workspace-ui/platform'
 
 /** Bounded page walk: a device vault and profile store are small by design. */
 const MAX_PAGES = 10
 
 type ConnectionsError = Readonly<{ code: DevError['code']; message: string }>
+type ExecuteCommand = (
+  operation: DevOperation,
+  body: Readonly<Record<string, unknown>>
+) => Promise<unknown>
+type PageOperation = 'dev.harness.accountProfiles.list' | 'dev.repo.credentialRefs'
 
 function unavailable(message: string): ConnectionsError {
   return { code: 'capability_unavailable', message }
+}
+
+function corruptConnections(): never {
+  throw {
+    code: 'corrupt_state',
+    message: 'workspace connections failed strict decoding',
+  } satisfies ConnectionsError
 }
 
 function strict<T>(decode: (value: unknown) => T, value: unknown): T {
   try {
     return decode(value)
   } catch {
-    throw {
-      code: 'corrupt_state',
-      message: 'workspace connections failed strict decoding',
-    } satisfies ConnectionsError
+    return corruptConnections()
+  }
+}
+
+/** Decode one page's items behind a single try/catch instead of one per item. */
+function decodePageItems<T>(items: readonly unknown[], decodeItem: (value: unknown) => T): T[] {
+  const decoded: T[] = []
+  try {
+    for (let index = 0; index < items.length; index += 1) decoded.push(decodeItem(items[index]))
+  } catch {
+    corruptConnections()
+  }
+  return decoded
+}
+
+async function awaitReady(runtime: DevRuntimeService): Promise<void> {
+  const ready = runtime.ready
+  if (ready === undefined) return
+  try {
+    await ready
+  } catch {
+    // The availability check in execute() reports a failed bind as unavailable.
   }
 }
 
 async function pages<T>(
-  read: (cursor: string | undefined) => Promise<unknown>,
+  execute: ExecuteCommand,
+  operation: PageOperation,
   decodeItem: (value: unknown) => T
 ): Promise<T[]> {
-  const items: T[] = []
+  let items: T[] | undefined
   let cursor: string | undefined
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const value = (await read(cursor)) as { items?: unknown; nextCursor?: unknown }
+    const value = (await execute(operation, cursor === undefined ? {} : { cursor })) as
+      | { items?: unknown; nextCursor?: unknown }
+      | null
+      | undefined
     if (!value || !Array.isArray(value.items))
       throw { code: 'corrupt_state', message: 'listing failed strict decoding' }
-    for (const item of value.items) items.push(strict(decodeItem, item))
+    const decoded = decodePageItems(value.items, decodeItem)
+    if (items === undefined) items = decoded
+    else {
+      for (let index = 0; index < decoded.length; index += 1) items.push(decoded[index]!)
+    }
     if (typeof value.nextCursor !== 'string') return items
     cursor = value.nextCursor
   }
-  return items
+  return items ?? []
 }
 
 /** The stored launch defaults from a `dev.harness.launchDefaults` reply, strictly checked. */
@@ -72,14 +111,14 @@ function launchDefaultsState(value: unknown): HarnessLaunchDefaultsState {
     typeof reply.skipPermissions !== 'boolean' ||
     typeof reply.fullscreen !== 'boolean' ||
     typeof reply.version !== 'number' ||
-    !Array.isArray(reply.extraFlags) ||
-    !reply.extraFlags.every(
-      (entry: unknown) =>
-        typeof (entry as { family?: unknown }).family === 'string' &&
-        typeof (entry as { flags?: unknown }).flags === 'string'
-    )
+    !Array.isArray(reply.extraFlags)
   )
     throw { code: 'corrupt_state', message: 'launch defaults failed strict decoding' }
+  for (let index = 0; index < reply.extraFlags.length; index += 1) {
+    const entry = reply.extraFlags[index] as { family?: unknown; flags?: unknown }
+    if (typeof entry.family !== 'string' || typeof entry.flags !== 'string')
+      throw { code: 'corrupt_state', message: 'launch defaults failed strict decoding' }
+  }
   return {
     skipPermissions: reply.skipPermissions,
     fullscreen: reply.fullscreen,
@@ -91,11 +130,16 @@ function launchDefaultsState(value: unknown): HarnessLaunchDefaultsState {
 export function createDesktopWorkspaceConnectionsService(
   runtime: DevRuntimeService
 ): WorkspaceConnectionsService {
+  let loadEpoch = 0
+  let pendingLoad:
+    | Readonly<{ epoch: number; promise: Promise<WorkspaceConnectionsSnapshot> }>
+    | undefined
+  let pendingCheck: Readonly<{ epoch: number; promise: Promise<WorkspaceConnections> }> | undefined
+
   async function execute(
     operation: DevOperation,
     body: Readonly<Record<string, unknown>>
   ): Promise<unknown> {
-    await runtime.ready?.catch(() => undefined)
     const scope = runtime.preferenceScope?.()
     if (runtime.state().status !== 'ready' || !scope)
       throw unavailable('the desktop runtime is not connected for this workspace')
@@ -107,82 +151,144 @@ export function createDesktopWorkspaceConnectionsService(
   const readConnections = async (): Promise<WorkspaceConnections> =>
     strict(decodeWorkspaceConnections, await execute('dev.connections.get', {}))
 
-  return Object.freeze({
-    async load() {
+  const loadSnapshot = async (epoch: number): Promise<WorkspaceConnectionsSnapshot> => {
+    try {
+      await awaitReady(runtime)
       const [connections, profiles, credentialRefs] = await Promise.all([
         readConnections(),
         pages<HarnessAccountProfile>(
-          (cursor) =>
-            execute('dev.harness.accountProfiles.list', cursor === undefined ? {} : { cursor }),
+          execute,
+          'dev.harness.accountProfiles.list',
           decodeHarnessAccountProfile
         ),
-        pages<CredentialRef>(
-          (cursor) => execute('dev.repo.credentialRefs', cursor === undefined ? {} : { cursor }),
-          decodeCredentialRef
-        ),
+        pages<CredentialRef>(execute, 'dev.repo.credentialRefs', decodeCredentialRef),
       ])
       return { connections, profiles, credentialRefs }
+    } finally {
+      if (pendingLoad?.epoch === epoch) pendingLoad = undefined
+    }
+  }
+
+  const checkOnce = async (epoch: number): Promise<WorkspaceConnections> => {
+    try {
+      await awaitReady(runtime)
+      return strict(decodeWorkspaceConnections, await execute('dev.harness.updateCheck', {}))
+    } finally {
+      loadEpoch += 1
+      if (pendingCheck?.epoch === epoch) pendingCheck = undefined
+    }
+  }
+
+  return Object.freeze({
+    load() {
+      if (pendingLoad !== undefined && pendingLoad.epoch === loadEpoch) return pendingLoad.promise
+      const epoch = loadEpoch
+      const promise = loadSnapshot(epoch)
+      pendingLoad = { epoch, promise }
+      return promise
     },
     async setGitHosting(input) {
-      return strict(
-        decodeWorkspaceConnections,
-        await execute('dev.connections.setGitHosting', {
-          host: input.host,
-          credentialRefId: input.credentialRefId,
-          expectedVersion: input.expectedVersion,
-        })
-      )
+      const body = {
+        host: input.host,
+        credentialRefId: input.credentialRefId,
+        expectedVersion: input.expectedVersion,
+      }
+      loadEpoch += 1
+      try {
+        await awaitReady(runtime)
+        return strict(
+          decodeWorkspaceConnections,
+          await execute('dev.connections.setGitHosting', body)
+        )
+      } finally {
+        loadEpoch += 1
+      }
     },
     async setHarnessAccount(input) {
-      return strict(
-        decodeWorkspaceConnections,
-        await execute('dev.connections.setHarnessAccount', {
-          harnessId: input.harnessId,
-          profileId: input.profileId,
-          expectedVersion: input.expectedVersion,
-        })
-      )
+      const body = {
+        harnessId: input.harnessId,
+        profileId: input.profileId,
+        expectedVersion: input.expectedVersion,
+      }
+      loadEpoch += 1
+      try {
+        await awaitReady(runtime)
+        return strict(
+          decodeWorkspaceConnections,
+          await execute('dev.connections.setHarnessAccount', body)
+        )
+      } finally {
+        loadEpoch += 1
+      }
     },
     async createAccountProfile(input) {
-      return strict(
-        decodeHarnessAccountProfile,
-        await execute('dev.harness.accountProfiles.create', {
-          harnessId: input.harnessId,
-          label: input.label,
-          credentialRefId: input.credentialRefId,
-        })
-      )
+      const body = {
+        harnessId: input.harnessId,
+        label: input.label,
+        credentialRefId: input.credentialRefId,
+      }
+      loadEpoch += 1
+      try {
+        await awaitReady(runtime)
+        return strict(
+          decodeHarnessAccountProfile,
+          await execute('dev.harness.accountProfiles.create', body)
+        )
+      } finally {
+        loadEpoch += 1
+      }
     },
-    async checkHarnessUpdates() {
-      return strict(decodeWorkspaceConnections, await execute('dev.harness.updateCheck', {}))
+    checkHarnessUpdates() {
+      if (pendingCheck !== undefined && pendingCheck.epoch === loadEpoch)
+        return pendingCheck.promise
+      loadEpoch += 1
+      const epoch = loadEpoch
+      const promise = checkOnce(epoch)
+      pendingCheck = { epoch, promise }
+      return promise
     },
     async updateHarness(input) {
-      return strict(
-        decodeWorkspaceConnections,
-        await execute('dev.harness.update', { harnessId: input.harnessId })
-      )
+      const body = { harnessId: input.harnessId }
+      loadEpoch += 1
+      try {
+        await awaitReady(runtime)
+        return strict(decodeWorkspaceConnections, await execute('dev.harness.update', body))
+      } finally {
+        loadEpoch += 1
+      }
     },
     launchDefaults: {
-      read: async () => launchDefaultsState(await execute('dev.harness.launchDefaults', {})),
-      update: async (input) =>
-        launchDefaultsState(
-          await execute('dev.harness.launchDefaultsUpdate', {
-            ...(input.skipPermissions !== undefined
-              ? { skipPermissions: input.skipPermissions }
-              : {}),
-            ...(input.fullscreen !== undefined ? { fullscreen: input.fullscreen } : {}),
-            ...(input.extraFlags
-              ? { family: input.extraFlags.family, extraFlags: input.extraFlags.flags }
-              : {}),
-            expectedVersion: input.expectedVersion,
-          })
-        ),
+      read: async () => {
+        await awaitReady(runtime)
+        return launchDefaultsState(await execute('dev.harness.launchDefaults', {}))
+      },
+      update: async (input) => {
+        const body: Record<string, unknown> = {}
+        if (input.skipPermissions !== undefined) body.skipPermissions = input.skipPermissions
+        if (input.fullscreen !== undefined) body.fullscreen = input.fullscreen
+        if (input.extraFlags) {
+          body.family = input.extraFlags.family
+          body.extraFlags = input.extraFlags.flags
+        }
+        body.expectedVersion = input.expectedVersion
+        await awaitReady(runtime)
+        return launchDefaultsState(await execute('dev.harness.launchDefaultsUpdate', body))
+      },
     },
     installHarness: {
-      install: async (harnessId) =>
-        decodeHarnessInstallStatus(await execute('dev.harness.install', { harnessId })),
-      status: async (harnessId) =>
-        decodeHarnessInstallStatus(await execute('dev.harness.installStatus', { harnessId })),
+      install: async (harnessId) => {
+        loadEpoch += 1
+        try {
+          await awaitReady(runtime)
+          return decodeHarnessInstallStatus(await execute('dev.harness.install', { harnessId }))
+        } finally {
+          loadEpoch += 1
+        }
+      },
+      status: async (harnessId) => {
+        await awaitReady(runtime)
+        return decodeHarnessInstallStatus(await execute('dev.harness.installStatus', { harnessId }))
+      },
     },
   })
 }
