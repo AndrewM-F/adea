@@ -60,6 +60,7 @@ test('the Linux repositories, Scoop and WinGet are live; every other channel sti
     'apt',
     'pacman',
     'rpm',
+    'flatpak',
     'scoop',
   ])
   for (const channel of rollout.channels)
@@ -599,6 +600,7 @@ test('the command line checks, lists, stages and refuses unknown commands', asyn
       'apt',
       'pacman',
       'rpm',
+      'flatpak',
       'scoop',
     ])
     const { dir, feed, tag, receipts } = feedFixture(true)
@@ -652,6 +654,13 @@ test.skipIf(!hasPlanner())(
       // Our commands check the key's fingerprint before trusting it; the planner's short ones don't.
       if (['apt', 'pacman', 'rpm'].includes(row.id)) {
         expect(stable.channels[row.id].install).toContain(row.install.split(' ').at(-1)!)
+        continue
+      }
+      // Ours installs from the .flatpakref, which brings the address, the key and the runtime's home.
+      if (row.id === 'flatpak') {
+        const { repository } = rollout.channels.find((channel) => channel.id === row.id)!
+        expect(row.install).toContain(repository)
+        expect(stable.channels[row.id].install).toContain(repository)
         continue
       }
       expect(stable.channels[row.id].install).toBe([...row.setup, row.install].join('; '))
