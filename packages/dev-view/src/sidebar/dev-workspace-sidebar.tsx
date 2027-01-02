@@ -182,6 +182,7 @@ import {
 import { cliAgentNamed, commandProgramName, type CliAgent } from '../terminal/agents'
 import {
   reportSessionHarnesses,
+  runningInSession,
   runningSessionAgent,
   runningTerminalAgent,
   runningTerminalCommand,
@@ -191,6 +192,8 @@ import {
 } from '../terminal/running-agents'
 import { terminalShellName } from '../terminal/terminal-shells'
 import { needsYouUnseen, openNeedsYouReporter, reportNeedsYou } from '../layout/needs-you'
+import type { RunningPane } from '../layout/close-running-panes'
+import { requestDevSessionOpen } from '../layout/open-request'
 import { sessionPanes } from '../layout/session-panes'
 import { devSessionTabsOn } from '../layout/session-layout'
 import {
@@ -224,6 +227,10 @@ const DevNameDialog = lazy(
 const DevConfirmDialog = lazy(
   () => import('./dev-nav-dialogs').then((module) => ({ default: module.DevConfirmDialog })),
   { dismiss: (props) => props.onClose() }
+)
+const CloseRunningPanes = lazy(
+  () => import('./dev-nav-dialogs').then((module) => ({ default: module.CloseRunningPanes })),
+  { dismiss: (props) => props.onCancel() }
 )
 const DevSecretFilesDialog = lazy(
   () => import('./dev-nav-dialogs').then((module) => ({ default: module.DevSecretFilesDialog })),
@@ -692,6 +699,18 @@ export function sessionHarnessesOf(runs: readonly DevNavRun[]): ReadonlyMap<stri
     )
   }
   return named
+}
+
+/** The session's tab, which the ask points at; its row in the vertical layout. */
+function tabAnchor(leafId: string): Element | undefined {
+  const id = CSS.escape(leafId)
+  return (
+    document
+      .querySelector(`[data-dev-session-tab="${id}"]`)
+      ?.closest('[data-dev-session-tab-wrap]') ??
+    document.querySelector(`[data-leaf-id="${id}"]`) ??
+    undefined
+  )
 }
 
 /** Rows read from the runtime are plain JSON data: equal text means nothing to redraw. */
@@ -4365,6 +4384,50 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
     if (project && leaf) leafAction('rename', leaf, project)
   }
+  /**
+   * Closing a session's tab ends every agent and command in it, so the close asks first when
+   * something runs, with the card a pane's close shows. An idle session closes at once.
+   */
+  const [closingTab, setClosingTab] =
+    createSignal<
+      Readonly<{ leafId: string; panes: readonly RunningPane[]; anchor: Element | undefined }>
+    >()
+  // The card asks about a tab of the project on show.
+  createEffect(
+    () => selectedNavProject()?.id,
+    () => void setClosingTab(undefined),
+    { defer: true }
+  )
+  /** What runs in a tab's sessions; a sleeping session's agent has ended already. */
+  const runningInTab = (leaf: NavLeaf): readonly RunningPane[] => {
+    const sessions = (source().targets.get(leaf.id)?.sessions ?? []).filter(
+      (session) => session.sleep === undefined
+    )
+    const running = sessions.flatMap((session) =>
+      runningInSession(
+        session.id,
+        (sessionPanes([session.id]) ?? []).flatMap((pane) => pane.terminalId ?? [])
+      )
+    )
+    // The tab shows an agent at work that no terminal here named.
+    const first = sessions[0]
+    if (running.length === 0 && first && (leaf.status === 'running' || leaf.status === 'needs_you'))
+      running.push({ runtimeSessionId: first.id, running: 'An agent' })
+    return running.map(({ running: name, agent, runtimeSessionId, terminalId }) => ({
+      running: name,
+      ...(agent ? { agent } : {}),
+      show: () => {
+        setClosingTab(undefined)
+        requestDevSessionOpen({ runtimeSessionId, ...(terminalId ? { terminalId } : {}) })
+      },
+    }))
+  }
+  const askCloseTab = (leafId: string) => {
+    const leaf = selectedNavProject()?.leaves.find((candidate) => candidate.id === leafId)
+    const panes = leaf && !closedWorktreeTab(leaf) ? runningInTab(leaf) : []
+    if (panes.length === 0) closeTab(leafId)
+    else setClosingTab({ leafId, panes, anchor: tabAnchor(leafId) })
+  }
   const closeTab = (leafId: string) => {
     const project = selectedNavProject()
     const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
@@ -4553,7 +4616,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       closeSelected: () => {
         const leafId = selectedLeafId()
         if (!leafId) return false
-        closeTab(leafId)
+        askCloseTab(leafId)
         return true
       },
       renameSelected: () => {
@@ -4728,7 +4791,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               onMenuOpen={(leafId) => {
                 if (sleepPlanOf(leafId) !== undefined) rereadRunsForMenu(leafId)
               }}
-              onClose={closeTab}
+              onClose={askCloseTab}
               groupItems={groupItems}
               onAddToGroup={addLeafToGroup}
               {...(production()
@@ -4761,6 +4824,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           </Portal>
         )}
       </Show>
+      <Loading fallback={null}>
+        <Show when={closingTab()} keyed>
+          {(closing) => (
+            <CloseRunningPanes
+              session
+              panes={closing.panes}
+              anchor={closing.anchor}
+              onCancel={() => setClosingTab(undefined)}
+              onClose={() => {
+                setClosingTab(undefined)
+                closeTab(closing.leafId)
+              }}
+            />
+          )}
+        </Show>
+      </Loading>
       <Loading fallback={null}>
         <Show when={taskFolders()} keyed>
           {(project) => (
