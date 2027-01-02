@@ -567,21 +567,23 @@ export function remoteConversations(
   return result
 }
 
-/** What each workspace answered last, for this page load. */
-const lastChannels = new Map<string, readonly ChannelSummary[]>()
-const lastAgents = new Map<string, readonly AgentSummary[]>()
-const lastReadState = new Map<string, readonly ChannelReadStateSummary[]>()
+/** Each workspace's latest successful refresh, separately for each part of its list. */
+type LastRead<T> = Map<string, { revision: number; answer: T }>
+const lastChannels: LastRead<readonly ChannelSummary[]> = new Map()
+const lastAgents: LastRead<readonly AgentSummary[]> = new Map()
+const lastReadState: LastRead<readonly ChannelReadStateSummary[]> = new Map()
+let refreshRevision = 0
 
-/** A read that keeps its answer in `last`, and answers with that when it fails. */
-const orLast = <T>(last: Map<string, T>, workspaceId: string, read: Promise<T>) =>
+const orLast = <T>(last: LastRead<T>, workspaceId: string, revision: number, read: Promise<T>) =>
   read.then(
     (answer) => {
-      last.set(workspaceId, answer)
+      if (revision > (last.get(workspaceId)?.revision ?? 0))
+        last.set(workspaceId, { revision, answer })
       return answer
     },
     (error: unknown) => {
       if (error instanceof ApiClientError && error.status === 401) throw error
-      return last.get(workspaceId)
+      return last.get(workspaceId)?.answer
     }
   )
 
@@ -590,6 +592,7 @@ const orLast = <T>(last: Map<string, T>, workspaceId: string, read: Promise<T>) 
  * it had, with their names and unread marks, so a moment's trouble does not change the list.
  */
 export async function loadRemoteConversations(): Promise<RemoteConversation[]> {
+  const revision = ++refreshRevision
   const client = remoteClient()
   try {
     const workspaces = (await client.listWorkspaces()).filter(
@@ -601,13 +604,15 @@ export async function loadRemoteConversations(): Promise<RemoteConversation[]> {
           orLast(
             lastChannels,
             workspace.id,
+            revision,
             remoteNames.opened(workspace, () => client.listChannels(workspace.id))
           ),
-          orLast(lastAgents, workspace.id, client.listAgents(workspace.id)),
+          orLast(lastAgents, workspace.id, revision, client.listAgents(workspace.id)),
           // Never read, the list still opens; nothing in that workspace shows as unread.
           orLast(
             lastReadState,
             workspace.id,
+            revision,
             client.getReadState(workspace.id).then((answer) => answer.readState)
           ),
         ])
