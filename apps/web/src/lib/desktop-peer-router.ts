@@ -855,7 +855,7 @@ export function createPeerRouter(input: {
     let open = true
     let pending = 0
     let writing = false
-    let queued: Extract<DevStreamFrame, { type: 'input' }>[] = []
+    let queued: Array<Extract<DevStreamFrame, { type: 'input' }> | undefined> = []
     let queuedHead = 0
     const terminalId = grant.resource.id
     const generation = grant.resource.generation
@@ -891,14 +891,15 @@ export function createPeerRouter(input: {
     const writeQueued = async () => {
       if (before) await before
       while (queuedHead < queued.length) {
-        const first = queued[queuedHead++]!
+        const first = queued[queuedHead]!
+        queued[queuedHead++] = undefined
         let size = first.bytes.byteLength
         let batch: Extract<DevStreamFrame, { type: 'input' }>[] | undefined
         if (isTypedText(first)) {
           while (queuedHead < queued.length) {
             const next = queued[queuedHead]!
             if (size + next.bytes.byteLength > grant.maxFrameBytes || !isTypedText(next)) break
-            queuedHead += 1
+            queued[queuedHead++] = undefined
             if (!batch) batch = [first]
             batch.push(next)
             size += next.bytes.byteLength
@@ -1057,7 +1058,9 @@ export function createPeerRouter(input: {
     streams: (base) => ({
       connect(grant, handlers) {
         const entry = grants.get(grant.grantId)
-        if (!entry) {
+        // Expiry is also checked here: there may not have been another mint to prune the map.
+        if (!entry || entry.expiresAtMs < now()) {
+          if (entry) grants.delete(grant.grantId)
           if (!base) throw new Error('streams are unavailable')
           return base.connect(grant, handlers)
         }
