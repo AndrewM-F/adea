@@ -1278,7 +1278,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     if (!context || !activeScope) return
     const isLatest = historyRead.begin()
     try {
-      const page = await exec<{ items: readonly HistoryCommit[] }>(
+      const page = await exec<{ items?: readonly HistoryCommit[] }>(
         context,
         activeScope,
         'dev.git.history',
@@ -1286,7 +1286,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       )
       if (!isLatest() || !sameWorktree(context)) return
       setHistoryNow(Date.now())
-      setHistory(page.items)
+      // An answer without a commit list shows no commits.
+      setHistory(page.items ?? [])
     } catch (reply) {
       // The status read of the same folder says that it has no Git.
       if (!isLatest() || !sameWorktree(context) || withoutGit(reply)) return
