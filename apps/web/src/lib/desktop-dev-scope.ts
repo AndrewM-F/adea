@@ -36,11 +36,22 @@ export function devScopeCredential(
   return undefined
 }
 
-/** The shell prefixes typed refusals with their Dev error code. */
+/** The shell prefixes typed refusals with their Dev error code ([a-z_]+: ). */
+function refusalCode(message: string): string {
+  const text = typeof message === 'string' ? message : String(message)
+  let end = 0
+  for (;;) {
+    const char = text.charCodeAt(end)
+    if (char === 58)
+      return end > 0 && text.charCodeAt(end + 1) === 32 ? text.slice(0, end) : 'unavailable'
+    if (!((char >= 97 && char <= 122) || char === 95)) return 'unavailable'
+    end += 1
+  }
+}
+
 function refusalOf(workspaceId: string, error: unknown): DevScopeSelection {
   const message = error instanceof Error ? error.message : 'workspace scope selection failed'
-  const code = /^([a-z_]+): /.exec(message)?.[1] ?? 'unavailable'
-  return { ok: false, workspaceId, code, message }
+  return { ok: false, workspaceId, code: refusalCode(message), message }
 }
 
 type DeviceLocalScopeSelection =
@@ -74,7 +85,8 @@ export function createDesktopDevScopeSelector(options: {
   onAccountWorkspace?: (workspaceId: string, session: DesktopSession) => Promise<void>
 }): DesktopDevScopeSelector {
   const invoke = options.invoke ?? bridgeInvoke
-  let latest: { workspaceId: string; selection: Promise<DevScopeSelection> } | undefined
+  let latestWorkspaceId: string | undefined
+  let latestSelection: Promise<DevScopeSelection> | undefined
   let generation = 0
 
   /** The cloud could not vouch for this workspace (unreachable, credential reset, no credential).
@@ -105,43 +117,54 @@ export function createDesktopDevScopeSelector(options: {
 
   function select(workspaceId: string, credential = options.credential()) {
     const request = ++generation
-    const selection: Promise<DevScopeSelection> = credential
-      ? invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
-          'desktop_identity_select_workspace',
-          { workspaceId, credential }
-        ).then(
-          async (value) => {
-            if (request !== generation) return superseded(workspaceId)
-            if (value.scope.workspaceId !== workspaceId)
-              return fallBackToDevice(
-                workspaceId,
-                {
-                  ok: false as const,
-                  workspaceId,
-                  code: 'identity_mismatch',
-                  message: 'the shell selected a different workspace scope',
-                },
-                request
-              )
-            if (credential.kind === 'desktop')
-              await options.onAccountWorkspace?.(workspaceId, credential.session)
-            return request === generation
-              ? { ok: true as const, workspaceId, scope: value.scope, kind: value.kind }
-              : superseded(workspaceId)
-          },
-          (error: unknown) => fallBackToDevice(workspaceId, refusalOf(workspaceId, error), request)
-        )
-      : fallBackToDevice(
+    let selection: Promise<DevScopeSelection>
+    if (!credential) {
+      selection = fallBackToDevice(
+        workspaceId,
+        {
+          ok: false as const,
           workspaceId,
-          {
-            ok: false as const,
-            workspaceId,
-            code: 'unauthenticated',
-            message: 'no desktop credential is available to prove workspace membership',
-          },
-          request
-        )
-    latest = { workspaceId, selection }
+          code: 'unauthenticated',
+          message: 'no desktop credential is available to prove workspace membership',
+        },
+        request
+      )
+    } else {
+      selection = invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
+        'desktop_identity_select_workspace',
+        { workspaceId, credential }
+      ).then(
+        (value) => {
+          if (request !== generation) return superseded(workspaceId)
+          const scope = value.scope
+          if (scope.workspaceId !== workspaceId)
+            return {
+              ok: false as const,
+              workspaceId,
+              code: 'identity_mismatch',
+              message: 'the shell selected a different workspace scope',
+            }
+          if (credential.kind === 'desktop') {
+            const onAccountWorkspace = options.onAccountWorkspace
+            if (onAccountWorkspace) {
+              const pending = onAccountWorkspace(workspaceId, credential.session)
+              if (pending)
+                return pending.then(() =>
+                  request === generation
+                    ? { ok: true as const, workspaceId, scope, kind: value.kind }
+                    : superseded(workspaceId)
+                )
+            }
+          }
+          return request === generation
+            ? { ok: true as const, workspaceId, scope, kind: value.kind }
+            : superseded(workspaceId)
+        },
+        (error: unknown) => fallBackToDevice(workspaceId, refusalOf(workspaceId, error), request)
+      )
+    }
+    latestWorkspaceId = workspaceId
+    latestSelection = selection
     return selection
   }
 
@@ -149,30 +172,35 @@ export function createDesktopDevScopeSelector(options: {
     select,
     async selectForStartup() {
       const request = ++generation
-      latest = undefined
+      latestWorkspaceId = undefined
+      latestSelection = undefined
       const value = await invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
         'desktop_identity_startup_scope'
       )
       if (request !== generation) return superseded(value.scope.workspaceId)
-      if (value.kind === 'cloud')
+      const kind = value.kind
+      if (kind === 'cloud')
         return {
           ok: false,
           workspaceId: value.scope.workspaceId,
           code: 'identity_mismatch',
           message: 'a paired cloud binding requires its existing workspace flow',
         }
+      const scope = value.scope
       const result = {
         ok: true as const,
-        workspaceId: value.scope.workspaceId,
-        scope: value.scope,
-        kind: value.kind,
+        workspaceId: scope.workspaceId,
+        scope,
+        kind,
       }
-      latest = { workspaceId: result.workspaceId, selection: Promise.resolve(result) }
+      latestWorkspaceId = result.workspaceId
+      latestSelection = Promise.resolve(result)
       return result
     },
     async selectDeviceLocal(): Promise<DeviceLocalScopeSelection> {
       const request = ++generation
-      latest = undefined
+      latestWorkspaceId = undefined
+      latestSelection = undefined
       try {
         const value = await invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
           'desktop_identity_use_device_local'
@@ -189,13 +217,15 @@ export function createDesktopDevScopeSelector(options: {
             code: 'identity_mismatch',
             message: 'the shell did not select its device-local identity',
           }
+        const scope = value.scope
         const result = {
           ok: true as const,
-          workspaceId: value.scope.workspaceId,
-          scope: value.scope,
+          workspaceId: scope.workspaceId,
+          scope,
           kind: 'guest' as const,
         }
-        latest = { workspaceId: result.workspaceId, selection: Promise.resolve(result) }
+        latestWorkspaceId = result.workspaceId
+        latestSelection = Promise.resolve(result)
         return result
       } catch {
         return {
@@ -206,7 +236,7 @@ export function createDesktopDevScopeSelector(options: {
       }
     },
     ensure(workspaceId) {
-      if (latest?.workspaceId === workspaceId) return latest.selection
+      if (latestSelection !== undefined && latestWorkspaceId === workspaceId) return latestSelection
       return select(workspaceId)
     },
   }
