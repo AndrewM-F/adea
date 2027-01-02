@@ -1340,13 +1340,16 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 139,423, and Dev utility panes 645,114 / 232,828 on Linux. Only those three caps grow (~1%).
   // Everything merged since dd00e71e8, measured on Linux over main 2c3110bf9: total 10,075,525 /
   // 3,498,497 / 903; startup 1,428,201 / 526,106. Only the total gzip cap grows, under 0.5% over it.
-  total: { rawBytes: 10_110_000, gzipBytes: 3_510_000, fileCount: 911 },
+  // Agent view setup (2fea1e7bc) adds the setup state, model and host status chunks to Chat. Measured
+  // on Linux over main 28b2e7f19: Chat 371,027 / 143,918 and total 10,080,840 / 3,501,568 / 911.
+  // The two Chat caps grow to about 1% over it, and the file count gets seven spare files.
+  total: { rawBytes: 10_110_000, gzipBytes: 3_510_000, fileCount: 918 },
   startup: { rawBytes: 1_463_000, gzipBytes: 533_800 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
     // the lead turn modules, and measures 158,653 raw / 62,841 gzip.
     virtual: { rawBytes: 162_500, gzipBytes: 64_000 },
-    chat: { rawBytes: 364_200, gzipBytes: 140_800 },
+    chat: { rawBytes: 374_700, gzipBytes: 145_300 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
     devShell: { rawBytes: 551_800, gzipBytes: 205_000 },
     devUtilityPanes: { rawBytes: 651_600, gzipBytes: 235_200 },
