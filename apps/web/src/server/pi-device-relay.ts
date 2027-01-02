@@ -159,26 +159,57 @@ type QueuedResult = Readonly<{
   body: string
   expiresAt: number
 }>
+/** Routing and size of one queued command, kept in memory so enqueue need not read every envelope. */
+type QueueMeta = {
+  key: string
+  commandId: string
+  expiresAt: number
+  bytes: number
+}
 /** Why the relay did not keep a command for an offline machine. */
 export type RelayQueueRefusal =
   | 'RELAY_ENVELOPE_LIFETIME_INVALID'
   | 'RELAY_QUEUE_FULL'
   | 'RELAY_ENVELOPE_INVALID'
-export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
-  readonly #pending = new Map<
-    string,
-    {
-      socket: Socket
-      settle: (
-        frame: {
-          status: number
-          body: string
-        } | null
-      ) => void
+type PendingRelayAnswer<Socket extends RelaySocket> = {
+  socket: Socket
+  settle: (
+    frame: {
+      status: number
+      body: string
+    } | null
+  ) => void
+}
+type WrapCheckModule = typeof import('./content-key-wrap-check')
+let contentKeyWrapCheckModule: WrapCheckModule | undefined
+let wrapKeyringCache:
+  | {
+      text: string | undefined
+      keyring: ReturnType<WrapCheckModule['wrapCheckKeyring']>
     }
-  >()
+  | undefined
+function loadContentKeyWrapCheck(): Promise<WrapCheckModule> {
+  if (contentKeyWrapCheckModule) return Promise.resolve(contentKeyWrapCheckModule)
+  return import('./content-key-wrap-check').then((loaded) => {
+    contentKeyWrapCheckModule = loaded
+    return loaded
+  })
+}
+export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
+  readonly #pending = new Map<string, PendingRelayAnswer<Socket>>()
+  readonly #pendingBySocket = new WeakMap<Socket, number>()
+  readonly #closedSockets = new WeakSet<Socket>()
+  readonly #replacedSockets = new WeakSet<Socket>()
   /** Each machine's delivery of its queued commands, one at a time, so none runs twice or early. */
   readonly #drains = new Map<string, Deferred.Deferred<number>>()
+  /** Incremented whenever a hub write changes one machine's queue; lets a drain reuse its snapshot. */
+  readonly #queueVersions = new Map<string, number>()
+  /** Lazily built command id -> first queue key index, so one lookup does not scan every machine. */
+  #queueIndex: Map<string, string> | undefined
+  /** Per-machine queue summaries, invalidated on every write this hub makes. */
+  readonly #queueMeta = new Map<string, QueueMeta[]>()
+  /** Validated stored approvals by exact field contents, so unchanged reads skip re-parsing. */
+  readonly #approvalParseCache = new Map<string, PiRelaySessionApproval | null>()
   /** Content-key publications run one at a time: each checks signatures between its read and write. */
   readonly #contentKeyPublication = Semaphore.makeUnsafe(1)
   constructor(
@@ -196,15 +227,19 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    * ends once the requests it already carried are answered or time out.
    */
   connect(socket: Socket, runtimeNodeRefId: string, expiresAt: number, handover = false): void {
-    for (const previous of this.state.getWebSockets())
-      if (deviceOf(previous) === runtimeNodeRefId) {
-        if (handover && this.#carries(previous))
-          previous.serializeAttachment({
-            ...(previous.deserializeAttachment() as object),
-            replaced: true,
-          })
-        else this.#close(previous, 'replaced')
-      }
+    for (const previous of this.state.getWebSockets()) {
+      const attachment = previous.deserializeAttachment() as {
+        runtimeNodeRefId?: unknown
+      } | null
+      if (deviceIdOf(attachment) !== runtimeNodeRefId) continue
+      if (handover && this.#carries(previous)) {
+        previous.serializeAttachment({
+          ...(attachment as object),
+          replaced: true,
+        })
+        this.#replacedSockets.add(previous)
+      } else this.#close(previous, 'replaced')
+    }
     socket.serializeAttachment({ runtimeNodeRefId, expiresAt })
     this.state.acceptWebSocket(socket, [runtimeNodeRefId])
     this.#retain(runEffectPromise(this.#seenEffect(runtimeNodeRefId)))
@@ -219,8 +254,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return Effect.gen({ self: this }, function* () {
       const keyring = yield* settledStep(async () => this.state.storage?.get(KEYRING_KEY))
       if (typeof keyring !== 'string') return true
-      const answer = yield* this.#handOverKeyringEffect(keyring, (frame) =>
-        this.#sendEffect(socket, frame)
+      const answer = yield* this.#handOverKeyringEffect(keyring, (frame, serialized) =>
+        this.#sendEffect(socket, frame, undefined, serialized)
       )
       return answer !== null && answer !== undefined && answer.status >= 200 && answer.status < 300
     })
@@ -233,14 +268,29 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    */
   #handOverKeyringEffect(
     keyring: string,
-    send: (frame: PiDeviceRelayFrame) => Effect.Effect<
+    send: (
+      frame: PiDeviceRelayFrame,
+      serialized?: string
+    ) => Effect.Effect<
       | {
           status: number
           body: string
         }
       | null
       | undefined
-    >
+    >,
+    resend: (
+      frame: PiDeviceRelayFrame,
+      serialized?: string
+    ) => Effect.Effect<
+      | {
+          status: number
+          body: string
+        }
+      | null
+      | undefined
+    > = send,
+    encodedKeyring?: string
   ): Effect.Effect<
     | {
         status: number
@@ -250,17 +300,39 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     | undefined
   > {
     return Effect.gen({ self: this }, function* () {
-      const answer = yield* send({ type: 'keyring', id: frameId(), keyring })
+      const encoded = encodedKeyring ?? JSON.stringify(keyring)
+      const transmit = (
+        target: (
+          frame: PiDeviceRelayFrame,
+          serialized?: string
+        ) => Effect.Effect<
+          | {
+              status: number
+              body: string
+            }
+          | null
+          | undefined
+        >,
+        id: string,
+        payload: string = keyring,
+        encodedPayload: string = encoded
+      ) =>
+        target(
+          { type: 'keyring', id, keyring: payload },
+          `{"type":"keyring","id":${JSON.stringify(id)},"keyring":${encodedPayload}}`
+        )
+      const answer = yield* transmit(send, frameId())
       const from = keyringPathFrom(answer)
+      if (from === undefined) return answer
       const newest = keyringRevision(keyring)
-      if (from === undefined || newest - from > KEYRING_REVISIONS_KEPT) return answer
+      if (newest - from > KEYRING_REVISIONS_KEPT) return answer
       for (let revision = from + 1; revision < newest; revision += 1) {
         const step = yield* this.storedKeyringRevisionEffect(revision)
         if (step === undefined) return answer
-        const stepAnswer = yield* send({ type: 'keyring', id: frameId(), keyring: step })
+        const stepAnswer = yield* transmit(resend, frameId(), step, JSON.stringify(step))
         if (!stepAnswer || stepAnswer.status < 200 || stepAnswer.status >= 300) return stepAnswer
       }
-      return yield* send({ type: 'keyring', id: frameId(), keyring })
+      return yield* transmit(resend, frameId())
     })
   }
   /**
@@ -326,7 +398,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   > {
     return Effect.gen({ self: this }, function* () {
       const stored = yield* settledStep(async () => this.state.storage?.get(KEYRING_KEY))
-      const storedRevision = typeof stored === 'string' ? keyringRevision(stored) : 0
+      const storedRevision =
+        stored === keyring ? 0 : typeof stored === 'string' ? keyringRevision(stored) : 0
       // Only a newer revision replaces the stored one, and only when the worker verified it against
       // exactly the stored one: never a lower revision, nor a second keyring at the same revision
       // (which machines refuse as equivocation). The very keyring stored is handed over again.
@@ -353,12 +426,20 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
           })
         )
       }
-      const devices = this.connectedDevices()
-      if (devices.length === 0) return undefined
+      const live = this.#live()
+      if (live.length === 0) return undefined
+      const devices = live.map(({ deviceId }) => deviceId)
       // Every connected machine gets it; the signer's answer is the publisher's, when it is on.
+      const encodedKeyring = JSON.stringify(keyring)
       const answers = yield* Effect.all(
-        devices.map((deviceId) =>
-          this.#handOverKeyringEffect(keyring, (frame) => this.forwardEffect(frame, deviceId))
+        live.map(({ socket, deviceId }) =>
+          this.#handOverKeyringEffect(
+            keyring,
+            (frame, serialized) =>
+              this.#sendLiveOrCurrentEffect(socket, deviceId, frame, serialized),
+            (frame, serialized) => this.#forwardWithTextEffect(frame, deviceId, serialized),
+            encodedKeyring
+          )
         ),
         { concurrency: 'unbounded' }
       )
@@ -417,33 +498,60 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return this.#contentKeyPublication.withPermit(
       Effect.gen({ self: this }, function* () {
         // The contract schemas it checks with load here, not when the Worker starts.
-        const { newestSignedVersion, publishableWraps, wrapCheckKeyring } = yield* settledStep(
-          () => import('./content-key-wrap-check')
-        )
-        const keyring = wrapCheckKeyring(yield* this.storedKeyringEffect())
+        const { newestSignedVersion, publishableWraps, wrapCheckKeyring } =
+          yield* settledStep(loadContentKeyWrapCheck)
+        const storedKeyring = yield* this.storedKeyringEffect()
+        let keyring
+        if (wrapKeyringCache !== undefined && wrapKeyringCache.text === storedKeyring)
+          keyring = wrapKeyringCache.keyring
+        else {
+          keyring = wrapCheckKeyring(storedKeyring)
+          wrapKeyringCache = { text: storedKeyring, keyring }
+        }
         if (!keyring) return 'refused'
         const stored = yield* this.#contentKeyWrapsEffect()
         // A wrap sent again just as it is kept changes nothing, so it is not checked again.
-        const changed = wraps.filter(({ recipientKeyId, ckv, wrap }) => {
+        const changed: PiRelayContentKeyWrap[] = []
+        const serializedKept = new Map<string, Map<number, string | undefined>>()
+        for (const item of wraps) {
+          const { recipientKeyId, ckv, wrap } = item
           const kept = stored[recipientKeyId]?.find((entry) => entry.ckv === ckv)
-          return kept === undefined || JSON.stringify(kept) !== JSON.stringify(wrap)
-        })
-        if (!(yield* settledStep(() => publishableWraps(changed, keyring)))) return 'refused'
+          if (kept === undefined) {
+            changed.push(item)
+            continue
+          }
+          let byCkv = serializedKept.get(recipientKeyId)
+          if (byCkv === undefined) serializedKept.set(recipientKeyId, (byCkv = new Map()))
+          let keptJson: string | undefined
+          if (byCkv.has(ckv)) keptJson = byCkv.get(ckv)
+          else {
+            keptJson = JSON.stringify(kept)
+            byCkv.set(ckv, keptJson)
+          }
+          if (keptJson !== JSON.stringify(wrap)) changed.push(item)
+        }
+        if (changed.length > 0 && !(yield* settledStep(() => publishableWraps(changed, keyring))))
+          return 'refused'
         // A manager that starts a new version names it: only the first to start a version above
         // every one kept may, so two managers never hand out two different keys under one version
         // number. Once the keyring has several managers (version 2), a new version is taken only so
         // named. A wrap no manager signed, stored before the relay checked them, takes no number.
-        const newest = yield* settledStep(() =>
-          newestSignedVersion(Object.values(stored).flat(), keyring)
-        )
+        const newest =
+          creates !== undefined || keyring.keyringVersion === 2 || changed.length > 0
+            ? yield* settledStep(() =>
+                newestSignedVersion(storedContentKeyWrapValues(stored), keyring)
+              )
+            : 0
         if (creates !== undefined) {
           if (creates <= newest || wraps.some((wrap) => wrap.ckv > creates)) return 'taken'
         } else if (keyring.keyringVersion === 2 && wraps.some((wrap) => wrap.ckv > newest))
           return 'taken'
         if (changed.length === 0) return 'kept'
         // Those unsigned newer versions would also hold the places of real ones, so they go now.
-        for (const [recipientKeyId, kept] of Object.entries(stored))
+        for (const [recipientKeyId, kept] of Object.entries(stored)) {
+          if (!kept.some((entry) => Number(entry.ckv) > newest)) continue
           stored[recipientKeyId] = kept.filter((entry) => Number(entry.ckv) <= newest)
+        }
         for (const { recipientKeyId, ckv, wrap } of changed) {
           const kept = (stored[recipientKeyId] ?? []).filter((entry) => entry.ckv !== ckv)
           stored[recipientKeyId] = [wrap, ...kept]
@@ -483,24 +591,48 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     retryRequestId?: string
   ): Effect.Effect<PiRelaySessionApproval | null> {
     return Effect.gen({ self: this }, function* () {
+      const outcome = yield* this.requestSessionApprovalOutcomeEffect(input, retryRequestId)
+      return 'approval' in outcome ? outcome.approval : null
+    })
+  }
+  /** The same request, saying which limit refused it so a caller need not read approvals twice. */
+  requestSessionApprovalOutcomeEffect(
+    input: Omit<
+      PiRelaySessionApproval,
+      'requestId' | 'requestedAt' | 'expiresAt' | 'denialSignature'
+    >,
+    retryRequestId?: string
+  ): Effect.Effect<{ approval: PiRelaySessionApproval } | { refusal: 'full' | 'person' }> {
+    return Effect.gen({ self: this }, function* () {
       let waiting = yield* this.#approvalsEffect()
-      const previous = waiting.find(
-        (approval) =>
+      let previousIndex = -1
+      for (let index = 0; index < waiting.length; index += 1) {
+        const approval = waiting[index]!
+        if (
           approval.principalId === input.principalId &&
           approval.deviceId === input.deviceId &&
           approval.signingPublicKey === input.signingPublicKey &&
           approval.encryptionPublicKey === input.encryptionPublicKey
-      )
-      if (previous) {
-        if (!previous.denialSignature || previous.requestId !== retryRequestId) return previous
-        waiting = waiting.filter((approval) => approval !== previous)
+        ) {
+          previousIndex = index
+          break
+        }
       }
-      const unanswered = waiting.filter((approval) => !approval.denialSignature)
-      if (
-        unanswered.length >= PI_RELAY_SESSION_APPROVAL_LIMIT ||
-        atPersonLimit(unanswered, input.principalId)
-      )
-        return null
+      if (previousIndex >= 0) {
+        const previous = waiting[previousIndex]!
+        if (!previous.denialSignature || previous.requestId !== retryRequestId)
+          return { approval: previous }
+        waiting = [...waiting.slice(0, previousIndex), ...waiting.slice(previousIndex + 1)]
+      }
+      let unanswered = 0
+      let atPersonLimit = 0
+      for (const approval of waiting) {
+        if (approval.denialSignature) continue
+        unanswered += 1
+        if (approval.principalId === input.principalId) atPersonLimit += 1
+      }
+      if (atPersonLimit >= PI_RELAY_SESSION_APPROVAL_PERSON_LIMIT) return { refusal: 'person' }
+      if (unanswered >= PI_RELAY_SESSION_APPROVAL_LIMIT) return { refusal: 'full' }
       const at = this.now()
       const approval = {
         requestId: frameId(),
@@ -509,34 +641,39 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         expiresAt: new Date(at + PI_RELAY_SESSION_APPROVAL_TTL_MS).toISOString(),
       }
       yield* settledStep(async () => this.state.storage?.put(APPROVALS_KEY, [...waiting, approval]))
-      return approval
+      return { approval }
     })
   }
   /** One principal's unexpired approval requests and verified denials. */
   sessionApprovalsEffect(principalId: string): Effect.Effect<PiRelaySessionApproval[]> {
     return Effect.gen({ self: this }, function* () {
-      return (yield* this.#approvalsEffect()).filter(
-        (approval) => approval.principalId === principalId
-      )
+      return yield* this.#approvalsEffect((raw) => raw.principalId === principalId)
     })
   }
   /** Every member's unanswered requests, oldest first, for the manager devices. */
   allSessionApprovalsEffect(): Effect.Effect<PiRelaySessionApproval[]> {
     return Effect.gen({ self: this }, function* () {
-      return (yield* this.#approvalsEffect()).filter((approval) => !approval.denialSignature)
+      return yield* this.#approvalsEffect((raw) => raw.denialSignature === undefined)
     })
   }
   /** Removes one of a principal's waiting requests once it is answered. */
   closeSessionApprovalEffect(principalId: string, requestId: string): Effect.Effect<boolean> {
     return Effect.gen({ self: this }, function* () {
       const waiting = yield* this.#approvalsEffect()
-      const kept = waiting.filter(
-        (approval) =>
-          approval.principalId !== principalId ||
-          approval.requestId !== requestId ||
-          approval.denialSignature !== undefined
-      )
-      if (kept.length === waiting.length) return false
+      const kept: PiRelaySessionApproval[] = []
+      let removed = false
+      for (const approval of waiting) {
+        if (
+          approval.principalId === principalId &&
+          approval.requestId === requestId &&
+          approval.denialSignature === undefined
+        ) {
+          removed = true
+          continue
+        }
+        kept.push(approval)
+      }
+      if (!removed) return false
       yield* settledStep(async () => this.state.storage?.put(APPROVALS_KEY, kept))
       return true
     })
@@ -558,27 +695,53 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       if (!target) return false
       if (target.denialSignature) return target.denialSignature === denialSignature
       const expiresAt = new Date(this.now() + PI_RELAY_SESSION_APPROVAL_TTL_MS).toISOString()
-      const pending = all.filter((approval) => approval !== target && !approval.denialSignature)
-      const denials = [
-        ...all.filter((approval) => approval.denialSignature),
-        { ...target, denialSignature, expiresAt },
-      ].slice(-PI_RELAY_SESSION_APPROVAL_LIMIT)
+      const pending: PiRelaySessionApproval[] = []
+      const denials: PiRelaySessionApproval[] = []
+      for (const approval of all) {
+        if (approval === target) continue
+        if (approval.denialSignature) denials.push(approval)
+        else pending.push(approval)
+      }
+      denials.push({ ...target, denialSignature, expiresAt })
+      const keptDenials = denials.slice(-PI_RELAY_SESSION_APPROVAL_LIMIT)
       yield* settledStep(async () =>
-        this.state.storage?.put(APPROVALS_KEY, [...pending, ...denials])
+        this.state.storage?.put(APPROVALS_KEY, [...pending, ...keptDenials])
       )
       return true
     })
   }
-  #approvalsEffect(): Effect.Effect<PiRelaySessionApproval[]> {
+  #approvalsEffect(
+    filter?: (raw: Record<string, unknown>) => boolean
+  ): Effect.Effect<PiRelaySessionApproval[]> {
     return Effect.gen({ self: this }, function* () {
       const stored = yield* settledStep(async () => this.state.storage?.get(APPROVALS_KEY))
       const at = this.now()
-      return (Array.isArray(stored) ? stored : [])
-        .map(parsePiRelaySessionApproval)
-        .filter(
-          (approval): approval is PiRelaySessionApproval =>
-            approval !== null && at < Date.parse(approval.expiresAt)
-        )
+      const approvals: PiRelaySessionApproval[] = []
+      for (const raw of Array.isArray(stored) ? stored : []) {
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+        const record = raw as Record<string, unknown>
+        if (filter && !filter(record)) continue
+        const expiresAt = record.expiresAt
+        if (typeof expiresAt !== 'string') continue
+        if (!(at < Date.parse(expiresAt))) continue
+        const cacheKey = approvalCacheKey(record)
+        let approval: PiRelaySessionApproval | null
+        if (cacheKey !== null && this.#approvalParseCache.has(cacheKey)) {
+          const cached = this.#approvalParseCache.get(cacheKey)!
+          approval = cached === null ? null : { ...cached }
+        } else {
+          approval = parsePiRelaySessionApproval(record)
+          if (cacheKey !== null) {
+            if (this.#approvalParseCache.size >= 256) {
+              const oldest = this.#approvalParseCache.keys().next().value
+              if (oldest !== undefined) this.#approvalParseCache.delete(oldest)
+            }
+            this.#approvalParseCache.set(cacheKey, approval === null ? null : { ...approval })
+          }
+        }
+        if (approval) approvals.push(approval)
+      }
+      return approvals
     })
   }
   /** The machines connected now, as their Control Plane runtime node references. */
@@ -601,24 +764,33 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const attachment = socket.deserializeAttachment() as {
         expiresAt?: unknown
         replaced?: unknown
+        runtimeNodeRefId?: unknown
       } | null
       const expiresAt = attachment?.expiresAt
-      const deviceId = deviceOf(socket)
+      const deviceId = deviceIdOf(attachment)
       if (typeof expiresAt !== 'number' || !(this.now() < expiresAt) || !deviceId)
         this.#close(socket, 'expired')
-      else if (attachment?.replaced === true) this.#endReplaced(socket)
-      else live.push({ socket, deviceId })
+      else if (attachment?.replaced === true) {
+        this.#replacedSockets.add(socket)
+        this.#endReplaced(socket, attachment)
+      } else live.push({ socket, deviceId })
     }
     return live
   }
   #carries(socket: Socket): boolean {
-    for (const pending of this.#pending.values()) if (pending.socket === socket) return true
-    return false
+    return (this.#pendingBySocket.get(socket) ?? 0) > 0
+  }
+  #deletePending(requestId: string, owned: PendingRelayAnswer<Socket>): void {
+    if (this.#pending.get(requestId) !== owned) return
+    this.#pending.delete(requestId)
+    const count = this.#pendingBySocket.get(owned.socket)
+    if (count === undefined || count <= 1) this.#pendingBySocket.delete(owned.socket)
+    else this.#pendingBySocket.set(owned.socket, count - 1)
   }
   /** Closes a socket a newer one took over from, once nothing it carried is still unanswered. */
-  #endReplaced(socket: Socket): void {
-    const attachment = socket.deserializeAttachment() as { replaced?: unknown } | null
-    if (attachment?.replaced === true && !this.#carries(socket)) this.#close(socket, 'replaced')
+  #endReplaced(socket: Socket, attachment?: { replaced?: unknown } | null): void {
+    const state = attachment ?? (socket.deserializeAttachment() as { replaced?: unknown } | null)
+    if (state?.replaced === true && !this.#carries(socket)) this.#close(socket, 'replaced')
   }
   /**
    * Each machine the relay has seen: online while it holds a live socket, with the time it last
@@ -629,16 +801,29 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return Effect.gen({ self: this }, function* () {
       const seen = yield* this.#presenceEffect()
       const online = new Set(this.connectedDevices())
-      for (const deviceId of online) seen[deviceId] ??= new Date(this.now()).toISOString()
-      return Object.entries(seen)
-        .toSorted(
-          ([left, leftSeen], [right, rightSeen]) =>
-            Number(online.has(right)) - Number(online.has(left)) ||
-            Date.parse(rightSeen) - Date.parse(leftSeen)
-        )
-        .slice(0, PRESENCE_MACHINES)
-        .toSorted(([left], [right]) => left.localeCompare(right))
-        .map(([deviceId, lastSeenAt]) => ({ deviceId, online: online.has(deviceId), lastSeenAt }))
+      let nowIso: string | undefined
+      for (const deviceId of online) {
+        if (seen[deviceId] !== undefined) continue
+        nowIso ??= new Date(this.now()).toISOString()
+        seen[deviceId] = nowIso
+      }
+      const entries = Object.entries(seen) as [string, string, number?, number?][]
+      // Below the bound every entry is kept, and the final sort by device id makes the
+      // online/last-seen ordering irrelevant: skip parsing timestamps and sorting twice.
+      if (entries.length > PRESENCE_MACHINES) {
+        for (const entry of entries) {
+          entry[2] = online.has(entry[0]) ? 1 : 0
+          entry[3] = Date.parse(entry[1])
+        }
+        entries.sort((left, right) => right[2]! - left[2]! || right[3]! - left[3]!)
+        entries.length = PRESENCE_MACHINES
+      }
+      entries.sort((left, right) => left[0].localeCompare(right[0]))
+      return entries.map(([deviceId, lastSeenAt]) => ({
+        deviceId,
+        online: online.has(deviceId),
+        lastSeenAt,
+      }))
     })
   }
   /** Which machine runs Octy for the workspace; null host before anyone chose. */
@@ -708,9 +893,10 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       if (!storage) return
       const seen = yield* this.#presenceEffect()
       seen[deviceId] = new Date(this.now()).toISOString()
-      const kept = Object.entries(seen)
-        .toSorted(([, left], [, right]) => Date.parse(right) - Date.parse(left))
-        .slice(0, PRESENCE_MACHINES)
+      const entries = Object.entries(seen) as [string, string, number?][]
+      for (const entry of entries) entry[2] = Date.parse(entry[1])
+      entries.sort((left, right) => right[2]! - left[2]!)
+      const kept = entries.slice(0, PRESENCE_MACHINES)
       yield* settledStep(async () => storage.put(PRESENCE_KEY, Object.fromEntries(kept)))
     })
   }
@@ -737,10 +923,61 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       return yield* this.#sendEffect(socket, request, waitMs)
     })
   }
+  #forwardWithTextEffect(
+    request: PiDeviceRelayFrame,
+    deviceId: string,
+    serialized?: string
+  ): Effect.Effect<
+    | {
+        status: number
+        body: string
+      }
+    | null
+    | undefined
+  > {
+    return Effect.gen({ self: this }, function* () {
+      const socket = this.current(deviceId)
+      if (!socket) return undefined
+      return yield* this.#sendEffect(socket, request, undefined, serialized)
+    })
+  }
+  /** Sends to the connection a batch already saw live, revalidating only that socket. */
+  #sendLiveOrCurrentEffect(
+    socket: Socket,
+    deviceId: string,
+    request: PiDeviceRelayFrame,
+    serialized?: string
+  ): Effect.Effect<
+    | {
+        status: number
+        body: string
+      }
+    | null
+    | undefined
+  > {
+    return Effect.gen({ self: this }, function* () {
+      const attachment = socket.deserializeAttachment() as {
+        expiresAt?: unknown
+        replaced?: unknown
+        runtimeNodeRefId?: unknown
+      } | null
+      const expiresAt = attachment?.expiresAt
+      if (
+        this.#closedSockets.has(socket) ||
+        attachment?.replaced === true ||
+        typeof expiresAt !== 'number' ||
+        !(this.now() < expiresAt) ||
+        deviceIdOf(attachment) !== deviceId
+      )
+        return yield* this.#forwardWithTextEffect(request, deviceId, serialized)
+      return yield* this.#sendEffect(socket, request, undefined, serialized)
+    })
+  }
   #sendEffect(
     socket: Socket,
     request: PiDeviceRelayFrame,
-    waitMs: number = this.timeoutMs
+    waitMs: number = this.timeoutMs,
+    serialized?: string
   ): Effect.Effect<{ status: number; body: string } | null> {
     return Effect.scoped(
       Effect.gen({ self: this }, function* () {
@@ -748,10 +985,10 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         const answer = yield* Deferred.make<{ status: number; body: string } | null>()
         const lease = yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const owned = {
+            const owned: PendingRelayAnswer<Socket> = {
               socket,
               settle: (frame: { status: number; body: string } | null) => {
-                if (this.#pending.get(request.id) === owned) this.#pending.delete(request.id)
+                this.#deletePending(request.id, owned)
                 // WebSocket callbacks are the native completion boundary for this scoped wait.
                 // Native socket callbacks may replace a connection and start its catch-up in
                 // one turn. Resume waiters afterward, once that new delivery is registered.
@@ -759,17 +996,18 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
               },
             }
             this.#pending.set(request.id, owned)
+            this.#pendingBySocket.set(socket, (this.#pendingBySocket.get(socket) ?? 0) + 1)
             return owned
           }),
           (owned) =>
             Effect.sync(() => {
-              if (this.#pending.get(request.id) === owned) this.#pending.delete(request.id)
-              this.#endReplaced(socket)
+              this.#deletePending(request.id, owned)
+              if (this.#replacedSockets.has(socket)) this.#endReplaced(socket)
             })
         )
         yield* Effect.sync(() => {
           try {
-            socket.send(JSON.stringify(request))
+            socket.send(serialized ?? JSON.stringify(request))
           } catch {
             lease.settle(null)
           }
@@ -811,8 +1049,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       // The lifetime is the sender's, measured on its own clock as the machine measures it.
       if (!(expiresAt > at && expiresAt - issuedAt <= PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS))
         return 'RELAY_ENVELOPE_LIFETIME_INVALID'
-      const queued = yield* this.#queueEffect(input.deviceId)
-      const bytes = queued.reduce((sum, [, entry]) => sum + entry.envelope.length, 0)
+      const queued = yield* this.#queueMetaEffect(input.deviceId)
+      const bytes = queued.reduce((sum, entry) => sum + entry.bytes, 0)
       if (
         queued.length >= PI_DEVICE_RELAY_QUEUE_LIMIT ||
         bytes + input.frame.envelope.length > PI_DEVICE_RELAY_QUEUE_BYTES ||
@@ -830,15 +1068,82 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       }
       // Keys sort in arrival order, so the machine receives its commands in the order they came. A
       // command kept in the same millisecond as the last one still sorts after it.
-      const last = queued.at(-1)?.[0].split(':')[2]
+      const last = queued.at(-1)?.key.split(':')[2]
       const position = Math.max(at, last === undefined ? 0 : Number(last) + 1)
-      yield* settledStep(async () =>
-        storage.put(
-          `${QUEUE_PREFIX}${input.deviceId}:${String(position).padStart(15, '0')}:${input.frame.id}`,
-          entry
-        )
-      )
+      const queueKey = `${QUEUE_PREFIX}${input.deviceId}:${String(position).padStart(15, '0')}:${input.frame.id}`
+      yield* settledStep(async () => storage.put(queueKey, entry))
+      this.#markQueueChanged(input.deviceId)
+      const meta = { key: queueKey, commandId, expiresAt, bytes: input.frame.envelope.length }
+      const cached = this.#queueMeta.get(input.deviceId)
+      if (cached === queued) cached.push(meta)
+      else this.#queueMeta.set(input.deviceId, [...queued, meta])
+      if (this.#queueIndex !== undefined && !this.#queueIndex.has(commandId))
+        this.#queueIndex.set(commandId, queueKey)
       return { expiresAt }
+    })
+  }
+  #markQueueChanged(deviceId: string): void {
+    this.#queueVersions.set(deviceId, (this.#queueVersions.get(deviceId) ?? 0) + 1)
+  }
+  #sortQueueMeta(kept: QueueMeta[]): QueueMeta[] {
+    let sorted = true
+    for (let index = 1; index < kept.length; index += 1) {
+      if (kept[index - 1]!.key.localeCompare(kept[index]!.key) > 0) {
+        sorted = false
+        break
+      }
+    }
+    return sorted ? kept : kept.toSorted((left, right) => left.key.localeCompare(right.key))
+  }
+  #removeQueueMeta(deviceId: string, key: string): void {
+    const meta = this.#queueMeta.get(deviceId)
+    if (!meta) return
+    const index = meta.findIndex((entry) => entry.key === key)
+    if (index < 0) return
+    meta.splice(index, 1)
+    if (meta.length === 0) this.#queueMeta.delete(deviceId)
+  }
+  /** One machine's queue summary, avoiding copies of every kept envelope on each enqueue. */
+  #queueMetaEffect(deviceId: string): Effect.Effect<QueueMeta[]> {
+    return Effect.gen({ self: this }, function* () {
+      const cached = this.#queueMeta.get(deviceId)
+      if (cached !== undefined) {
+        let kept = cached
+        for (const item of cached) {
+          if (this.now() < item.expiresAt) continue
+          yield* settledStep(async () => this.state.storage?.delete(item.key))
+          if (this.#queueIndex?.get(item.commandId) === item.key) this.#queueIndex = undefined
+          if (kept === cached) kept = cached.slice()
+          const index = kept.indexOf(item)
+          if (index >= 0) kept.splice(index, 1)
+        }
+        const sorted = this.#sortQueueMeta(kept)
+        if (sorted.length === 0) this.#queueMeta.delete(deviceId)
+        else this.#queueMeta.set(deviceId, sorted)
+        return sorted
+      }
+      const storage = this.state.storage
+      if (!storage) return []
+      const kept: QueueMeta[] = []
+      for (const [key, value] of yield* settledStep(async () =>
+        storage.list({ prefix: `${QUEUE_PREFIX}${deviceId}:` })
+      )) {
+        const entry = value as QueuedCommand
+        if (!(this.now() < entry.expiresAt)) {
+          yield* settledStep(async () => storage.delete(key))
+          if (this.#queueIndex?.get(entry.commandId) === key) this.#queueIndex = undefined
+        } else
+          kept.push({
+            key,
+            commandId: entry.commandId,
+            expiresAt: entry.expiresAt,
+            bytes: entry.envelope.length,
+          })
+      }
+      const sorted = this.#sortQueueMeta(kept)
+      if (sorted.length === 0) this.#queueMeta.delete(deviceId)
+      else this.#queueMeta.set(deviceId, sorted)
+      return sorted
     })
   }
   /** One machine's unexpired queued commands, oldest first, dropping each one that expired. */
@@ -851,10 +1156,31 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         storage.list({ prefix: `${QUEUE_PREFIX}${deviceId}:` })
       )) {
         const entry = value as QueuedCommand
-        if (!(this.now() < entry.expiresAt)) yield* settledStep(async () => storage.delete(key))
-        else kept.push([key, entry])
+        if (!(this.now() < entry.expiresAt)) {
+          yield* settledStep(async () => storage.delete(key))
+          if (this.#queueIndex?.get(entry.commandId) === key) this.#queueIndex = undefined
+        } else kept.push([key, entry])
       }
-      return kept.toSorted(([left], [right]) => left.localeCompare(right))
+      let sorted = true
+      for (let index = 1; index < kept.length; index += 1) {
+        if (kept[index - 1]![0].localeCompare(kept[index]![0]) > 0) {
+          sorted = false
+          break
+        }
+      }
+      const ordered = sorted ? kept : kept.toSorted(([left], [right]) => left.localeCompare(right))
+      if (ordered.length === 0) this.#queueMeta.delete(deviceId)
+      else
+        this.#queueMeta.set(
+          deviceId,
+          ordered.map(([key, entry]) => ({
+            key,
+            commandId: entry.commandId,
+            expiresAt: entry.expiresAt,
+            bytes: entry.envelope.length,
+          }))
+        )
+      return ordered
     })
   }
   /**
@@ -922,11 +1248,36 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const storage = this.state.storage
       if (!storage) return 0
       let delivered = 0
-      // Read the queue again after each command, so one kept during delivery still goes out in turn.
+      let snapshot: [string, QueuedCommand][] | undefined
+      let version = this.#queueVersions.get(deviceId) ?? 0
+      // Reuse the queue snapshot while no hub write changes this machine's queue, and re-read it
+      // as soon as one kept during delivery must go out in turn.
       for (;;) {
-        const [next] = yield* this.#queueEffect(deviceId)
-        if (!next) break
-        const [key, entry] = next
+        if (snapshot !== undefined && (this.#queueVersions.get(deviceId) ?? 0) !== version) {
+          snapshot = undefined
+        }
+        if (snapshot === undefined) {
+          version = this.#queueVersions.get(deviceId) ?? 0
+          snapshot = yield* this.#queueEffect(deviceId)
+          if ((this.#queueVersions.get(deviceId) ?? 0) !== version) continue
+        }
+        if (snapshot.length === 0) break
+        // Drop expired entries before sending, as a fresh list would; time can pass during a send.
+        const kept: [string, QueuedCommand][] = []
+        for (const item of snapshot) {
+          if (this.now() < item[1].expiresAt) kept.push(item)
+          else {
+            yield* settledStep(async () => storage.delete(item[0]))
+            this.#removeQueueMeta(deviceId, item[0])
+            if (this.#queueIndex?.get(item[1].commandId) === item[0]) this.#queueIndex = undefined
+          }
+        }
+        snapshot = kept
+        if (snapshot.length === 0) {
+          if ((this.#queueVersions.get(deviceId) ?? 0) !== version) continue
+          break
+        }
+        const [key, entry] = snapshot[0]!
         const socket = this.current(deviceId)
         if (!socket) break
         // While it is out, the command still reads as queued to its session: without this marker a
@@ -971,6 +1322,9 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         yield* settledStep(async () => storage.put(`${RESULT_PREFIX}${entry.commandId}`, result))
         yield* settledStep(async () => storage.delete(key))
         yield* settledStep(async () => storage.delete(flight))
+        this.#removeQueueMeta(deviceId, key)
+        if (this.#queueIndex?.get(entry.commandId) === key) this.#queueIndex = undefined
+        snapshot.shift()
       }
       return delivered
     })
@@ -1026,6 +1380,9 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       // Out to its machine, it keeps its place in the queue but may already be running.
       if (yield* this.#flightEffect(commandId)) return false
       yield* settledStep(async () => storage.delete(waiting.key))
+      this.#markQueueChanged(waiting.deviceId)
+      this.#removeQueueMeta(waiting.deviceId, waiting.key)
+      if (this.#queueIndex?.get(commandId) === waiting.key) this.#queueIndex.delete(commandId)
       return true
     })
   }
@@ -1033,18 +1390,57 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return Effect.gen({ self: this }, function* () {
       const storage = this.state.storage
       if (!storage) return undefined
-      for (const [key, value] of yield* settledStep(async () =>
-        storage.list({ prefix: QUEUE_PREFIX })
-      )) {
-        const entry = value as QueuedCommand
-        if (entry.commandId !== commandId) continue
+      const index = this.#queueIndex
+      if (index !== undefined) {
+        const key = index.get(commandId)
+        if (key === undefined) return undefined
+        const entry = (yield* settledStep(async () => storage.get(key))) as
+          | QueuedCommand
+          | undefined
+        if (!entry || entry.commandId !== commandId) {
+          this.#queueIndex = undefined
+          return yield* this.#scanWaitingEffect(commandId)
+        }
         if (!(this.now() < entry.expiresAt)) {
           yield* settledStep(async () => storage.delete(key))
+          this.#removeQueueMeta(key.slice(QUEUE_PREFIX.length).split(':')[0]!, key)
+          this.#queueIndex = undefined
           return undefined
         }
         return { key, entry, deviceId: key.slice(QUEUE_PREFIX.length).split(':')[0]! }
       }
-      return undefined
+      return yield* this.#scanWaitingEffect(commandId)
+    })
+  }
+  #scanWaitingEffect(commandId: string) {
+    return Effect.gen({ self: this }, function* () {
+      const storage = this.state.storage
+      if (!storage) return undefined
+      const index = new Map<string, string>()
+      let match: { key: string; entry: QueuedCommand } | undefined
+      for (const [key, value] of yield* settledStep(async () =>
+        storage.list({ prefix: QUEUE_PREFIX })
+      )) {
+        const entry = value as QueuedCommand
+        if (!index.has(entry.commandId)) index.set(entry.commandId, key)
+        if (match === undefined && entry.commandId === commandId) match = { key, entry }
+      }
+      if (!match) {
+        this.#queueIndex = index
+        return undefined
+      }
+      if (!(this.now() < match.entry.expiresAt)) {
+        yield* settledStep(async () => storage.delete(match.key))
+        this.#removeQueueMeta(match.key.slice(QUEUE_PREFIX.length).split(':')[0]!, match.key)
+        this.#queueIndex = undefined
+        return undefined
+      }
+      this.#queueIndex = index
+      return {
+        key: match.key,
+        entry: match.entry,
+        deviceId: match.key.slice(QUEUE_PREFIX.length).split(':')[0]!,
+      }
     })
   }
   /** A queued command out to its machine now; a marker left by an object that restarted is dropped. */
@@ -1098,6 +1494,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
   /** A frame from a machine. Only a well-formed answer to a request sent on that socket counts. */
   message(socket: Socket, message: unknown): void {
+    if (this.#pending.size === 0) return
     const frame = parsePiDeviceRelayResponse(message)
     const pending = frame ? this.#pending.get(frame.id) : undefined
     if (!frame || !pending || pending.socket !== socket) return
@@ -1105,6 +1502,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
   /** A machine's socket closed or failed: its unanswered requests fail now. */
   closed(socket: Socket): void {
+    this.#closedSockets.add(socket)
     this.#drop(socket)
     const deviceId = deviceOf(socket)
     if (deviceId) this.#retain(runEffectPromise(this.#seenEffect(deviceId)))
@@ -1123,6 +1521,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return closed
   }
   #close(socket: Socket, reason: string, code: number = RELAY_REPLACED_CLOSE_CODE): void {
+    this.#closedSockets.add(socket)
     this.#drop(socket)
     try {
       socket.close(code, reason)
@@ -1131,6 +1530,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     }
   }
   #drop(socket: Socket): void {
+    if (!this.#carries(socket)) return
     for (const pending of this.#pending.values())
       if (pending.socket === socket) pending.settle(null)
   }
@@ -1212,14 +1612,14 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
 }
 /** The machine a socket belongs to, from the attachment the relay gave it on connect. */
-function deviceOf(socket: RelaySocket): string | undefined {
-  const attachment = socket.deserializeAttachment() as {
-    runtimeNodeRefId?: unknown
-  } | null
-  return typeof attachment?.runtimeNodeRefId === 'string' &&
-    DEVICE_ID.test(attachment.runtimeNodeRefId)
-    ? attachment.runtimeNodeRefId
+function deviceIdOf(attachment: unknown): string | undefined {
+  const runtimeNodeRefId = (attachment as { runtimeNodeRefId?: unknown } | null)?.runtimeNodeRefId
+  return typeof runtimeNodeRefId === 'string' && DEVICE_ID.test(runtimeNodeRefId)
+    ? runtimeNodeRefId
     : undefined
+}
+function deviceOf(socket: RelaySocket): string | undefined {
+  return deviceIdOf(socket.deserializeAttachment())
 }
 /** The routing fields of a sealed envelope or keyring. Nothing else in it is read. */
 function routingFields(text: string): Readonly<Record<string, unknown>> | null {
@@ -1489,12 +1889,12 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
           yield* settledStep(async () => request.text())
         )
         if (!asked) return new Response(null, { status: 400 })
-        const approval = yield* hub.requestSessionApprovalEffect(
+        const outcome = yield* hub.requestSessionApprovalOutcomeEffect(
           { principalId, ...asked },
           url.searchParams.get('retry') ?? undefined
         )
-        if (approval) return Response.json(approval, { status: 201 })
-        return atPersonLimit(yield* hub.allSessionApprovalsEffect(), principalId)
+        if ('approval' in outcome) return Response.json(outcome.approval, { status: 201 })
+        return outcome.refusal === 'person'
           ? Response.json({ code: RELAY_APPROVALS_PERSON_LIMIT_CODE }, { status: 429 })
           : new Response(null, { status: 429 })
       }
@@ -1525,49 +1925,85 @@ function answered(
     headers: { 'content-type': 'application/json' },
   })
 }
-/** Whether one person's own unanswered approval requests already fill their share of the queue. */
-function atPersonLimit(unanswered: readonly PiRelaySessionApproval[], principalId: string) {
-  return (
-    unanswered.filter((approval) => approval.principalId === principalId).length >=
-    PI_RELAY_SESSION_APPROVAL_PERSON_LIMIT
-  )
+/** A collision-free key over one stored approval's own primitive fields; null for exotic values. */
+function approvalCacheKey(record: Record<string, unknown>): string | null {
+  const prototype = Object.getPrototypeOf(record)
+  if (prototype !== Object.prototype && prototype !== null) return null
+  let key = ''
+  for (const name of Object.keys(record)) {
+    const value = record[name]
+    const type = typeof value
+    if (value !== null && type === 'object') return null
+    if (type === 'function' || type === 'symbol' || type === 'bigint') return null
+    let tagged = 'u'
+    if (value === null) tagged = 'z'
+    else if (typeof value === 'string') tagged = `s${value.length}:${value}`
+    else if (typeof value === 'number') tagged = `n${String(value)}`
+    else if (typeof value === 'boolean') tagged = `b${String(value)}`
+    key += `${name.length}:${name}=${tagged};`
+  }
+  return key
+}
+function* storedContentKeyWrapValues(
+  stored: Record<string, Record<string, unknown>[]>
+): Generator<Readonly<Record<string, unknown>>> {
+  for (const wraps of Object.values(stored)) yield* wraps
 }
 function frameId(): string {
   return crypto.randomUUID().replaceAll('-', '')
 }
+type KeyringRouting = Readonly<{
+  revision: number
+  signer: string | undefined
+}>
+/** One JSON parse of a keyring's routing fields, remembered for the same text. */
+let lastKeyringRouting: { text: string; routing: KeyringRouting } | undefined
+function keyringRouting(text: string): KeyringRouting {
+  if (lastKeyringRouting?.text === text) return lastKeyringRouting.routing
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    value = undefined
+  }
+  const fields =
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  const revision = fields?.revision
+  let signer: string | undefined
+  if (fields) {
+    if (typeof fields.primaryDeviceId === 'string') signer = fields.primaryDeviceId
+    else {
+      const signerKeyId = fields.signerKeyId
+      const entries = Array.isArray(fields.entries) ? (fields.entries as unknown[]) : []
+      for (const entry of entries) {
+        const { senderKeyId, deviceId } = (entry ?? {}) as {
+          senderKeyId?: unknown
+          deviceId?: unknown
+        }
+        if (senderKeyId === signerKeyId && typeof deviceId === 'string') {
+          signer = deviceId
+          break
+        }
+      }
+    }
+  }
+  const routing: KeyringRouting = {
+    revision:
+      typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0 ? revision : 0,
+    signer,
+  }
+  lastKeyringRouting = { text, routing }
+  return routing
+}
 /** The device whose key signed a keyring, read for routing its answer only. */
 function keyringSignerDevice(text: string): string | undefined {
-  const fields = routingFields(text)
-  if (typeof fields?.primaryDeviceId === 'string') return fields.primaryDeviceId
-  const signer = fields?.signerKeyId
-  const entries = Array.isArray(fields?.entries) ? (fields.entries as unknown[]) : []
-  for (const entry of entries) {
-    const { senderKeyId, deviceId } = (entry ?? {}) as {
-      senderKeyId?: unknown
-      deviceId?: unknown
-    }
-    if (senderKeyId === signer && typeof deviceId === 'string') return deviceId
-  }
-  return undefined
+  return keyringRouting(text).signer
 }
 /** A keyring's revision, read for ordering only; 0 when the text is not a keyring. */
 export function keyringRevision(text: string): number {
-  try {
-    const value: unknown = JSON.parse(text)
-    const revision =
-      value !== null && typeof value === 'object' && !Array.isArray(value)
-        ? (
-            value as {
-              revision?: unknown
-            }
-          ).revision
-        : undefined
-    return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0
-      ? revision
-      : 0
-  } catch {
-    return 0
-  }
+  return keyringRouting(text).revision
 }
 /** The refusal of a command sealed under a keyring that is no longer the newest one. */
 export const RELAY_KEYRING_STALE = 'RELAY_KEYRING_STALE'
