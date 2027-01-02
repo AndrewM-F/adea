@@ -118,16 +118,16 @@ const STATUS_INVALIDATED_DIRECTORY_LENGTH_MAX = 4_096
  * An absent one stays absent, which consumers read as `all` too.
  */
 function decodeChangedDirectories(value: unknown): readonly string[] | 'all' {
-  if (
-    !Array.isArray(value) ||
-    value.length > STATUS_INVALIDATED_DIRECTORIES_MAX ||
-    !value.every(
-      (directory) =>
-        typeof directory === 'string' && directory.length <= STATUS_INVALIDATED_DIRECTORY_LENGTH_MAX
-    )
-  )
-    return 'all'
-  return [...(value as string[])]
+  if (!Array.isArray(value) || value.length > STATUS_INVALIDATED_DIRECTORIES_MAX) return 'all'
+  const length = value.length
+  const directories = Array.from({ length }) as string[]
+  for (let index = 0; index < length; index += 1) {
+    const directory = value[index]
+    if (typeof directory !== 'string' || directory.length > STATUS_INVALIDATED_DIRECTORY_LENGTH_MAX)
+      return 'all'
+    directories[index] = directory
+  }
+  return directories
 }
 
 /**
@@ -139,27 +139,35 @@ function decodeChangedDirectories(value: unknown): readonly string[] | 'all' {
 export function decodeStatusInvalidated(value: unknown): DevGitStatusInvalidated | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const candidate = value as Record<string, unknown>
-  if (typeof candidate.worktreeId !== 'string' || candidate.worktreeId.length === 0)
-    return undefined
-  if (typeof candidate.generation !== 'number' || !Number.isSafeInteger(candidate.generation))
-    return undefined
-  if (typeof candidate.revision !== 'number' || !Number.isSafeInteger(candidate.revision))
-    return undefined
-  if (typeof candidate.reason !== 'string' || !STATUS_INVALIDATED_REASONS.has(candidate.reason))
-    return undefined
-  return {
-    worktreeId: candidate.worktreeId,
-    generation: candidate.generation,
-    revision: candidate.revision,
-    reason: candidate.reason as DevGitStatusInvalidated['reason'],
-    ...(candidate.directories === undefined
-      ? {}
-      : { directories: decodeChangedDirectories(candidate.directories) }),
+  const worktreeId = candidate.worktreeId
+  if (typeof worktreeId !== 'string' || worktreeId.length === 0) return undefined
+  const generation = candidate.generation
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation)) return undefined
+  const revision = candidate.revision
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision)) return undefined
+  const reason = candidate.reason
+  if (typeof reason !== 'string' || !STATUS_INVALIDATED_REASONS.has(reason)) return undefined
+  const directories = candidate.directories
+  const event: {
+    worktreeId: string
+    generation: number
+    revision: number
+    reason: DevGitStatusInvalidated['reason']
+    directories?: readonly string[] | 'all'
+  } = {
+    worktreeId,
+    generation,
+    revision,
+    reason: reason as DevGitStatusInvalidated['reason'],
   }
+  if (directories !== undefined) event.directories = decodeChangedDirectories(directories)
+  return event
 }
 
 /** How long one capability snapshot read is shared between callers. */
 const CAPABILITY_SNAPSHOT_TTL_MS = 2_000
+/** Expired granted snapshots are pruned once enough scopes have accumulated. */
+const CAPABILITY_SNAPSHOT_PRUNE_AT = 64
 
 /**
  * One `dev.capability.snapshot` read per scope, shared. Opening Dev View read
@@ -176,6 +184,7 @@ export function createCapabilitySnapshotReader(
   const now = options.now ?? Date.now
   type Entry = { pending: Promise<DevReply> } | { reply: DevReply; at: number }
   const entries = new Map<string, Entry>()
+  let nextPruneAt = 0
   return (scope) => {
     const key = `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}`
     const entry = entries.get(key)
@@ -196,6 +205,15 @@ export function createCapabilitySnapshotReader(
         if (entries.get(key) === record) entries.delete(key)
       }
     )
+    if (entries.size >= CAPABILITY_SNAPSHOT_PRUNE_AT) {
+      const at = now()
+      if (at >= nextPruneAt) {
+        nextPruneAt = at + ttlMs
+        for (const [entryKey, candidate] of entries) {
+          if ('reply' in candidate && at - candidate.at >= ttlMs) entries.delete(entryKey)
+        }
+      }
+    }
     return pending
   }
 }
@@ -230,7 +248,7 @@ export function createDesktopEventSurface(options: {
       const reply = await readGrants(scope)
       if (!reply.ok) return false
       const snapshot = reply.value as { granted?: readonly string[] } | undefined
-      return (snapshot?.granted ?? []).includes(GIT_STATUS_CAPABILITY)
+      return snapshot?.granted?.includes(GIT_STATUS_CAPABILITY) === true
     } catch {
       return false
     }
@@ -775,29 +793,27 @@ async function executeSessionListPage(
   if (signal?.aborted) throw new Error('desktop session inventory read was cancelled')
   if (!reply.ok) throw new Error('desktop session inventory read is unavailable')
   const value = reply.value as unknown as DevRuntimePage<RuntimeSession>
+  if (!value || typeof value !== 'object' || !Array.isArray(value.items)) {
+    throw new Error('desktop session inventory returned a malformed or oversized page')
+  }
+  const items = value.items
+  const nextCursor = value.nextCursor
   if (
-    !value ||
-    typeof value !== 'object' ||
-    !Array.isArray(value.items) ||
-    value.items.length > input.limit ||
+    items.length > input.limit ||
     typeof value.observedAt !== 'string' ||
-    (value.nextCursor !== undefined &&
-      (typeof value.nextCursor !== 'string' ||
-        value.nextCursor.length === 0 ||
-        value.nextCursor.length > 512))
+    (nextCursor !== undefined &&
+      (typeof nextCursor !== 'string' || nextCursor.length === 0 || nextCursor.length > 512))
   ) {
     throw new Error('desktop session inventory returned a malformed or oversized page')
   }
-  if (value.items.some((session) => !sameScope(session.scope, scope))) {
-    throw new Error('desktop session inventory returned a record outside the bound scope')
+  for (const session of items) {
+    if (!sameScope(session.scope, scope))
+      throw new Error('desktop session inventory returned a record outside the bound scope')
   }
-  if (value.items.length === 0 && value.nextCursor !== undefined) {
+  if (items.length === 0 && nextCursor !== undefined) {
     throw new Error('desktop session inventory returned an empty page with a continuation')
   }
-  if (
-    value.nextCursor !== undefined &&
-    value.items[value.items.length - 1]?.id !== value.nextCursor
-  ) {
+  if (nextCursor !== undefined && items[items.length - 1]?.id !== nextCursor) {
     throw new Error('desktop session inventory cursor does not match the last returned identity')
   }
   return value
@@ -978,21 +994,26 @@ export function createDesktopNativeSessionInventoryDiagnosticService(
     }
   }
 
-  let lastIdentityKey: string | undefined
+  let hasLastIdentity = false
+  let lastAccountId: string | undefined
+  let lastWorkspaceId: string | undefined
+  let lastRuntimeNodeId: string | undefined
   let identityGeneration = 0
 
   function scopeIdentity(): string | undefined {
     if (!authorizationContextMatches()) return undefined
     const scope = currentScope()
     if (!scope) return undefined
-    const identityKey = JSON.stringify([
-      scope.accountId,
-      scope.workspaceId,
-      scope.runtimeNodeId,
-      boundAuthorizationContext,
-    ])
-    if (identityKey !== lastIdentityKey) {
-      lastIdentityKey = identityKey
+    if (
+      !hasLastIdentity ||
+      scope.accountId !== lastAccountId ||
+      scope.workspaceId !== lastWorkspaceId ||
+      scope.runtimeNodeId !== lastRuntimeNodeId
+    ) {
+      hasLastIdentity = true
+      lastAccountId = scope.accountId
+      lastWorkspaceId = scope.workspaceId
+      lastRuntimeNodeId = scope.runtimeNodeId
       identityGeneration += 1
     }
     // Keep account, workspace, and login identifiers out of UI state and
@@ -1100,19 +1121,21 @@ async function executeOperation(
  * (`layout: 'bare_managed'`) is `remote_only`, any other bound repository is
  * `local_repo`, and a binding without repositories is `none`.
  */
-function projectSource(raw: Record<string, unknown>): DevProjectSource {
-  const repos = Array.isArray(raw.repos) ? (raw.repos as unknown[]) : []
-  if (
-    repos.some(
-      (repo) =>
+function projectSource(repos: readonly unknown[] | undefined, repoIds: unknown): DevProjectSource {
+  if (repos) {
+    for (let index = 0; index < repos.length; index += 1) {
+      const repo = repos[index]
+      if (
         typeof repo === 'object' &&
         repo !== null &&
         (repo as { layout?: unknown }).layout === 'bare_managed'
-    )
-  )
-    return 'remote_only'
-  const repoIds = Array.isArray(raw.repoIds) ? raw.repoIds : []
-  return repos.length > 0 || repoIds.length > 0 ? 'local_repo' : 'none'
+      )
+        return 'remote_only'
+    }
+  }
+  return (repos !== undefined && repos.length > 0) || (Array.isArray(repoIds) && repoIds.length > 0)
+    ? 'local_repo'
+    : 'none'
 }
 
 /**
@@ -1134,26 +1157,58 @@ export function reviveBufferJson<T>(value: T): T {
   }
   if (!value || typeof value !== 'object') return value
   const record = value as Record<string, unknown>
-  if (
-    record.type === 'Buffer' &&
-    Array.isArray(record.data) &&
-    Object.keys(record).length === 2 &&
-    (record.data as unknown[]).every(
-      (byte) => Number.isInteger(byte) && (byte as number) >= 0 && (byte as number) <= 255
-    )
-  )
-    return Uint8Array.from(record.data as number[]) as unknown as T
-  for (const key of Object.keys(record)) record[key] = reviveBufferJson(record[key])
+  if (record.type === 'Buffer') {
+    const data = record.data
+    if (Array.isArray(data)) {
+      let ownKeys = 0
+      for (const key in record) {
+        if (Object.hasOwn(record, key)) {
+          ownKeys += 1
+          if (ownKeys > 2) break
+        }
+      }
+      if (ownKeys === 2) {
+        const length = data.length
+        let valid = true
+        for (let index = 0; index < length; index += 1) {
+          const byte = data[index]
+          if (!Number.isInteger(byte) || (byte as number) < 0 || (byte as number) > 255) {
+            valid = false
+            break
+          }
+        }
+        if (valid) return new Uint8Array(data) as unknown as T
+      }
+    }
+  } else if (ArrayBuffer.isView(value)) {
+    return value
+  }
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) record[key] = reviveBufferJson(record[key])
+  }
   return value
 }
 
 /** The directory name of the project's first bound repository, when the runtime reports one. */
-function localProjectName(raw: Record<string, unknown>): string | undefined {
-  const repos = Array.isArray(raw.repos) ? raw.repos : []
-  const root = (repos[0] as { canonicalRoot?: unknown } | undefined)?.canonicalRoot
+function localProjectName(repos: readonly unknown[] | undefined): string | undefined {
+  const root = (repos?.[0] as { canonicalRoot?: unknown } | undefined)?.canonicalRoot
   if (typeof root !== 'string') return undefined
-  const name = root.split(/[\\/]/).filter(Boolean).at(-1)
-  return name && name.length <= 120 ? name : undefined
+  const length = root.length
+  let end = length
+  while (end > 0) {
+    const code = root.charCodeAt(end - 1)
+    if (code !== 47 && code !== 92) break
+    end -= 1
+  }
+  if (end === 0) return undefined
+  let start = end
+  while (start > 0) {
+    const code = root.charCodeAt(start - 1)
+    if (code === 47 || code === 92) break
+    start -= 1
+  }
+  const nameLength = end - start
+  return nameLength > 0 && nameLength <= 120 ? root.slice(start, end) : undefined
 }
 
 type ProjectedSleep = NonNullable<
@@ -1164,16 +1219,22 @@ type ProjectedSleep = NonNullable<
 function projectedSleep(raw: unknown): ProjectedSleep | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const sleep = raw as Record<string, unknown>
-  if (sleep.reason !== 'idle' && sleep.reason !== 'manual') return undefined
-  if (typeof sleep.sleptAt !== 'string') return undefined
+  const reason = sleep.reason
+  if (reason !== 'idle' && reason !== 'manual') return undefined
+  const sleptAt = sleep.sleptAt
+  if (typeof sleptAt !== 'string') return undefined
   const failure = sleep.wakeFailure as Record<string, unknown> | undefined
-  return {
-    reason: sleep.reason,
-    sleptAt: sleep.sleptAt,
-    ...(failure && typeof failure.code === 'string' && typeof failure.message === 'string'
-      ? { wakeFailure: { code: failure.code, message: failure.message } }
-      : {}),
+  const projected: { -readonly [K in keyof ProjectedSleep]: ProjectedSleep[K] } = {
+    reason,
+    sleptAt,
   }
+  if (failure) {
+    const code = failure.code
+    const message = failure.message
+    if (typeof code === 'string' && typeof message === 'string')
+      projected.wakeFailure = { code, message }
+  }
+  return projected
 }
 
 export function toProjection(
@@ -1181,10 +1242,14 @@ export function toProjection(
   sessionsReply: { items: readonly Record<string, unknown>[] }
 ): DevWorkspaceProjection {
   type ProjectSessions = DevWorkspaceProjection['projects'][number]['sessions']
+  type MutableSession = {
+    -readonly [K in keyof ProjectSessions[number]]: ProjectSessions[number][K]
+  }
   // Mutable element type: the buckets are filled in place below.
   const sessionsByProject = new Map<string, ProjectSessions[number][]>()
   for (const raw of sessionsReply.items) {
-    const projectId = typeof raw.projectId === 'string' ? raw.projectId : ''
+    const rawProjectId = raw.projectId
+    const projectId = typeof rawProjectId === 'string' ? rawProjectId : ''
     // Mutate the bucket in place. Re-spreading it per session copied the
     // whole array once per row, so a project with n sessions cost O(n^2) on
     // every projection load.
@@ -1193,15 +1258,24 @@ export function toProjection(
       sessions = []
       sessionsByProject.set(projectId, sessions)
     }
-    sessions.push({
-      id: String(raw.id),
+    const id = String(raw.id)
+    const displayName = raw.displayName
+    const terminalId = raw.terminalId
+    const worktreeId = raw.worktreeId
+    const generation = raw.generation
+    const hasActivity = raw.hasActivity
+    const executionMode = raw.executionMode
+    const access = raw.access
+    const sleep = projectedSleep(raw.sleep)
+    const session: MutableSession = {
+      id,
       title:
-        typeof raw.displayName === 'string' && raw.displayName.trim() !== ''
-          ? raw.displayName
-          : sessionNameFor(String(raw.id)),
+        typeof displayName === 'string' && displayName.trim() !== ''
+          ? displayName
+          : sessionNameFor(id),
       // Required on `RuntimeSession` upstream; the Files and Source Control
       // panes resolve their worktree from this.
-      worktreeId: typeof raw.worktreeId === 'string' ? raw.worktreeId : '',
+      worktreeId: typeof worktreeId === 'string' ? worktreeId : '',
       // Carry the canonical lifecycle through. This used to collapse
       // `preparing | disconnected | completed | failed | cancelled` into
       // `ready`, so a session whose run had FAILED rendered with the green
@@ -1210,34 +1284,53 @@ export function toProjection(
       // into active/ready". `ready` is now only the fallback for a lifecycle
       // this build does not recognise.
       state: raw.archived === true ? 'archived' : canonicalSessionState(raw.lifecycle),
-      ...(typeof raw.terminalId === 'string' && raw.terminalId.length > 0
-        ? { terminalId: raw.terminalId }
-        : {}),
-      ...(typeof raw.generation === 'number' &&
-      Number.isSafeInteger(raw.generation) &&
-      raw.generation >= 0
-        ? { generation: raw.generation }
-        : {}),
-      ...(typeof raw.hasActivity === 'boolean' ? { hasActivity: raw.hasActivity } : {}),
-      ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
-      ...(raw.access === 'locked_read_only' ? { access: raw.access } : {}),
-      ...(projectedSleep(raw.sleep) ? { sleep: projectedSleep(raw.sleep)! } : {}),
-    })
-    sessionsByProject.set(projectId, sessions)
+    }
+    if (typeof terminalId === 'string' && terminalId.length > 0) session.terminalId = terminalId
+    if (typeof generation === 'number' && Number.isSafeInteger(generation) && generation >= 0)
+      session.generation = generation
+    if (typeof hasActivity === 'boolean') session.hasActivity = hasActivity
+    if (isExecutionMode(executionMode)) session.executionMode = executionMode
+    if (access === 'locked_read_only') session.access = access
+    if (sleep) session.sleep = sleep
+    sessions.push(session)
+  }
+  type ProjectedProject = DevWorkspaceProjection['projects'][number]
+  type MutableProject = { -readonly [K in keyof ProjectedProject]: ProjectedProject[K] }
+  type BuildingProject = Omit<MutableProject, 'sessions'> & {
+    sessions?: ProjectedProject['sessions']
   }
   return {
     projects: projectsReply.items.map((raw) => {
       const id = String(raw.id)
-      return {
-        id,
-        repoIds: Array.isArray(raw.repoIds) ? raw.repoIds.map(String) : [],
-        branch: typeof raw.defaultBaseRef === 'string' ? raw.defaultBaseRef : '',
-        source: projectSource(raw),
-        ...(localProjectName(raw) ? { localName: localProjectName(raw) } : {}),
-        ...(typeof raw.version === 'number' ? { version: raw.version } : {}),
-        ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
-        sessions: sessionsByProject.get(id) ?? [],
+      const rawRepos = raw.repos
+      const repos = Array.isArray(rawRepos) ? (rawRepos as readonly unknown[]) : undefined
+      const rawRepoIds = raw.repoIds
+      const rawDefaultBaseRef = raw.defaultBaseRef
+      const rawVersion = raw.version
+      const rawExecutionMode = raw.executionMode
+      let repoIds: string[]
+      if (Array.isArray(rawRepoIds)) {
+        const length = rawRepoIds.length
+        repoIds = Array.from({ length }) as string[]
+        for (let index = 0; index < length; index += 1) {
+          if (index in rawRepoIds) repoIds[index] = String(rawRepoIds[index])
+        }
+      } else {
+        repoIds = []
       }
+      // Build in field order without temporary spreads; sessions is attached last.
+      const project: BuildingProject = {
+        id,
+        repoIds,
+        branch: typeof rawDefaultBaseRef === 'string' ? rawDefaultBaseRef : '',
+        source: projectSource(repos, rawRepoIds),
+      }
+      const localName = localProjectName(repos)
+      if (localName) project.localName = localName
+      if (typeof rawVersion === 'number') project.version = rawVersion
+      if (isExecutionMode(rawExecutionMode)) project.executionMode = rawExecutionMode
+      project.sessions = sessionsByProject.get(id) ?? []
+      return project as MutableProject
     }),
   }
 }
