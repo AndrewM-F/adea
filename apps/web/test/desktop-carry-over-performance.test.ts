@@ -1,5 +1,5 @@
 // Hermetic correctness, security and operation-bound contract for desktop carry-over settlement:
-// multiple storage moves share one listing and value cache, while every write, removal, error and
+// storage moves preserve the canonical helper's fresh reads, while every write, removal, error and
 // project action keeps its exact order and outcome. No browser, account or service is involved.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { ApiClientError } from '@adea-ai/api-client'
@@ -212,7 +212,7 @@ const directMoves = (storage: RecordingStorage, moves: readonly Move[]) => {
 }
 
 describe('desktop carry-over performance contract', () => {
-  test('shared storage moves match the canonical helper with one key listing and fewer reads', async () => {
+  test('storage moves match the canonical fresh key listings and reads', async () => {
     const { entries, moves } = fixture(10, 24)
     const expected = new RecordingStorage(entries)
     directMoves(expected, moves)
@@ -239,10 +239,9 @@ describe('desktop carry-over performance contract', () => {
     expect(storage.snapshot()).toEqual(baseline.snapshot)
     expect(storage.setItemWrites).toBe(baseline.setItemWrites)
     expect(storage.removeItemWrites).toBe(baseline.removeItemWrites)
-    expect(storage.keyReads).toBeLessThanOrEqual(entries.length)
-    expect(storage.lengthReads).toBeLessThanOrEqual(entries.length + 1)
-    expect(storage.keyReads * 6).toBeLessThan(baseline.keyReads)
-    expect(storage.getItemReads).toBeLessThan(baseline.getItemReads)
+    expect(storage.keyReads).toBe(baseline.keyReads)
+    expect(storage.lengthReads).toBe(baseline.lengthReads)
+    expect(storage.getItemReads).toBe(baseline.getItemReads)
     for (let index = 0; index < 60; index += 1)
       expect(storage.items.get(`adea:rail-preference-${index}:v1`)).toBe(
         JSON.stringify({ index, mode: 'wide' })
@@ -290,7 +289,7 @@ describe('desktop carry-over performance contract', () => {
     expect([...storage.items.values()].join('\n')).not.toContain(b)
   })
 
-  test('a single move caches its second target read without changing keys, writes or removal errors', async () => {
+  test('a single move verifies its destination without changing keys, writes or removal errors', async () => {
     const { entries, moves } = fixture(1, 18)
     const single = moves[0]!
     const expected = new RecordingStorage(entries)
@@ -307,7 +306,7 @@ describe('desktop carry-over performance contract', () => {
     expect(storage.keyReads).toBe(expected.keyReads)
     expect(storage.setItemWrites).toBe(expected.setItemWrites)
     expect(storage.removeItemWrites).toBe(expected.removeItemWrites)
-    expect(storage.getItemReads).toBeLessThan(expected.getItemReads)
+    expect(storage.getItemReads).toBe(expected.getItemReads)
   })
 
   test('a storage that refuses to list matches direct execution for every move', async () => {
@@ -366,6 +365,51 @@ describe('desktop carry-over performance contract', () => {
     expect(storage.items.get(`theme:${from}`)).toBe(`not a dev key ${from}`)
     expect(storage.items.get('adea.dev.last-selection.v1')).toBe('not json')
     expect(storage.items.get(sourceKey)).toBeUndefined()
+  })
+
+  test('does not delete a source draft when another window removes its destination before verification', async () => {
+    const from = uuid('33333333-3333-4333-8333-', 900)
+    const sourceKey = `adea:dev-chat-draft:v1:${ACCOUNT}/${from}/node/session`
+    const targetKey = `adea:dev-chat-draft:v1:${ACCOUNT}/${DESTINATION}/node/session`
+    const draft = 'an unsaved draft'
+    const moves: Move[] = [
+      { from: { workspaceId: from }, to: { workspaceId: DESTINATION }, ids: {} },
+    ]
+
+    // Simulate a different window removing a shared localStorage key between the first
+    // existence/copy check and the final read. A successful setItem is not a durable receipt.
+    for (const existingDestination of [false, true]) {
+      class ConcurrentStorage extends RecordingStorage {
+        override getItem(key: string) {
+          const value = super.getItem(key)
+          if (existingDestination && key === targetKey && value !== null) super.removeItem(key)
+          return value
+        }
+
+        override setItem(key: string, value: string) {
+          super.setItem(key, value)
+          if (!existingDestination && key === targetKey) super.removeItem(key)
+        }
+      }
+
+      const entries: Array<[string, string]> = [[sourceKey, draft]]
+      if (existingDestination) entries.push([targetKey, 'another draft'])
+      const expected = new ConcurrentStorage(entries)
+      directMoves(expected, moves)
+      expect(expected.items.get(sourceKey)).toBe(draft)
+      expect(expected.items.has(targetKey)).toBe(false)
+
+      const storage = new ConcurrentStorage(entries)
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: storage,
+        configurable: true,
+        writable: true,
+      })
+      await settle({ moves, projects: [] }).run()
+      expect(storage.items.get(sourceKey)).toBe(draft)
+      expect(storage.items.has(targetKey)).toBe(false)
+      expect(storage.snapshot()).toEqual(expected.snapshot())
+    }
   })
 
   test('unavailable storage still settles projects without throwing', async () => {
