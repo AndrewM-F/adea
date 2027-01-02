@@ -108,6 +108,30 @@ describe('the evidence rules', () => {
     )
   })
 
+  test('path-scoped evidence preserves rename, tie, and unrelated-file attribution', () => {
+    const text = '  run(2)'
+    const agent = model.evidenceFromEvents([
+      filesChanged([{ path: 'old.ts', lines: [text] }], { runtimeSessionId: 's2' }),
+      filesChanged([{ path: 'unrelated.ts', lines: [text] }], { runtimeSessionId: 's3' }),
+      filesChanged([{ path: 'new.ts', lines: [text] }], { runtimeSessionId: 's1' }),
+    ])
+    const human = [
+      { path: 'unrelated.ts', at: '2026-12-16T11:00:00.000Z', digests: new Set([digest(text)]) },
+      { path: 'new.ts', at: '2026-12-15T10:00:00.000Z', digests: new Set([digest(text)]) },
+      { path: 'old.ts', at: 'invalid', digests: new Set([digest(text)]) },
+    ]
+    for (const paths of [['new.ts', 'old.ts'], ['old.ts'], ['new.ts'], ['missing.ts']]) {
+      const input = { text, digest: digest(text), paths }
+      const scoped = model.attributionEvidenceForPaths(paths, agent, human)
+      expect(model.attributeLine({ ...input, ...scoped })).toEqual(
+        model.attributeLine({ ...input, agent, human })
+      )
+    }
+    const scoped = model.attributionEvidenceForPaths(['new.ts', 'old.ts'], agent, human)
+    expect(scoped.agent.map((record) => record.runtimeSessionId)).toEqual(['s2', 's1'])
+    expect(scoped.human.map((record) => record.path)).toEqual(['new.ts', 'old.ts'])
+  })
+
   test('WebCrypto digests match the host digests', async () => {
     expect(await model.lineDigest('  run(2)  ')).toBe(digest('  run(2)'))
   })
@@ -241,7 +265,11 @@ const HUNKS = [
 type Command = { operation: string; body: Record<string, unknown> }
 const ok = (value: unknown) => ({ ok: true, value })
 
-function fakeRuntime(history: (sessionId: string) => readonly RuntimeEvent[] | undefined) {
+function fakeRuntime(
+  history: (
+    sessionId: string
+  ) => readonly RuntimeEvent[] | undefined | Promise<readonly RuntimeEvent[] | undefined>
+) {
   const calls: Command[] = []
   const runtime = {
     state: () => ({ status: 'ready' }),
@@ -265,7 +293,7 @@ function fakeRuntime(history: (sessionId: string) => readonly RuntimeEvent[] | u
       if (command.operation === 'dev.git.diff')
         return ok({ items: body.mode === 'worktree' ? HUNKS : [] })
       if (command.operation === 'dev.session.history') {
-        const items = history(body.runtimeSessionId as string)
+        const items = await history(body.runtimeSessionId as string)
         if (!items)
           return { ok: false, error: { code: 'not_found', retryable: false, message: 'gone' } }
         // A page of the whole retained history: its items run up to its exclusive boundary.
@@ -413,6 +441,62 @@ describe('the Source Control diff shows recorded origins', () => {
     await until(() => line('+  exit(0)')?.dataset.attribution === 'human', 'the person’s line')
     expect(line('+  exit(0)')?.textContent).toContain('Your edit: ')
     expect(line('+  exit(0)')?.textContent).not.toContain('Origin unknown')
+  })
+
+  test('an older attribution read cannot replace the newer cached evidence', async () => {
+    const stale = Promise.withResolvers<readonly RuntimeEvent[]>()
+    const fresh = filesChanged([{ path: 'src/app.ts', lines: ['  run(2)'] }])
+    let historyReads = 0
+    const { runtime } = fakeRuntime(() => (++historyReads === 1 ? stale.promise : [fresh]))
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => (
+          <SourceControlPane
+            runtime={runtime}
+            worktreeId="wt-a"
+            reviewSessions={[
+              { id: 's1', title: 'Fix login', generation: 2, state: 'active', worktreeId: 'wt-a' },
+            ]}
+          />
+        ),
+        container
+      )
+    )
+    await until(() => container.querySelector('[data-sc-row]') !== null, 'the changed file')
+    container.querySelector<HTMLButtonElement>('[data-sc-row]')!.click()
+    await until(() => historyReads === 1, 'the older read')
+    const key = model.humanLedgerKey(scope, 'wt-a')
+    const save = (text: string) =>
+      model.recordEditorSave({
+        storage: localStorage,
+        key,
+        path: 'src/app.ts',
+        before: '',
+        after: text,
+        now: new Date(),
+      })
+    const line = (text: string) =>
+      [...container.querySelectorAll<HTMLElement>('[data-review-line]')].find((element) =>
+        element.textContent?.endsWith(text)
+      )
+    try {
+      await save('  exit(0)\n')
+      await until(() => line('+  run(2)')?.dataset.attribution === 'agent', 'the newer read')
+      stale.resolve([])
+      // Let the older history reply and its continuations settle before refreshing from cache.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      await save('  log("done")\n')
+      await until(
+        () => line('+  log("done")')?.dataset.attribution === 'human',
+        'the cache refresh'
+      )
+      expect(line('+  run(2)')?.dataset.attribution).toBe('agent')
+      expect(historyReads).toBe(2)
+    } finally {
+      stale.resolve([])
+    }
   })
 
   test('the evidence read is bounded to the worktree sessions it is given', async () => {

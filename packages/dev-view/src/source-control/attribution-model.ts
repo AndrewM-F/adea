@@ -135,6 +135,18 @@ export function attributeLine(input: {
   return { kind: 'agent', sessions, runs }
 }
 
+/** Keep evidence in its original order, including both paths of a rename. */
+export function attributionEvidenceForPaths(
+  paths: readonly string[],
+  agent: readonly AgentEvidence[],
+  human: readonly HumanEvidence[]
+): Readonly<{ agent: readonly AgentEvidence[]; human: readonly HumanEvidence[] }> {
+  return {
+    agent: agent.filter((record) => paths.includes(record.path)),
+    human: human.filter((record) => paths.includes(record.path)),
+  }
+}
+
 export function attributionLabel(
   attribution: LineAttribution,
   titleOf: (runtimeSessionId: string) => string | undefined
