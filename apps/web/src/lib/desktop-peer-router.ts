@@ -116,15 +116,106 @@ type Known = { machine: PeerMachine; scope: Scope }
 function named(value: unknown, nameSession: (sessionId: string) => string): unknown {
   const page = value as { items?: unknown } | null
   if (!page || !Array.isArray(page.items)) return value
-  return {
-    ...page,
-    items: page.items.map((item: { id?: unknown; displayName?: unknown }) =>
+  const source = page.items
+  let items: unknown[] | undefined
+  for (let index = 0; index < source.length; index++) {
+    if (!(index in source)) continue
+    const item = source[index] as { id?: unknown; displayName?: unknown }
+    if (
       typeof item?.id === 'string' &&
       (typeof item.displayName !== 'string' || item.displayName.trim() === '')
-        ? { ...item, displayName: nameSession(item.id) }
-        : item
-    ),
+    ) {
+      const id = item.id
+      if (!items) items = source.slice()
+      items[index] = { ...item, displayName: nameSession(id) }
+    }
   }
+  return items ? { ...page, items } : value
+}
+
+type AccountMachineSnapshot = {
+  machineId: string
+  name: string
+  online: boolean
+  install: PeerMachine['install']
+  seen: AccountSeen | undefined
+}
+
+type AccountProjection = {
+  link: AccountPeerLink
+  selfNodeId: string
+  directNodes: readonly string[]
+  machines: readonly AccountMachineSnapshot[]
+  result: PeerMachine[]
+}
+
+type RouteSnapshot = {
+  machine: PeerMachine
+  machineId: string
+  grant: PeerMachine['grant']
+  nickname: string | undefined
+  name: string
+  scopeRef: Scope | undefined
+  scope: { accountId: string; workspaceId: string; runtimeNodeId: string } | undefined
+}
+
+type GrantEntry = { machineId: string; grant: DevStreamGrant; expiresAtMs: number }
+type ExpiryEntry = { at: number; grantId: string }
+
+function expiryPush(heap: ExpiryEntry[], entry: ExpiryEntry) {
+  let index = heap.length
+  heap.push(entry)
+  while (index > 0) {
+    const parent = (index - 1) >> 1
+    if (heap[parent]!.at <= entry.at) break
+    heap[index] = heap[parent]!
+    index = parent
+  }
+  heap[index] = entry
+}
+
+function expiryPop(heap: ExpiryEntry[]): ExpiryEntry | undefined {
+  if (heap.length === 0) return undefined
+  const top = heap[0]!
+  const last = heap.pop()!
+  if (heap.length > 0) {
+    let index = 0
+    for (;;) {
+      const left = index * 2 + 1
+      if (left >= heap.length) break
+      const right = left + 1
+      const child = right < heap.length && heap[right]!.at < heap[left]!.at ? right : left
+      if (heap[child]!.at >= last.at) break
+      heap[index] = heap[child]!
+      index = child
+    }
+    heap[index] = last
+  }
+  return top
+}
+
+function expiryCompact(heap: ExpiryEntry[], grants: Map<string, GrantEntry>) {
+  const live: ExpiryEntry[] = []
+  for (const entry of heap) {
+    const grant = grants.get(entry.grantId)
+    if (grant && grant.expiresAtMs === entry.at) live.push(entry)
+  }
+  for (let index = (live.length >> 1) - 1; index >= 0; index--) {
+    let parent = index
+    const entry = live[parent]!
+    for (;;) {
+      const left = parent * 2 + 1
+      if (left >= live.length) break
+      const right = left + 1
+      const child = right < live.length && live[right]!.at < live[left]!.at ? right : left
+      if (live[child]!.at >= entry.at) break
+      live[parent] = live[child]!
+      parent = child
+    }
+    live[parent] = entry
+  }
+  heap.length = 0
+  for (const entry of live) heap.push(entry)
 }
 
 export type PeerRouter = Readonly<{
@@ -158,11 +249,98 @@ export function createPeerRouter(input: {
   const remembered = new Map<string, string>()
   // One stream channel id per machine: the attach and input grants of one terminal share it.
   const channels = new Map<string, string>()
-  const grants = new Map<string, { machineId: string; grant: DevStreamGrant }>()
+  const grants = new Map<string, GrantEntry>()
+  const expiryHeap: ExpiryEntry[] = []
 
   // What each account machine said last, by machine id; and their names for refusals.
   const accountSeen = new Map<string, AccountSeen>()
   const accountNames = new Map<string, string>()
+
+  // The route tables built on first use for `listed`, reused while an unchanged list is refreshed.
+  let routeByNode: Map<string, Known[]> | undefined
+  let routeById: Map<string, PeerMachine> | undefined
+  let routeSnapshot: RouteSnapshot[] | undefined
+  let accountProjection: AccountProjection | undefined
+
+  const listMatchesRoutes = (items: readonly PeerMachine[]) => {
+    const snapshot = routeSnapshot
+    if (!snapshot || snapshot.length !== items.length) return false
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index]!
+      const previous = snapshot[index]!
+      const scope = item.scope
+      const prior = previous.scope
+      if (item === previous.machine && scope === previous.scopeRef) {
+        // Same immutable objects: only a mutated grant or scope would change routing.
+        if (item.machineId !== previous.machineId || item.grant !== previous.grant) return false
+        if (!scope) continue
+        if (
+          !prior ||
+          scope.accountId !== prior.accountId ||
+          scope.workspaceId !== prior.workspaceId ||
+          scope.runtimeNodeId !== prior.runtimeNodeId
+        )
+          return false
+        continue
+      }
+      if (
+        item.machineId !== previous.machineId ||
+        item.grant !== previous.grant ||
+        item.nickname !== previous.nickname ||
+        item.name !== previous.name
+      )
+        return false
+      if (!scope) {
+        if (prior) return false
+        continue
+      }
+      if (
+        !prior ||
+        scope.accountId !== prior.accountId ||
+        scope.workspaceId !== prior.workspaceId ||
+        scope.runtimeNodeId !== prior.runtimeNodeId
+      )
+        return false
+    }
+    return true
+  }
+
+  const buildRoutes = (items: readonly PeerMachine[]) => {
+    const byNode = new Map<string, Known[]>()
+    const byId = new Map<string, PeerMachine>()
+    const snapshot: RouteSnapshot[] = []
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index]!
+      const scope = item.scope
+      const copiedScope = scope
+        ? {
+            accountId: scope.accountId,
+            workspaceId: scope.workspaceId,
+            runtimeNodeId: scope.runtimeNodeId,
+          }
+        : undefined
+      snapshot.push({
+        machine: item,
+        machineId: item.machineId,
+        grant: item.grant,
+        nickname: item.nickname,
+        name: item.name,
+        scopeRef: scope,
+        scope: copiedScope,
+      })
+      if (!byId.has(item.machineId)) byId.set(item.machineId, item)
+      if (!scope) continue
+      const node = scope.runtimeNodeId
+      if (remembered.get(node) !== item.machineId) remembered.set(node, item.machineId)
+      if (item.grant !== 'live') continue
+      let bucket = byNode.get(node)
+      if (!bucket) byNode.set(node, (bucket = []))
+      bucket.push({ machine: item, scope })
+    }
+    routeByNode = byNode
+    routeById = byId
+    routeSnapshot = snapshot
+  }
 
   const accountName = (machineId: string) => accountNames.get(machineId) ?? 'That machine'
 
@@ -210,55 +388,122 @@ export function createPeerRouter(input: {
     const link = input.account?.()
     if (!link) return []
     const machines = await link.machines().catch(() => [])
-    await Promise.all(
-      machines.map(async (machine) => {
-        accountNames.set(machine.machineId, machine.name)
-        if (machine.state !== 'online') return
-        const last = accountSeen.get(machine.machineId)
-        if (!refresh && last && now() - last.at < ACCOUNT_HELLO_TTL_MS) return
-        accountSeen.set(machine.machineId, await accountHello(link, machine.machineId))
+    let pending: Promise<void>[] | undefined
+    for (const machine of machines) {
+      accountNames.set(machine.machineId, machine.name)
+      if (machine.state !== 'online') continue
+      const last = accountSeen.get(machine.machineId)
+      if (!refresh && last && now() - last.at < ACCOUNT_HELLO_TTL_MS) continue
+      const update = accountHello(link, machine.machineId).then((seen) => {
+        accountSeen.set(machine.machineId, seen)
       })
-    )
-    const taken = new Set(
-      direct.flatMap((machine) => (machine.scope ? [machine.scope.runtimeNodeId] : []))
-    )
+      if (pending) pending.push(update)
+      else pending = [update]
+    }
+    if (pending) await Promise.all(pending)
+
+    const cached = accountProjection
+    let same =
+      cached !== undefined && cached.link === link && cached.selfNodeId === self.runtimeNodeId
+    if (same && cached) {
+      const previous = cached.machines
+      if (previous.length !== machines.length) same = false
+      else {
+        for (let index = 0; index < machines.length; index++) {
+          const machine = machines[index]!
+          const snapshot = previous[index]!
+          if (
+            snapshot.machineId !== machine.machineId ||
+            snapshot.name !== machine.name ||
+            snapshot.online !== (machine.state === 'online') ||
+            snapshot.install !== machine.install ||
+            snapshot.seen !== accountSeen.get(machine.machineId)
+          ) {
+            same = false
+            break
+          }
+        }
+      }
+      if (same) {
+        const directNodes = cached.directNodes
+        let index = 0
+        for (const machine of direct) {
+          if (!machine.scope) continue
+          if (directNodes[index] !== machine.scope.runtimeNodeId) {
+            same = false
+            break
+          }
+          index += 1
+        }
+        if (same && index !== directNodes.length) same = false
+      }
+      if (same) return cached.result
+    }
+
+    const directNodes: string[] = []
+    const taken = new Set<string>()
+    for (const machine of direct) {
+      if (!machine.scope) continue
+      const node = machine.scope.runtimeNodeId
+      taken.add(node)
+      directNodes.push(node)
+    }
     const nodes = new Map<string, number>()
     for (const machine of machines) {
       const node = accountSeen.get(machine.machineId)?.hello?.scope.runtimeNodeId
       if (node) nodes.set(node, (nodes.get(node) ?? 0) + 1)
     }
-    return machines.flatMap((machine): PeerMachine[] => {
-      const seen = accountSeen.get(machine.machineId)
+    const result: PeerMachine[] = []
+    const snapshots: AccountMachineSnapshot[] = []
+    for (const machine of machines) {
+      const machineId = machine.machineId
+      const machineName = machine.name
+      const online = machine.state === 'online'
+      const install = machine.install
+      const seen = accountSeen.get(machineId)
+      snapshots.push({
+        machineId,
+        name: machineName,
+        online,
+        install,
+        seen,
+      })
       const scope = seen?.hello?.scope
       // This computer itself, or a machine already listed through its direct pairing.
       if (scope && (scope.runtimeNodeId === self.runtimeNodeId || taken.has(scope.runtimeNodeId)))
-        return []
+        continue
       // Two machines claiming one scope are never routed to.
       const scopeOk = scope !== undefined && nodes.get(scope.runtimeNodeId) === 1
       const grant: PeerMachine['grant'] =
         seen?.grant === 'live' && !scopeOk ? 'unknown' : (seen?.grant ?? 'unknown')
-      return [
-        {
-          machineId: machine.machineId,
-          name: machine.name.slice(0, 64) || 'Machine',
-          via: 'account',
-          state: machine.state === 'online' ? 'reachable' : 'unreachable',
-          grant,
-          ...(grant === 'live' && seen?.hello
-            ? {
-                access: seen.hello.access,
-                scope: seen.hello.scope,
-                label: seen.hello.label,
-                ...(seen.hello.worktreeSessions ? { worktreeSessions: true as const } : {}),
-                ...(seen.hello.sandboxSessions ? { sandboxSessions: true as const } : {}),
-                ...(seen.hello.usageLimits ? { usageLimits: true as const } : {}),
-              }
-            : {}),
-          ...(seen && seen.at > 0 ? { checkedAt: new Date(seen.at).toISOString() } : {}),
-          ...(machine.install ? { install: machine.install } : {}),
-        },
-      ]
-    })
+      result.push({
+        machineId,
+        name: machineName.slice(0, 64) || 'Machine',
+        via: 'account',
+        state: online ? 'reachable' : 'unreachable',
+        grant,
+        ...(grant === 'live' && seen?.hello
+          ? {
+              access: seen.hello.access,
+              scope: seen.hello.scope,
+              label: seen.hello.label,
+              ...(seen.hello.worktreeSessions ? { worktreeSessions: true as const } : {}),
+              ...(seen.hello.sandboxSessions ? { sandboxSessions: true as const } : {}),
+              ...(seen.hello.usageLimits ? { usageLimits: true as const } : {}),
+            }
+          : {}),
+        ...(seen && seen.at > 0 ? { checkedAt: new Date(seen.at).toISOString() } : {}),
+        ...(install ? { install } : {}),
+      })
+    }
+    accountProjection = {
+      link,
+      selfNodeId: self.runtimeNodeId,
+      directNodes,
+      machines: snapshots,
+      result,
+    }
+    return result
   }
 
   /** The shell's list of machines with the account machines added. */
@@ -326,10 +571,19 @@ export function createPeerRouter(input: {
   }
 
   const learn = (items: readonly PeerMachine[]) => {
+    const unchanged = listMatchesRoutes(items)
     listed = items
     listedAt = now()
-    for (const item of items)
-      if (item.scope) remembered.set(item.scope.runtimeNodeId, item.machineId)
+    if (unchanged) return
+    routeByNode = undefined
+    routeById = undefined
+    routeSnapshot = undefined
+    for (const item of items) {
+      const scope = item.scope
+      if (!scope) continue
+      const node = scope.runtimeNodeId
+      if (remembered.get(node) !== item.machineId) remembered.set(node, item.machineId)
+    }
   }
 
   const refresh = async (self: Scope) => {
@@ -354,9 +608,10 @@ export function createPeerRouter(input: {
   }
 
   const find = (scope: Scope): Known | undefined => {
-    for (const machine of listed)
-      if (machine.grant === 'live' && machine.scope && sameScope(machine.scope, scope))
-        return { machine, scope: machine.scope }
+    if (!routeByNode || !routeById) buildRoutes(listed)
+    const bucket = routeByNode!.get(scope.runtimeNodeId)
+    if (!bucket) return undefined
+    for (const known of bucket) if (sameScope(known.scope, scope)) return known
     return undefined
   }
 
@@ -369,7 +624,7 @@ export function createPeerRouter(input: {
     if (known) return known
     const machineId = remembered.get(scope.runtimeNodeId)
     if (machineId) {
-      const machine = listed.find((item) => item.machineId === machineId)
+      const machine = routeById?.get(machineId)
       const name = machine?.nickname ?? machine?.name ?? 'That machine'
       return {
         refused: {
@@ -469,6 +724,19 @@ export function createPeerRouter(input: {
     }
     let channelId = channels.get(known.machine.machineId)
     if (!channelId) channels.set(known.machine.machineId, (channelId = crypto.randomUUID()))
+    const expiresAt = new Date(now() + PEER_GRANT_LIFETIME_MS).toISOString()
+    const expiresAtMs = Date.parse(expiresAt)
+    // Bounded: a pane mints two per attach; old ones are dropped once they expire.
+    if (expiryHeap.length > 0) {
+      const pruneAt = now()
+      while (expiryHeap.length > 0 && expiryHeap[0]!.at < pruneAt) {
+        const expired = expiryPop(expiryHeap)!
+        const entry = grants.get(expired.grantId)
+        if (entry && entry.expiresAtMs === expired.at) grants.delete(expired.grantId)
+      }
+      if (expiryHeap.length > 64 && expiryHeap.length > grants.size * 4 + 64)
+        expiryCompact(expiryHeap, grants)
+    }
     const grant: DevStreamGrant = {
       schemaVersion: 1,
       grantId: crypto.randomUUID(),
@@ -478,14 +746,16 @@ export function createPeerRouter(input: {
       resource: { kind: 'terminal', id: body.terminalId, generation: body.expectedGeneration },
       direction: body.direction,
       fromSequence: body.fromSequence ?? '0',
-      expiresAt: new Date(now() + PEER_GRANT_LIFETIME_MS).toISOString(),
+      expiresAt,
       maxFrameBytes:
         body.direction === 'read' ? PEER_TERMINAL_MAX_READ_BYTES : PEER_TERMINAL_MAX_WRITE_BYTES,
     }
-    // Bounded: a pane mints two per attach; old ones are dropped once they expire.
-    for (const [id, entry] of grants)
-      if (Date.parse(entry.grant.expiresAt) < now()) grants.delete(id)
-    grants.set(grant.grantId, { machineId: known.machine.machineId, grant })
+    grants.set(grant.grantId, {
+      machineId: known.machine.machineId,
+      grant,
+      expiresAtMs,
+    })
+    expiryPush(expiryHeap, { at: expiresAtMs, grantId: grant.grantId })
     return {
       schemaVersion: 1,
       operation: command.operation,
@@ -585,7 +855,8 @@ export function createPeerRouter(input: {
     let open = true
     let pending = 0
     let writing = false
-    const queued: Extract<DevStreamFrame, { type: 'input' }>[] = []
+    let queued: Extract<DevStreamFrame, { type: 'input' }>[] = []
+    let queuedHead = 0
     const terminalId = grant.resource.id
     const generation = grant.resource.generation
     const typingKey = `${machineId}:${terminalId}:${generation}`
@@ -619,21 +890,32 @@ export function createPeerRouter(input: {
     // Closing the pane takes nothing back: what was typed before still goes.
     const writeQueued = async () => {
       if (before) await before
-      while (queued.length > 0) {
-        const batch = queued.splice(0, 1)
-        let size = batch[0]!.bytes.byteLength
-        while (
-          queued[0] &&
-          isTypedText(batch.at(-1)!) &&
-          isTypedText(queued[0]) &&
-          size + queued[0].bytes.byteLength <= grant.maxFrameBytes
-        ) {
-          size += queued[0].bytes.byteLength
-          batch.push(queued.shift()!)
+      while (queuedHead < queued.length) {
+        const first = queued[queuedHead++]!
+        let size = first.bytes.byteLength
+        let batch: Extract<DevStreamFrame, { type: 'input' }>[] | undefined
+        if (isTypedText(first)) {
+          while (queuedHead < queued.length) {
+            const next = queued[queuedHead]!
+            if (size + next.bytes.byteLength > grant.maxFrameBytes || !isTypedText(next)) break
+            queuedHead += 1
+            if (!batch) batch = [first]
+            batch.push(next)
+            size += next.bytes.byteLength
+          }
         }
-        if (!failed) await write(joinTypedText(batch.map((frame) => ({ frame }))).bytes)
+        if (!failed) {
+          const bytes = batch ? joinTypedText(batch.map((frame) => ({ frame }))).bytes : first.bytes
+          await write(bytes)
+        }
         pending -= size
+        if (queuedHead > 256 && queuedHead * 2 >= queued.length) {
+          queued = queued.slice(queuedHead)
+          queuedHead = 0
+        }
       }
+      queued = []
+      queuedHead = 0
       writing = false
     }
     const write = async (bytes: Uint8Array) => {
