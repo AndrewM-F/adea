@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
-import { isSealedMessageBody, type SealedMessageBody, type UserPrincipalRef } from '@adea-ai/types'
+import {
+  isSealedMessageBody,
+  type GroupAdmission,
+  type SealedMessageBody,
+  type UserPrincipalRef,
+} from '@adea-ai/types'
 import {
   and,
   asc,
@@ -21,10 +26,10 @@ import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
   parseRequestedPayer,
   parseRequestedRoleModelSelections,
-  sameRequestedRoleModelSelections,
   type RequestedPayer,
   type RequestedRoleModelSelections,
 } from './lead-model-selections'
+import { sameLeadAudience, sameStoredRequestedModelSelections } from './lead-turns-hot'
 import {
   createMessage,
   createMessageInGroupFence,
@@ -39,8 +44,7 @@ import {
   groupChannelIdsInForce,
   groupHistoryAccessByUser,
   groupHistoryMessageAndThreadVisibleCondition,
-  loadGroupAdmission,
-  resolveGroupLeadAgentId,
+  loadGroupRosters,
   type GroupHistoryAccess,
 } from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
@@ -96,12 +100,131 @@ const runsTurns = sql<boolean>`(${agents.isWorkspaceLead} or ${runsOnDevice})`
 /** A group's other Agent an intent asked; undefined for the lead's own turn. */
 const askedAgentOf = (intent: Intent) => (intent.promptMessageId ? intent.agentId : undefined)
 
+/** The intent columns historical proofs and receipts read, with no unrelated JSONB payloads. */
+const historicalIntentColumns = {
+  id: leadTurnIntents.id,
+  channelId: leadTurnIntents.channelId,
+  messageId: leadTurnIntents.messageId,
+  actorUserId: leadTurnIntents.actorUserId,
+  agentId: leadTurnIntents.agentId,
+  controlPlaneAgentId: leadTurnIntents.controlPlaneAgentId,
+  profileId: leadTurnIntents.profileId,
+  profileVersion: leadTurnIntents.profileVersion,
+  profileRevision: leadTurnIntents.profileRevision,
+  channelVersion: leadTurnIntents.channelVersion,
+  channelVisibility: leadTurnIntents.channelVisibility,
+  audience: leadTurnIntents.audience,
+  dispatchKey: leadTurnIntents.dispatchKey,
+  handoffTargetSessionId: leadTurnIntents.handoffTargetSessionId,
+  handoffTargetGeneration: leadTurnIntents.handoffTargetGeneration,
+  handoffTargetTaskId: leadTurnIntents.handoffTargetTaskId,
+} as const
+
 /** Trusted wall time for lead boundaries; tests inject a deterministic clock. */
 const liveLeadClock = () => new Date().toISOString()
 
+/** The canonical locked roster for one group channel, read in the shared lock order. */
+async function loadGroupRosterForAuthority(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelId: string
+): Promise<readonly GroupAdmission[]> {
+  const rosters = await loadGroupRosters(tx, workspaceId, [channelId], { forUpdate: true })
+  return rosters.get(channelId) ?? []
+}
+
+/**
+ * A roster already locked FOR UPDATE in this transaction cannot change before
+ * commit; re-evaluating fresh trusted time over it needs no second roster read.
+ */
+type LockedGroupRosterCache = { roster?: readonly GroupAdmission[] }
+
+async function groupRosterForAuthority(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  cache?: LockedGroupRosterCache
+): Promise<readonly GroupAdmission[]> {
+  if (cache?.roster) return cache.roster
+  const roster = await loadGroupRosterForAuthority(tx, workspaceId, channelId)
+  if (cache) cache.roster = roster
+  return roster
+}
+
+/** The caller's own canonical admission from a locked roster. */
+function groupUserAdmission(roster: readonly GroupAdmission[], userId: string) {
+  for (const admission of roster)
+    if (admission.participant.kind === 'user' && admission.participant.userId === userId)
+      return admission
+  return null
+}
+
+/**
+ * Resolve the group's lead (or asked non-lead Agent) from an already locked roster, using the
+ * canonical policy but without reading and locking the same roster twice.
+ */
+async function resolveGroupLeadFromRoster(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  roster: readonly GroupAdmission[],
+  now: string,
+  askedAgentId?: string
+): Promise<string | null> {
+  const candidates: string[] = []
+  for (const admission of roster)
+    if (
+      admission.participant.kind === 'agent' &&
+      evaluateGroupGrantWindow(admission.grant, now) === 'effective'
+    )
+      candidates.push(admission.participant.agentId)
+  if (candidates.length === 0) return null
+  const rows = await tx
+    .select({
+      id: agents.id,
+      isWorkspaceLead: agents.isWorkspaceLead,
+      runsOnDevice,
+      workspaceId: agents.workspaceId,
+    })
+    .from(agents)
+    .where(
+      and(
+        inArray(agents.id, candidates),
+        eq(agents.lifecycleState, 'active'),
+        isNull(agents.projectId)
+      )
+    )
+  const asked = rows.find((agent) => agent.id === askedAgentId)
+  if (asked && !asked.isWorkspaceLead && asked.runsOnDevice && asked.workspaceId === workspaceId)
+    return asked.id
+  let own: string | null = null
+  let single: string | null = null
+  let leadCount = 0
+  for (const agent of rows) {
+    if (!agent.isWorkspaceLead) continue
+    leadCount += 1
+    if (agent.workspaceId === workspaceId) {
+      own = agent.id
+      break
+    }
+    single = agent.id
+  }
+  if (own) return own
+  return leadCount === 1 ? single : null
+}
+
 /** Locks current admission authority through commit; no caller-supplied execution authority. */
 
-function receipt(intent: Intent) {
+type ReceiptIntent = Pick<
+  Intent,
+  | 'id'
+  | 'messageId'
+  | 'dispatchKey'
+  | 'handoffTargetSessionId'
+  | 'handoffTargetGeneration'
+  | 'handoffTargetTaskId'
+>
+
+function receipt(intent: ReceiptIntent) {
   return Object.freeze({
     schemaVersion: 'pi-lead-intent/v1' as const,
     intentId: intent.id,
@@ -134,10 +257,11 @@ async function lockAuthority(
   // denies instead of launching a different Agent.
   expectedAgentId?: string,
   // A group's other Agent this turn asked, when the turn carries its own prompt for it.
-  askedAgentId?: string
+  askedAgentId?: string,
+  groupRosterCache?: LockedGroupRosterCache
 ) {
   const [workspace] = await tx
-    .select({ id: workspaces.id })
+    .select({ id: workspaces.id, controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
     .for('share')
@@ -165,7 +289,15 @@ async function lockAuthority(
       )
     ).allowed
   const [channel] = await tx
-    .select()
+    .select({
+      id: channels.id,
+      kind: channels.kind,
+      projectId: channels.projectId,
+      agentId: channels.agentId,
+      taskId: channels.taskId,
+      version: channels.version,
+      visibility: channels.visibility,
+    })
     .from(channels)
     .where(
       and(
@@ -191,6 +323,7 @@ async function lockAuthority(
   // Trusted time is read AFTER the channel lock above, so a grant expiring
   // while this transaction waited still denies here.
   const now = clock()
+  let groupRoster: readonly GroupAdmission[] | undefined
   // Group admission (targetless): the caller's canonical admission must be
   // effective for EVERY entry point — createLeadTurn, inspection and replay
   // alike — never just the HTTP wrapper. A direct channel keeps its bound
@@ -199,22 +332,14 @@ async function lockAuthority(
   // same transaction, so a concurrent revocation orders before or after the
   // authority — never inside it.
   if (channel.kind === 'group') {
-    const admission = await loadGroupAdmission(
-      tx,
-      workspaceId,
-      channelId,
-      { kind: 'user', userId: principal.userId },
-      { forUpdate: true }
-    )
+    groupRoster = await groupRosterForAuthority(tx, workspaceId, channelId, groupRosterCache)
+    const admission = groupUserAdmission(groupRoster, principal.userId)
     if (!admission || evaluateGroupGrantWindow(admission.grant, now) !== 'effective')
       throw new Error('Lead turn unavailable')
   }
   const groupLeadAgentId =
     channel.kind === 'group' && !channel.agentId
-      ? await resolveGroupLeadAgentId(tx, workspaceId, channelId, now, {
-          forUpdate: true,
-          ...(askedAgentId ? { askedAgentId } : {}),
-        })
+      ? await resolveGroupLeadFromRoster(tx, workspaceId, groupRoster!, now, askedAgentId)
       : null
   const leadAgentId = channel.kind === 'direct_agent' ? channel.agentId : groupLeadAgentId
   if (!leadAgentId) throw new Error('Lead turn unavailable')
@@ -224,7 +349,13 @@ async function lockAuthority(
   // own home workspace (proved at enlist time), never the host's. Direct
   // channels keep their bound agent; the row read is identical either way.
   const [agent] = await tx
-    .select()
+    .select({
+      id: agents.id,
+      controlPlaneAgentId: agents.controlPlaneAgentId,
+      profileId: agents.profileId,
+      profileVersion: agents.profileVersion,
+      profileRevision: agents.profileRevision,
+    })
     .from(agents)
     .where(
       and(
@@ -236,7 +367,11 @@ async function lockAuthority(
     )
     .for('share')
   const participants = await tx
-    .select()
+    .select({
+      principalKind: channelParticipants.principalKind,
+      userId: channelParticipants.userId,
+      agentId: channelParticipants.agentId,
+    })
     .from(channelParticipants)
     .where(
       and(
@@ -245,14 +380,25 @@ async function lockAuthority(
       )
     )
     .for('share')
-  if (
-    !agent ||
-    !participants.some((p) => p.principalKind === 'user' && p.userId === principal.userId) ||
-    !participants.some((p) => p.principalKind === 'agent' && p.agentId === agent.id)
-  )
+  let hasPrincipalParticipant = false
+  let hasAgentParticipant = false
+  const audience: string[] = []
+  const audienceUsers: string[] = []
+  for (const participant of participants) {
+    if (participant.principalKind === 'user' && participant.userId === principal.userId)
+      hasPrincipalParticipant = true
+    if (participant.principalKind === 'agent' && participant.agentId === agent?.id)
+      hasAgentParticipant = true
+    audience.push(
+      participant.principalKind === 'user'
+        ? `user:${participant.userId}`
+        : `agent:${participant.agentId}`
+    )
+    if (participant.userId) audienceUsers.push(participant.userId)
+  }
+  if (!agent || !hasPrincipalParticipant || !hasAgentParticipant)
     throw new Error('Lead turn unavailable')
   if (requireAudienceMemberships) {
-    const audienceUsers = participants.flatMap((p) => (p.userId ? [p.userId] : []))
     const audienceMemberships = await tx
       .select({ userId: workspaceMemberships.userId })
       .from(workspaceMemberships)
@@ -266,9 +412,7 @@ async function lockAuthority(
     if (audienceMemberships.length !== audienceUsers.length)
       throw new Error('Lead turn unavailable')
   }
-  const audience = participants
-    .map((p) => (p.principalKind === 'user' ? `user:${p.userId}` : `agent:${p.agentId}`))
-    .toSorted()
+  audience.sort()
   return {
     actorUserId: principal.userId,
     agentId: agent.id,
@@ -278,11 +422,28 @@ async function lockAuthority(
     profileRevision: agent.profileRevision,
     channelVersion: channel.version,
     channelVisibility: channel.visibility,
+    channelKind: channel.kind,
+    controlPlaneWorkspaceId: workspace.controlPlaneWorkspaceId,
     audience,
   }
 }
 
 type LockedAuthority = Awaited<ReturnType<typeof lockAuthority>>
+
+/** The persisted intent columns carried by a locked authority, without internal context fields. */
+function authorityIntentColumns(authority: LockedAuthority) {
+  return {
+    actorUserId: authority.actorUserId,
+    agentId: authority.agentId,
+    controlPlaneAgentId: authority.controlPlaneAgentId,
+    profileId: authority.profileId,
+    profileVersion: authority.profileVersion,
+    profileRevision: authority.profileRevision,
+    channelVersion: authority.channelVersion,
+    channelVisibility: authority.channelVisibility,
+    audience: authority.audience,
+  }
+}
 
 /**
  * Which lead profile an intent is checked against. `current` refuses an intent whose lead was
@@ -294,9 +455,34 @@ type ProfilePin = 'current' | 'admitted'
 
 const PROFILE_PIN_KEYS = ['profileId', 'profileVersion', 'profileRevision'] as const
 
+type PinnedIntent = Pick<
+  Intent,
+  | 'actorUserId'
+  | 'agentId'
+  | 'controlPlaneAgentId'
+  | 'profileId'
+  | 'profileVersion'
+  | 'profileRevision'
+  | 'channelVersion'
+  | 'channelVisibility'
+  | 'audience'
+>
+
+type PinnedAuthority = Readonly<{
+  actorUserId: string
+  agentId: string
+  controlPlaneAgentId: string
+  profileId: string
+  profileVersion: string
+  profileRevision: number
+  channelVersion: number
+  channelVisibility: string
+  audience: readonly string[]
+}>
+
 function assertPinned(
-  intent: Intent,
-  authority: LockedAuthority,
+  intent: PinnedIntent,
+  authority: PinnedAuthority,
   requireOriginalActor = true,
   profile: ProfilePin = 'current'
 ) {
@@ -310,7 +496,7 @@ function assertPinned(
     'channelVisibility',
   ] as const)
     if (intent[key] !== authority[key]) throw new Error('Lead turn version conflict')
-  if (JSON.stringify(intent.audience) !== JSON.stringify(authority.audience))
+  if (!sameLeadAudience(intent.audience, authority.audience))
     throw new Error('Lead turn version conflict')
 }
 
@@ -326,30 +512,21 @@ async function assertGroupLeadFreshness(
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
-  authority: Readonly<{ agentId: string }>,
+  authority: Readonly<{ agentId: string; channelKind: string }>,
   clock: () => string,
-  askedAgentId?: string
+  askedAgentId?: string,
+  groupRosterCache?: LockedGroupRosterCache
 ): Promise<void> {
-  const [channel] = await tx
-    .select({ kind: channels.kind })
-    .from(channels)
-    .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
-    .limit(1)
-  if (!channel || channel.kind !== 'group') return
+  // Every caller holds the channel row lock from lockAuthority, so the channel
+  // kind cannot change under us; direct channels carry no group authority to
+  // re-prove.
+  if (authority.channelKind !== 'group') return
   const now = clock()
-  const admission = await loadGroupAdmission(
-    tx,
-    workspaceId,
-    channelId,
-    { kind: 'user', userId: principal.userId },
-    { forUpdate: true }
-  )
+  const roster = await groupRosterForAuthority(tx, workspaceId, channelId, groupRosterCache)
+  const admission = groupUserAdmission(roster, principal.userId)
   if (!admission || evaluateGroupGrantWindow(admission.grant, now) !== 'effective')
     throw new Error('Lead turn unavailable')
-  const leadAgentId = await resolveGroupLeadAgentId(tx, workspaceId, channelId, now, {
-    forUpdate: true,
-    ...(askedAgentId ? { askedAgentId } : {}),
-  })
+  const leadAgentId = await resolveGroupLeadFromRoster(tx, workspaceId, roster, now, askedAgentId)
   if (leadAgentId !== authority.agentId) throw new Error('Lead turn unavailable')
 }
 
@@ -403,15 +580,22 @@ export async function createLeadTurn(
   } = input
   const clock = options.clock ?? liveLeadClock
   return database.transaction(async (tx) => {
+    const groupRosterCache: LockedGroupRosterCache = {}
     await holdMessageAuthor(tx, principal.userId)
-    const authority = await lockAuthority(tx, workspaceId, channelId, principal, true, clock)
+    const authority = await lockAuthority(
+      tx,
+      workspaceId,
+      channelId,
+      principal,
+      true,
+      clock,
+      undefined,
+      undefined,
+      groupRosterCache
+    )
     if (handoffTarget) {
       // The channel is locked by the authority above, so its kind cannot change under us.
-      const [channel] = await tx
-        .select({ kind: channels.kind })
-        .from(channels)
-        .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
-      if (channel?.kind !== 'direct_agent') throw new Error('Lead turn unavailable')
+      if (authority.channelKind !== 'direct_agent') throw new Error('Lead turn unavailable')
       // The claimed task is server-resolved authority: it must be a visible
       // task, and it is stamped on the intent so later reads can tell a
       // retargeted or phantom task from the admitted one.
@@ -484,17 +668,21 @@ export async function createLeadTurn(
         handoffTarget.expectedGeneration
       )
       if (retained) {
-        assertPinned(retained, authority)
-        if (retained.handoffTargetTaskId !== handoffTarget.taskId)
+        assertPinned(retained.intent, authority)
+        if (retained.intent.handoffTargetTaskId !== handoffTarget.taskId)
           throw new Error('Lead turn target mismatch')
-        if (!(await runtimeSettled(tx, retained.id))) {
-          assertSameModelSelections(retained, requestedModelSelections, requestedFundingSource)
+        if (!retained.settled) {
+          assertSameModelSelections(
+            retained.intent,
+            requestedModelSelections,
+            requestedFundingSource
+          )
           return {
-            message: await requireIntentMessage(tx, workspaceId, retained),
-            leadTurn: receipt(retained),
+            message: await requireIntentMessage(tx, workspaceId, retained.intent),
+            leadTurn: receipt(retained.intent),
           }
         }
-        targetAttempt = (retained.handoffTargetAttempt ?? 1) + 1
+        targetAttempt = (retained.intent.handoffTargetAttempt ?? 1) + 1
       }
     }
     const message = await createMessageInGroupFence(tx, workspaceId, channelId, principal, {
@@ -508,29 +696,43 @@ export async function createLeadTurn(
     // selected lead enlistment are re-resolved on fresh trusted time and
     // must still name the authority that admitted them; denial throws and
     // rolls back the message, the intent and the event with zero rows.
-    await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
-    const [existing] = await tx
-      .select(leadTurnIntentColumns)
-      .from(leadTurnIntents)
-      .where(
-        and(
-          eq(leadTurnIntents.messageId, message.id),
-          eq(leadTurnIntents.agentId, authority.agentId)
-        )
-      )
+    await assertGroupLeadFreshness(
+      tx,
+      workspaceId,
+      channelId,
+      principal,
+      authority,
+      clock,
+      undefined,
+      groupRosterCache
+    )
+    // The channel lock held since before the keyed read means no other lead
+    // admission can interleave here. The keyed lookup already carries this
+    // message's intent when the message itself was the retained one; a newly
+    // written message has none yet. No fresh plain message can own an intent.
+    const existing = keyed?.messageId === message.id ? keyed.intent : undefined
     if (existing) {
       assertPinned(existing, authority)
       assertSameModelSelections(existing, requestedModelSelections, requestedFundingSource)
-      // Final freshness covers the replay path too: the awaited intent
-      // select above may have waited on locks until after a grant lapsed.
-      await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
+      // Final freshness covers the replay path too: the awaited message write
+      // above may have waited on locks until after a grant lapsed.
+      await assertGroupLeadFreshness(
+        tx,
+        workspaceId,
+        channelId,
+        principal,
+        authority,
+        clock,
+        undefined,
+        groupRosterCache
+      )
       return { message, leadTurn: receipt(existing) }
     }
     const id = randomUUID()
     const [intent] = await tx
       .insert(leadTurnIntents)
       .values({
-        ...authority,
+        ...authorityIntentColumns(authority),
         id,
         dispatchKey: `lead-turn:${id}`,
         requestedModelSelections: requestedModelSelections ?? null,
@@ -553,7 +755,16 @@ export async function createLeadTurn(
     // intent insert): first-time lock waits are inside the boundary, so a
     // grant lapsing anywhere up to the commit still denies and rolls back
     // every effect with zero rows surviving.
-    await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
+    await assertGroupLeadFreshness(
+      tx,
+      workspaceId,
+      channelId,
+      principal,
+      authority,
+      clock,
+      undefined,
+      groupRosterCache
+    )
     return { message, leadTurn: receipt(intent) }
   })
 }
@@ -566,11 +777,12 @@ async function findTargetIntent(
   channelId: string,
   targetSessionId: string,
   targetGeneration: number
-): Promise<Intent | undefined> {
+): Promise<{ intent: Intent; settled: boolean } | undefined> {
   const [retained] = await tx
-    .select({ intent: leadTurnIntentColumns })
+    .select({ intent: leadTurnIntentColumns, runtimeState: leadTurnRuntime.state })
     .from(leadTurnIntents)
     .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
+    .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
     .where(
       and(
         eq(leadTurnIntents.workspaceId, workspaceId),
@@ -582,16 +794,11 @@ async function findTargetIntent(
     )
     .orderBy(desc(leadTurnIntents.handoffTargetAttempt))
     .limit(1)
-  return retained?.intent
-}
-
-/** Whether the intent's runtime has finished for good: completed or failed. */
-async function runtimeSettled(tx: AgentHqTransaction, intentId: string): Promise<boolean> {
-  const [runtime] = await tx
-    .select({ state: leadTurnRuntime.state })
-    .from(leadTurnRuntime)
-    .where(eq(leadTurnRuntime.intentId, intentId))
-  return runtime?.state === 'completed' || runtime?.state === 'failed'
+  if (!retained) return undefined
+  return {
+    intent: retained.intent,
+    settled: retained.runtimeState === 'completed' || retained.runtimeState === 'failed',
+  }
 }
 
 /** Explicit choices are identity too: a changed selection or payer must hit the same conflict the
@@ -602,7 +809,7 @@ function assertSameModelSelections(
   requestedFundingSource: string | null = null
 ) {
   if (
-    !sameRequestedRoleModelSelections(intent.requestedModelSelections ?? undefined, requested) ||
+    !sameStoredRequestedModelSelections(intent.requestedModelSelections, requested) ||
     intent.requestedFundingSource !== requestedFundingSource
   )
     throw new Error('Lead turn model selection conflict')
@@ -658,14 +865,27 @@ type HistoricalChannel = Readonly<{
   lifecycleState: 'active' | 'archived'
 }>
 
+type HistoricalProofIntent = PinnedIntent &
+  Pick<Intent, 'channelId' | 'messageId' | 'agentId' | 'channelVersion'>
+
 type HistoricalAccess =
-  | Readonly<{ lifecycleState: 'active'; channel: HistoricalChannel; authority: LockedAuthority }>
+  | Readonly<{
+      lifecycleState: 'active'
+      channel: HistoricalChannel
+      authority: LockedAuthority
+      controlPlaneWorkspaceId: string
+    }>
   | Readonly<{
       lifecycleState: 'active'
       channel: HistoricalChannel
       groupHistory: ReadonlyMap<string, GroupHistoryAccess>
+      controlPlaneWorkspaceId: string
     }>
-  | Readonly<{ lifecycleState: 'archived'; channel: HistoricalChannel }>
+  | Readonly<{
+      lifecycleState: 'archived'
+      channel: HistoricalChannel
+      controlPlaneWorkspaceId: string
+    }>
 
 /**
  * The shared group history predicate (the one message reads use) applied to a lead turn's trigger
@@ -717,9 +937,9 @@ async function lockArchivedAccess(
   channel: Readonly<{ id: string; projectId: string | null }>,
   principal: UserPrincipalRef,
   requireAudienceMemberships: boolean
-) {
+): Promise<string> {
   const [workspace] = await tx
-    .select({ id: workspaces.id })
+    .select({ id: workspaces.id, controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId })
     .from(workspaces)
     .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
     .for('share')
@@ -766,10 +986,15 @@ async function lockArchivedAccess(
       )
     )
     .for('share')
-  if (!participants.some((p) => p.principalKind === 'user' && p.userId === principal.userId))
-    throw new Error('Lead turn unavailable')
+  let hasPrincipalParticipant = false
+  const audienceUsers: string[] = []
+  for (const participant of participants) {
+    if (participant.principalKind === 'user' && participant.userId === principal.userId)
+      hasPrincipalParticipant = true
+    if (participant.userId) audienceUsers.push(participant.userId)
+  }
+  if (!hasPrincipalParticipant) throw new Error('Lead turn unavailable')
   if (requireAudienceMemberships) {
-    const audienceUsers = participants.flatMap((p) => (p.userId ? [p.userId] : []))
     const audienceMemberships = await tx
       .select({ userId: workspaceMemberships.userId })
       .from(workspaceMemberships)
@@ -783,6 +1008,7 @@ async function lockArchivedAccess(
     if (audienceMemberships.length !== audienceUsers.length)
       throw new Error('Lead turn unavailable')
   }
+  return workspace.controlPlaneWorkspaceId
 }
 
 /**
@@ -807,7 +1033,10 @@ async function lockGroupHistoryRead(
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef
-): Promise<ReadonlyMap<string, GroupHistoryAccess>> {
+): Promise<{
+  groupHistory: ReadonlyMap<string, GroupHistoryAccess>
+  controlPlaneWorkspaceId: string
+}> {
   const [locked] = await tx
     .select({ id: channels.id, projectId: channels.projectId })
     .from(channels)
@@ -821,7 +1050,13 @@ async function lockGroupHistoryRead(
     )
     .for('share')
   if (!locked) throw new Error('Lead turn unavailable')
-  await lockArchivedAccess(tx, workspaceId, locked, principal, false)
+  const controlPlaneWorkspaceId = await lockArchivedAccess(
+    tx,
+    workspaceId,
+    locked,
+    principal,
+    false
+  )
   // Trusted time is read after the locks, so a grant lapsing during a lock wait still denies.
   const groupHistory = await groupHistoryAccessByUser(
     tx,
@@ -830,7 +1065,7 @@ async function lockGroupHistoryRead(
     workspaceId
   )
   if (!groupHistory.has(channelId)) throw new Error('Lead turn unavailable')
-  return groupHistory
+  return { groupHistory, controlPlaneWorkspaceId }
 }
 
 /**
@@ -880,12 +1115,15 @@ async function lockHistoricalChannel(
     version: channel.version,
     lifecycleState: channel.lifecycleState,
   }
-  if (channel.kind === 'group' && access === 'read')
+  if (channel.kind === 'group' && access === 'read') {
+    const groupRead = await lockGroupHistoryRead(tx, workspaceId, channelId, principal)
     return {
       lifecycleState: 'active',
       channel: summary,
-      groupHistory: await lockGroupHistoryRead(tx, workspaceId, channelId, principal),
+      groupHistory: groupRead.groupHistory,
+      controlPlaneWorkspaceId: groupRead.controlPlaneWorkspaceId,
     }
+  }
   if (channel.kind === 'group' && claimHolderUserId !== principal.userId)
     throw new Error('Lead turn unavailable')
   const requireAudienceMemberships = access === 'cancel' || channel.kind === 'group'
@@ -900,15 +1138,26 @@ async function lockHistoricalChannel(
       undefined,
       askedAgentId
     )
-    return { lifecycleState: 'active', channel: summary, authority }
+    return {
+      lifecycleState: 'active',
+      channel: summary,
+      authority,
+      controlPlaneWorkspaceId: authority.controlPlaneWorkspaceId,
+    }
   }
-  await lockArchivedAccess(tx, workspaceId, channel, principal, access === 'cancel')
-  return { lifecycleState: 'archived', channel: summary }
+  const controlPlaneWorkspaceId = await lockArchivedAccess(
+    tx,
+    workspaceId,
+    channel,
+    principal,
+    access === 'cancel'
+  )
+  return { lifecycleState: 'archived', channel: summary, controlPlaneWorkspaceId }
 }
 
 /** Pins an active admission to its live authority, or checks an archived admission's channel identity. */
 function assertHistoricalIntent(
-  intent: Intent,
+  intent: HistoricalProofIntent,
   access: HistoricalAccess,
   profile: ProfilePin = 'current'
 ) {
@@ -983,6 +1232,7 @@ export async function admitAddressedLeadTurn(
   const askedAgentId = promptSealed ? input.expectedAgentId : undefined
   const clock = options.clock ?? liveLeadClock
   return database.transaction(async (tx) => {
+    const groupRosterCache: LockedGroupRosterCache = {}
     // Canonical lock order: CHANNEL before claims, everywhere. The human
     // post path holds the channel row across its supersede, so admission
     // takes the same order — never the reverse — and the two serialize
@@ -1048,7 +1298,8 @@ export async function admitAddressedLeadTurn(
       true,
       clock,
       input.expectedAgentId,
-      askedAgentId
+      askedAgentId,
+      groupRosterCache
     )
     const [trigger] = await tx
       .select({ id: messages.id, bodySealed: messages.bodySealed })
@@ -1089,7 +1340,8 @@ export async function admitAddressedLeadTurn(
         principal,
         authority,
         clock,
-        askedAgentId
+        askedAgentId,
+        groupRosterCache
       )
     await fresh()
     const [existing] = await tx
@@ -1123,7 +1375,7 @@ export async function admitAddressedLeadTurn(
     const [inserted] = await tx
       .insert(leadTurnIntents)
       .values({
-        ...authority,
+        ...authorityIntentColumns(authority),
         id,
         dispatchKey: `lead-turn:${id}`,
         requestedModelSelections: requestedModelSelections ?? null,
@@ -1174,7 +1426,13 @@ export async function getLeadTurnForUser(
 ) {
   return database.transaction(async (tx) => {
     const [message] = await tx
-      .select()
+      .select({
+        id: messages.id,
+        workspaceId: messages.workspaceId,
+        channelId: messages.channelId,
+        replyToMessageId: messages.replyToMessageId,
+        threadRootMessageId: messages.threadRootMessageId,
+      })
       .from(messages)
       .where(
         and(
@@ -1202,7 +1460,7 @@ export async function getLeadTurnForUser(
       .for('share')
     if (!liveMessage) throw new Error('Lead turn unavailable')
     const [intent] = await tx
-      .select(leadTurnIntentColumns)
+      .select(historicalIntentColumns)
       .from(leadTurnIntents)
       .where(
         and(eq(leadTurnIntents.messageId, messageId), eq(leadTurnIntents.workspaceId, workspaceId))
@@ -1251,7 +1509,12 @@ async function reloadIntentUnderLock(tx: AgentHqTransaction, workspaceId: string
  * run keeps the lead profile it was admitted with (adea-ai/adea#260). Read under the caller's locks.
  */
 async function dispatchedRun(tx: AgentHqTransaction, intentId: string): Promise<boolean> {
-  return wasDispatched(await lockedRuntimeRow(tx, intentId))
+  const [row] = await tx
+    .select({ dispatchId: leadTurnRuntime.dispatchId, state: leadTurnRuntime.state })
+    .from(leadTurnRuntime)
+    .where(eq(leadTurnRuntime.intentId, intentId))
+    .for('share')
+  return wasDispatched(row)
 }
 
 type LockedRuntimeRow = typeof leadTurnRuntime.$inferSelect
@@ -1269,8 +1532,52 @@ async function lockedRuntimeRow(
   return row
 }
 
-const wasDispatched = (row: LockedRuntimeRow | undefined) =>
+const wasDispatched = (row: Readonly<{ dispatchId: string | null; state: string }> | undefined) =>
   Boolean(row && (row.dispatchId !== null || row.state === 'dispatch_pending'))
+
+/** Finishes a locked turn boundary: reload under the lock, pin, then prove its message. */
+async function authorizeLockedIntent<T>(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  scoped: Intent,
+  authority: LockedAuthority,
+  principal: UserPrincipalRef,
+  mutation: boolean,
+  admittedRun: boolean,
+  operation: (
+    tx: AgentHqTransaction,
+    intent: Intent,
+    message: typeof messages.$inferSelect,
+    controlPlaneWorkspaceId: string
+  ) => Promise<T>,
+  loadedUnderLock = false
+) {
+  // A scoped row read before the authority lock may be stale after it waited;
+  // a row read under lock is already the locked row.
+  const intent = loadedUnderLock ? scoped : await reloadIntentUnderLock(tx, workspaceId, scoped)
+  assertPinned(
+    intent,
+    authority,
+    mutation,
+    admittedRun && (await dispatchedRun(tx, intent.id)) ? 'admitted' : 'current'
+  )
+  const [message] = await tx
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, intent.messageId),
+        eq(messages.workspaceId, workspaceId),
+        isNull(messages.deletedAt)
+      )
+    )
+    .for('share')
+  if (!message || message.senderUserId !== intent.actorUserId)
+    throw new Error('Lead turn unavailable')
+  if ((await filterVisibleMessageRows(tx, [message])).length === 0)
+    throw new Error('Lead turn unavailable')
+  return operation(tx, intent, message, authority.controlPlaneWorkspaceId)
+}
 
 /** Trusted server repository boundary. Pins and current audience are held through operation commit. */
 export async function withAuthorizedLeadTurn<T>(
@@ -1308,35 +1615,16 @@ export async function withAuthorizedLeadTurn<T>(
       undefined,
       askedAgentOf(scoped)
     )
-    // The row above was read before the authority lock was granted, so a rollback fence committed
-    // while this transaction waited is not in it. Everything below uses the row read under the lock.
-    const intent = await reloadIntentUnderLock(tx, workspaceId, scoped)
-    assertPinned(
-      intent,
+    return authorizeLockedIntent(
+      tx,
+      workspaceId,
+      scoped,
       authority,
+      principal,
       mutation,
-      options.admittedRun && (await dispatchedRun(tx, intent.id)) ? 'admitted' : 'current'
+      options.admittedRun ?? false,
+      operation
     )
-    const [message] = await tx
-      .select()
-      .from(messages)
-      .where(
-        and(
-          eq(messages.id, intent.messageId),
-          eq(messages.workspaceId, workspaceId),
-          isNull(messages.deletedAt)
-        )
-      )
-      .for('share')
-    const [workspace] = await tx
-      .select({ id: workspaces.controlPlaneWorkspaceId })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-    if (!message || message.senderUserId !== intent.actorUserId || !workspace)
-      throw new Error('Lead turn unavailable')
-    if ((await filterVisibleMessageRows(tx, [message])).length === 0)
-      throw new Error('Lead turn unavailable')
-    return operation(tx, intent, message, workspace.id)
   })
 }
 
@@ -1350,16 +1638,31 @@ export async function getLatestLeadTurnForTarget(
   principal: UserPrincipalRef
 ) {
   return database.transaction(async (tx) => {
-    await lockAuthority(tx, workspaceId, channelId, principal, false)
+    const authority = await lockAuthority(tx, workspaceId, channelId, principal, false)
     const retained = await findLatestTargetIntent(tx, workspaceId, channelId, targetSessionId)
     if (!retained) return null
-    return withAuthorizedLeadTurn(
+    // A group turn asking another Agent resolves that Agent's authority; every
+    // other turn already holds exactly the authority withAuthorizedLeadTurn
+    // would lock again, so finish without a second channel/authority proof.
+    if (askedAgentOf(retained) !== undefined)
+      return withAuthorizedLeadTurn(
+        tx,
+        workspaceId,
+        retained.id,
+        principal,
+        false,
+        async (_tx, intent) => receipt(intent)
+      )
+    return authorizeLockedIntent(
       tx,
       workspaceId,
-      retained.id,
+      retained,
+      authority,
       principal,
       false,
-      async (_tx, intent) => receipt(intent)
+      false,
+      async (_tx, intent) => receipt(intent),
+      true
     )
   })
 }
@@ -1429,11 +1732,7 @@ export async function withHistoricalLeadTurn<T>(
         )
       )
       .for('share')
-    const [workspace] = await tx
-      .select({ id: workspaces.controlPlaneWorkspaceId })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-    if (!message || message.senderUserId !== intent.actorUserId || !workspace)
+    if (!message || message.senderUserId !== intent.actorUserId)
       throw new Error('Lead turn unavailable')
     // A retained turn on a message the reader cannot see is unavailable, as the message is.
     if ((await filterVisibleMessageRows(tx, [message])).length === 0)
@@ -1442,7 +1741,7 @@ export async function withHistoricalLeadTurn<T>(
       tx,
       intent,
       message,
-      workspace.id,
+      access.controlPlaneWorkspaceId,
       {
         id: access.channel.id,
         version: access.channel.version,
@@ -1476,18 +1775,25 @@ export async function readDirectLeadTurnAtOnce(
     eq(channelParticipants.workspaceId, channels.workspaceId),
     eq(channelParticipants.channelId, channels.id)
   )
+  const participantRef = sql`case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end`
   const [row] = await database
     .select({
       intent: leadTurnIntentColumns,
       runtime: leadTurnRuntime,
-      agent: agents,
+      agent: {
+        id: agents.id,
+        controlPlaneAgentId: agents.controlPlaneAgentId,
+        profileId: agents.profileId,
+        profileVersion: agents.profileVersion,
+        profileRevision: agents.profileRevision,
+      },
       channelVersion: channels.version,
       channelVisibility: channels.visibility,
       controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
       role: workspaceMemberships.role,
       participants: sql<
         readonly string[]
-      >`(select coalesce(jsonb_agg(case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end), '[]'::jsonb) from ${channelParticipants} where ${participantOf})`,
+      >`(select coalesce(jsonb_agg(${participantRef} order by (${participantRef}) collate "C"), '[]'::jsonb) from ${channelParticipants} where ${participantOf})`,
       outsiders: sql<boolean>`exists (select 1 from ${channelParticipants} where ${participantOf} and ${channelParticipants.userId} is not null and not exists (select 1 from ${workspaceMemberships} audience_member where audience_member.workspace_id = ${channels.workspaceId} and audience_member.user_id = ${channelParticipants.userId}))`,
       refused: sql<boolean>`exists (select 1 from ${leadPublicationRefusals} where ${leadPublicationRefusals.intentId} = ${leadTurnIntents.id})`,
     })
@@ -1550,7 +1856,7 @@ export async function readDirectLeadTurnAtOnce(
     )
     if (!allowed) return undefined
   }
-  const audience = row.participants.toSorted()
+  const audience = row.participants
   if (!audience.includes(`user:${principal.userId}`) || !audience.includes(`agent:${agent.id}`))
     return undefined
   try {
@@ -2003,6 +2309,7 @@ export async function recentDirectLeadTurnsAtOnce(
   const listedIds = withDispatched
     ? sql`array(${recentIds}) || array(${reachedIds})`
     : sql`array(${recentIds})`
+  const participantRef = sql`case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end`
   const rows = channelIds.length
     ? await database
         .select({
@@ -2015,7 +2322,7 @@ export async function recentDirectLeadTurnsAtOnce(
           intent: leadTurnIntentColumns,
           participants: sql<
             readonly string[]
-          >`(select coalesce(jsonb_agg(case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end), '[]'::jsonb) from ${channelParticipants} where ${channelParticipants.workspaceId} = ${channels.workspaceId} and ${channelParticipants.channelId} = ${channels.id})`,
+          >`(select coalesce(jsonb_agg(${participantRef} order by (${participantRef}) collate "C"), '[]'::jsonb) from ${channelParticipants} where ${channelParticipants.workspaceId} = ${channels.workspaceId} and ${channelParticipants.channelId} = ${channels.id})`,
           projectId: channels.projectId,
           refused: sql<boolean>`exists (select 1 from ${leadPublicationRefusals} where ${leadPublicationRefusals.intentId} = ${leadTurnIntents.id})`,
           runtime: leadTurnRuntime,
@@ -2080,9 +2387,10 @@ export async function recentDirectLeadTurnsAtOnce(
   >()
   const left = new Set<string>()
   const unproven = new Set<string>()
-  for (const { agent, channelId, intent, projectId, sequence, takesTurns, ...row } of rows) {
+  for (const row of rows) {
+    const { agent, channelId, intent, projectId, sequence, takesTurns } = row
     if (left.has(channelId)) continue
-    const audience = row.participants.toSorted()
+    const audience = row.participants
     const runtime = row.runtime ?? undefined
     const readable = () => {
       if (!audience.includes(`user:${principal.userId}`)) return false
@@ -2160,6 +2468,267 @@ function followedTurn<T extends { runtime?: { dispatchId: string | null; state: 
 }
 
 /**
+ * The group-history read proof for many active group conversations at once, under the same
+ * channel-share + membership + participant + canonical audience checks each standalone read makes.
+ * Every active group channel is locked share, and every refusal stays per conversation rather than
+ * refusing the batch. Only active group channels with no task are handled here; anything else is
+ * left to the per-channel proof.
+ */
+async function latestActiveGroupLeadTurns(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelIds: readonly string[],
+  principal: UserPrincipalRef
+): Promise<
+  Map<
+    string,
+    | Readonly<{ kind: 'omitted' }>
+    | Readonly<{ kind: 'empty' }>
+    | Readonly<{ kind: 'turn'; receipt: RecentLeadTurnReceipt }>
+  >
+> {
+  const decisions = new Map<
+    string,
+    | Readonly<{ kind: 'omitted' }>
+    | Readonly<{ kind: 'empty' }>
+    | Readonly<{ kind: 'turn'; receipt: RecentLeadTurnReceipt }>
+  >()
+  if (!channelIds.length) return decisions
+  const groups = await tx
+    .select({ id: channels.id, projectId: channels.projectId })
+    .from(channels)
+    .where(
+      and(
+        eq(channels.workspaceId, workspaceId),
+        inArray(channels.id, [...channelIds]),
+        eq(channels.kind, 'group'),
+        eq(channels.lifecycleState, 'active'),
+        isNull(channels.taskId)
+      )
+    )
+    .orderBy(asc(channels.id))
+    .for('share')
+  if (!groups.length) return decisions
+  const active = new Set<string>()
+  for (const group of groups) {
+    decisions.set(group.id, { kind: 'omitted' })
+    active.add(group.id)
+  }
+  const [workspace] = await tx
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
+    .for('share')
+  const [member] = await tx
+    .select({ id: workspaceMemberships.id })
+    .from(workspaceMemberships)
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
+    .for('share')
+  if (!workspace || !member) return decisions
+  if (groups.some((group) => group.projectId)) {
+    const scope = await resolveProjectAccessScope(tx, workspaceId, principal.userId)
+    for (const group of groups)
+      if (group.projectId && (!scope || !canReadProject(scope, group.projectId)))
+        active.delete(group.id)
+  }
+  if (active.size) {
+    const participants = await tx
+      .select({
+        channelId: channelParticipants.channelId,
+        principalKind: channelParticipants.principalKind,
+        userId: channelParticipants.userId,
+      })
+      .from(channelParticipants)
+      .where(
+        and(
+          eq(channelParticipants.workspaceId, workspaceId),
+          inArray(channelParticipants.channelId, [...active])
+        )
+      )
+      .for('share')
+    const participating = new Set<string>()
+    for (const participant of participants)
+      if (participant.principalKind === 'user' && participant.userId === principal.userId)
+        participating.add(participant.channelId)
+    for (const channelId of active) if (!participating.has(channelId)) active.delete(channelId)
+  }
+  if (!active.size) return decisions
+  const groupHistory = await groupHistoryAccessByUser(
+    tx,
+    principal.userId,
+    liveLeadClock(),
+    workspaceId
+  )
+  for (const channelId of active) if (!groupHistory.has(channelId)) active.delete(channelId)
+  if (!active.size) return decisions
+  const latestRows = await tx
+    .selectDistinctOn([leadTurnIntents.channelId], {
+      id: leadTurnIntents.id,
+      channelId: leadTurnIntents.channelId,
+    })
+    .from(leadTurnIntents)
+    .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
+    .where(
+      and(
+        eq(leadTurnIntents.workspaceId, workspaceId),
+        inArray(leadTurnIntents.channelId, [...active]),
+        isNull(messages.deletedAt),
+        groupTriggerVisible(groupHistory)
+      )
+    )
+    .orderBy(asc(leadTurnIntents.channelId), desc(messages.sequence))
+  const latestByChannel = new Map<string, string>()
+  for (const row of latestRows) latestByChannel.set(row.channelId, row.id)
+  for (const channelId of active)
+    if (!latestByChannel.has(channelId)) decisions.set(channelId, { kind: 'empty' })
+  if (!latestByChannel.size) return decisions
+  const intentIds = [...new Set(latestByChannel.values())]
+  const intents = new Map(
+    (
+      await tx
+        .select(historicalIntentColumns)
+        .from(leadTurnIntents)
+        .where(
+          and(eq(leadTurnIntents.workspaceId, workspaceId), inArray(leadTurnIntents.id, intentIds))
+        )
+    ).map((intent) => [intent.id, intent])
+  )
+  const valid: Array<{
+    channelId: string
+    intent: typeof intents extends Map<string, infer I> ? I : never
+  }> = []
+  for (const [channelId, intentId] of latestByChannel) {
+    const intent = intents.get(intentId)
+    if (!intent || intent.channelId !== channelId) continue
+    valid.push({ channelId, intent })
+  }
+  if (!valid.length) return decisions
+  const messageIds = [...new Set(valid.map(({ intent }) => intent.messageId))]
+  const visibleTriggerChannel = new Map<string, string>()
+  const visibleRows = await tx
+    .select({ id: messages.id, channelId: messages.channelId })
+    .from(messages)
+    .where(
+      and(
+        inArray(messages.id, messageIds),
+        isNull(messages.deletedAt),
+        groupTriggerVisible(groupHistory)
+      )
+    )
+  for (const row of visibleRows) visibleTriggerChannel.set(row.id, row.channelId)
+  const triggers = new Map(
+    (
+      await tx
+        .select({
+          id: messages.id,
+          workspaceId: messages.workspaceId,
+          channelId: messages.channelId,
+          senderUserId: messages.senderUserId,
+          replyToMessageId: messages.replyToMessageId,
+          threadRootMessageId: messages.threadRootMessageId,
+        })
+        .from(messages)
+        .where(
+          and(
+            inArray(messages.id, messageIds),
+            eq(messages.workspaceId, workspaceId),
+            isNull(messages.deletedAt)
+          )
+        )
+        .for('share')
+    ).map((message) => [message.id, message])
+  )
+  const byScope = new Map<
+    string,
+    Array<{
+      id: string
+      workspaceId: string
+      channelId: string
+      senderUserId: string | null
+      replyToMessageId: string | null
+      threadRootMessageId: string | null
+    }>
+  >()
+  for (const message of triggers.values()) {
+    const scope = `${message.workspaceId}:${message.channelId}`
+    const bucket = byScope.get(scope)
+    if (bucket) bucket.push(message)
+    else byScope.set(scope, [message])
+  }
+  const ancestryVisible = new Set<string>()
+  for (const rows of byScope.values()) {
+    let topLevel = true
+    for (const row of rows)
+      if (row.replyToMessageId !== null || row.threadRootMessageId !== null) {
+        topLevel = false
+        break
+      }
+    if (topLevel) {
+      for (const row of rows) ancestryVisible.add(row.id)
+      continue
+    }
+    for (const row of await filterVisibleMessageRows(tx, rows)) ancestryVisible.add(row.id)
+  }
+  for (const { channelId, intent } of valid) {
+    if (visibleTriggerChannel.get(intent.messageId) !== channelId) continue
+    const message = triggers.get(intent.messageId)
+    if (!message || message.senderUserId !== intent.actorUserId) continue
+    if (!ancestryVisible.has(message.id)) continue
+    decisions.set(channelId, { kind: 'turn', receipt: receipt(intent) })
+  }
+  return decisions
+}
+
+/** The extra latest/followed runtime read a proven channel's latest turn needs. */
+async function latestTurnForChannel(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  latest: RecentLeadTurnReceipt | undefined
+): Promise<LatestLeadTurn> {
+  if (!latest) return { channelId, turn: null }
+  // The newest turn, and the newest that reached a machine: often the same one.
+  const turns = await tx
+    .select({ intentId: leadTurnIntents.id, runtime: leadTurnRuntime })
+    .from(leadTurnIntents)
+    .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
+    .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
+    .where(
+      and(
+        eq(leadTurnIntents.workspaceId, workspaceId),
+        eq(leadTurnIntents.channelId, channelId),
+        isNull(messages.deletedAt),
+        or(eq(leadTurnIntents.id, latest.intentId), isNotNull(leadTurnRuntime.dispatchId))
+      )
+    )
+    .orderBy(desc(messages.sequence))
+    .limit(2)
+  const followed = followedTurn(turns)
+  const own = turns.find(({ intentId }) => intentId === latest.intentId)
+  const readable =
+    followed && followed !== own
+      ? await tx
+          .transaction((savepoint) =>
+            proveHistoricalLeadTurnReads(savepoint, workspaceId, channelId, principal, [
+              followed.intentId,
+            ])
+          )
+          .then((outcomes) => outcomes.get(followed.intentId)?.ok === true)
+      : false
+  const { intentId, runtime } = (readable ? followed : own) ?? {
+    intentId: latest.intentId,
+    runtime: null,
+  }
+  return { channelId, turn: { intentId, state: runtime?.state ?? 'blocked' } }
+}
+
+/**
  * The turn each conversation is at (`followedTurn`), as the conversation's own list read has it, a
  * refused conversation left out. What one statement cannot prove is proven in full, one by one.
  */
@@ -2189,8 +2758,28 @@ async function latestLeadTurns(
       : null
     found.set(channelId, { channelId, turn })
   }
+  // Group conversations (and any other channel the direct statement left out)
+  // share one grouped proof, then only the few still unhandled take the
+  // per-channel full proof with its own savepoint.
+  const pending = ids.filter((channelId) => !found.has(channelId))
+  const handled = new Set<string>()
+  const groupDecisions = await latestActiveGroupLeadTurns(tx, workspaceId, pending, principal)
+  for (const [channelId, decision] of groupDecisions) {
+    handled.add(channelId)
+    if (decision.kind === 'omitted') continue
+    try {
+      found.set(
+        channelId,
+        decision.kind === 'empty'
+          ? { channelId, turn: null }
+          : await latestTurnForChannel(tx, workspaceId, channelId, principal, decision.receipt)
+      )
+    } catch {
+      // Refused for this reader.
+    }
+  }
   for (const channelId of ids) {
-    if (found.has(channelId)) continue
+    if (found.has(channelId) || handled.has(channelId)) continue
     try {
       // A savepoint: a conversation the reader may not read does not refuse the rest.
       const [latest] = await recentLeadTurnsForChannel(
@@ -2201,43 +2790,10 @@ async function latestLeadTurns(
         1,
         true
       )
-      if (!latest) {
-        found.set(channelId, { channelId, turn: null })
-        continue
-      }
-      // The newest turn, and the newest that reached a machine: often the same one.
-      const turns = await tx
-        .select({ intentId: leadTurnIntents.id, runtime: leadTurnRuntime })
-        .from(leadTurnIntents)
-        .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
-        .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
-        .where(
-          and(
-            eq(leadTurnIntents.workspaceId, workspaceId),
-            eq(leadTurnIntents.channelId, channelId),
-            isNull(messages.deletedAt),
-            or(eq(leadTurnIntents.id, latest.intentId), isNotNull(leadTurnRuntime.dispatchId))
-          )
-        )
-        .orderBy(desc(messages.sequence))
-        .limit(2)
-      const followed = followedTurn(turns)
-      const own = turns.find(({ intentId }) => intentId === latest.intentId)
-      const readable =
-        followed && followed !== own
-          ? await tx
-              .transaction((savepoint) =>
-                proveHistoricalLeadTurnReads(savepoint, workspaceId, channelId, principal, [
-                  followed.intentId,
-                ])
-              )
-              .then((outcomes) => outcomes.get(followed.intentId)?.ok === true)
-          : false
-      const { intentId, runtime } = (readable ? followed : own) ?? {
-        intentId: latest.intentId,
-        runtime: null,
-      }
-      found.set(channelId, { channelId, turn: { intentId, state: runtime?.state ?? 'blocked' } })
+      found.set(
+        channelId,
+        await latestTurnForChannel(tx, workspaceId, channelId, principal, latest)
+      )
     } catch {
       // Refused for this reader.
     }
@@ -2614,54 +3170,61 @@ export async function proveHistoricalLeadTurnReads(
   const intents = new Map(
     (
       await tx
-        .select(leadTurnIntentColumns)
+        .select(historicalIntentColumns)
         .from(leadTurnIntents)
         .where(and(eq(leadTurnIntents.workspaceId, workspaceId), inArray(leadTurnIntents.id, ids)))
     ).map((intent) => [intent.id, intent])
   )
-  const scopedIds = [...intents.values()]
-    .filter((intent) => intent.channelId === channelId)
-    .map((intent) => intent.id)
-  const dispatched = new Set(
-    scopedIds.length
-      ? (
-          await tx
-            .select({
-              dispatchId: leadTurnRuntime.dispatchId,
-              intentId: leadTurnRuntime.intentId,
-              state: leadTurnRuntime.state,
-            })
-            .from(leadTurnRuntime)
-            .where(inArray(leadTurnRuntime.intentId, scopedIds))
-            .for('share')
+  const scopedIds: string[] = []
+  const messageIdSet = new Set<string>()
+  for (const intent of intents.values()) {
+    if (intent.channelId !== channelId) continue
+    scopedIds.push(intent.id)
+    messageIdSet.add(intent.messageId)
+  }
+  const dispatched = new Set<string>()
+  // A group read pins nothing: its authority is the reader's grant and the
+  // trigger's visibility, so its runtime row is neither read nor locked here.
+  if (!('groupHistory' in access) && scopedIds.length) {
+    const rows = await tx
+      .select({
+        dispatchId: leadTurnRuntime.dispatchId,
+        intentId: leadTurnRuntime.intentId,
+        state: leadTurnRuntime.state,
+      })
+      .from(leadTurnRuntime)
+      .where(inArray(leadTurnRuntime.intentId, scopedIds))
+      .for('share')
+    for (const row of rows)
+      if (row.dispatchId !== null || row.state === 'dispatch_pending') dispatched.add(row.intentId)
+  }
+  const messageIds = [...messageIdSet]
+  let groupVisibleTriggers: Set<string> | null = null
+  if ('groupHistory' in access && messageIds.length) {
+    const rows = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          inArray(messages.id, messageIds),
+          eq(messages.channelId, access.channel.id),
+          isNull(messages.deletedAt),
+          groupTriggerVisible(access.groupHistory)
         )
-          .filter((row) => row.dispatchId !== null || row.state === 'dispatch_pending')
-          .map((row) => row.intentId)
-      : []
-  )
-  const messageIds = [...new Set(scopedIds.map((id) => intents.get(id)!.messageId))]
-  const groupVisibleTriggers =
-    'groupHistory' in access && messageIds.length
-      ? new Set(
-          (
-            await tx
-              .select({ id: messages.id })
-              .from(messages)
-              .where(
-                and(
-                  inArray(messages.id, messageIds),
-                  eq(messages.channelId, access.channel.id),
-                  isNull(messages.deletedAt),
-                  groupTriggerVisible(access.groupHistory)
-                )
-              )
-          ).map((row) => row.id)
-        )
-      : null
+      )
+    groupVisibleTriggers = new Set(rows.map((row) => row.id))
+  }
   const triggers = new Map(
     (messageIds.length
       ? await tx
-          .select()
+          .select({
+            id: messages.id,
+            workspaceId: messages.workspaceId,
+            channelId: messages.channelId,
+            senderUserId: messages.senderUserId,
+            replyToMessageId: messages.replyToMessageId,
+            threadRootMessageId: messages.threadRootMessageId,
+          })
           .from(messages)
           .where(
             and(
@@ -2674,19 +3237,28 @@ export async function proveHistoricalLeadTurnReads(
       : []
     ).map((message) => [message.id, message])
   )
-  const [workspace] = await tx
-    .select({ id: workspaces.controlPlaneWorkspaceId })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
   // The ancestry gate is decided per message scope, as each single read decided it for its own.
-  const byScope = new Map<string, (typeof messages.$inferSelect)[]>()
+  const byScope = new Map<string, (typeof triggers extends Map<string, infer R> ? R : never)[]>()
   for (const message of triggers.values()) {
     const scope = `${message.workspaceId}:${message.channelId}`
-    byScope.set(scope, [...(byScope.get(scope) ?? []), message])
+    const bucket = byScope.get(scope)
+    if (bucket) bucket.push(message)
+    else byScope.set(scope, [message])
   }
   const ancestryVisible = new Set<string>()
-  for (const rows of byScope.values())
+  for (const rows of byScope.values()) {
+    let topLevel = true
+    for (const row of rows)
+      if (row.replyToMessageId !== null || row.threadRootMessageId !== null) {
+        topLevel = false
+        break
+      }
+    if (topLevel) {
+      for (const row of rows) ancestryVisible.add(row.id)
+      continue
+    }
     for (const row of await filterVisibleMessageRows(tx, rows)) ancestryVisible.add(row.id)
+  }
 
   for (const id of ids) {
     try {
@@ -2696,7 +3268,7 @@ export async function proveHistoricalLeadTurnReads(
       if (groupVisibleTriggers && !groupVisibleTriggers.has(intent.messageId))
         throw new Error('Lead turn unavailable')
       const message = triggers.get(intent.messageId)
-      if (!message || message.senderUserId !== intent.actorUserId || !workspace)
+      if (!message || message.senderUserId !== intent.actorUserId)
         throw new Error('Lead turn unavailable')
       if (!ancestryVisible.has(message.id)) throw new Error('Lead turn unavailable')
       outcomes.set(id, { ok: true, receipt: receipt(intent) })

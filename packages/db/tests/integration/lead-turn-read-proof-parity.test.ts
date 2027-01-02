@@ -469,7 +469,7 @@ describe.skipIf(!connectionUrl || !migrationUrl)('lead turn read proof: set proo
     )
     expect(listed).toHaveLength(20)
     // A savepoint per turn that locked the channel again made this page 227 statements.
-    expect(tally.statements).toBe(11)
+    expect(tally.statements).toBe(10)
   }, 120_000)
 
   // The one statement that records a running group turn's status proves the turn as it writes. Each
