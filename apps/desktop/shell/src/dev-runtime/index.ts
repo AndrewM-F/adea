@@ -66,15 +66,10 @@ import {
 } from './project-session/register'
 import { registerHarnessRuntime, type HarnessRuntimeRegistration } from './harness/register'
 import { HARNESS_RUNS_FILE } from './harness/runs'
-import { authorityStoreFile } from './project-session/store-file'
 import {
   createCachedHarnessHistory,
   createControlGrantGate,
-  createIdentityMemo,
-  createKeyedIdentityMemo,
   createPeerRefHostResolver,
-  fileIdentities,
-  fileIdentity,
   isTerminalRunState,
   projectPlacementActivity,
   sessionResourceModeOf,
@@ -725,28 +720,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // Plugins › Skills: inventory, search and preview with no account behind them, and plan and
   // apply for installs ADEA records in its own data folder.
   registerSkillsRuntime({ authority: input.authority, dataDir: input.dataDir })
-  // The host-owned service reads the durable worktree file on every lookup; keep
-  // its records indexed by that file's identity while repeated commands run.
-  // Injected test services keep their direct `getWorktree` path.
-  const cachedWorktreeRecords =
-    input.worktreeService === undefined && input.scope && worktreeService
-      ? createIdentityMemo({
-          identity: () =>
-            fileIdentity(join(input.dataDir, 'dev-runtime', 'worktrees', 'worktrees.json')),
-          load: () => {
-            const byId = new Map<string, WorktreeRecord>()
-            for (const record of worktreeService.listWorktrees({ scope: input.scope! }))
-              if (!byId.has(record.id)) byId.set(record.id, record)
-            return byId
-          },
-        })
-      : undefined
+  // The durable worktree authority must read fresh bytes and prove the file on every lookup.
+  // File metadata alone cannot identify same-size edits with preserved timestamps.
   /** Non-throwing lookup for the resolver seams: an unknown or out-of-scope
    *  worktree is `undefined`; every other failure (corrupt state) surfaces. */
   const lookupWorktree = (worktreeId: string): WorktreeRecord | undefined => {
     if (!worktreeService || !input.scope) return undefined
     try {
-      if (cachedWorktreeRecords) return cachedWorktreeRecords.get().get(worktreeId)
       return worktreeService.getWorktree(input.scope, worktreeId)
     } catch (error) {
       if (error instanceof WorktreeError && error.code === 'not_found') return undefined
@@ -770,15 +750,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // re-proves the session's root (revoked, missing, symlinked or replaced
   // roots refuse before anything spawns).
   const repoRegistry = createRepoRegistryStore(input.dataDir)
-  const repoRegistryFile = join(input.dataDir, 'dev-runtime', 'repos', 'registry.json')
-  const scopedReposMemo = createIdentityMemo({
-    identity: () => fileIdentity(repoRegistryFile),
-    load: () =>
-      input.scope
-        ? repoRegistry.load().filter((entry) => sameScope(entry.scope, input.scope!))
-        : [],
-  })
-  const scopedRepos = () => scopedReposMemo.get()
+  const scopedRepos = () =>
+    input.scope ? repoRegistry.load().filter((entry) => sameScope(entry.scope, input.scope!)) : []
   const assertSessionRoot = input.scope
     ? createSessionRootCheck({
         roots,
@@ -1318,34 +1291,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           },
         })
       : undefined
-  // The project-folder read reconciles its stores; unchanged inputs reuse the
-  // indexed project view across repeated peer list checks instead of re-reading
-  // and re-planning every folder for every item.
-  const projectFolderCachePaths = input.scope
-    ? (() => {
-        const authorityDb = authorityStoreFile(input.dataDir, input.scope)
-        return [
-          projectFoldersPath(input.dataDir, input.scope),
-          projectInstancesPath(input.dataDir, input.scope),
-          authorityDb,
-          `${authorityDb}-wal`,
-          `${authorityDb}-shm`,
-          ...(machineRoots ? [join(input.dataDir, 'dev-runtime', 'ssh', 'roots.json')] : []),
-        ]
-      })()
-    : []
-  const projectFoldersOf: (projectId: string) => readonly ProjectFolder[] = projectFolders
-    ? (() => {
-        const memo = createKeyedIdentityMemo({
-          // While approved roots are only partly readable the reconciliation keeps
-          // folders it cannot rule out; read the stores directly in that state.
-          identity: () =>
-            machineRoots?.roots.incomplete() ? undefined : fileIdentities(projectFolderCachePaths),
-          load: (projectId: string) => projectFolders.folders(projectId),
-        })
-        return (projectId: string) => memo.get(projectId)
-      })()
-    : () => []
+  // Project placement is used by the peer reach gate. Reconcile the durable
+  // folder stores on each read, even if file metadata appears unchanged.
+  const projectFoldersOf = (projectId: string): readonly ProjectFolder[] =>
+    projectFolders?.folders(projectId) ?? []
   // Folder sync between machines (adea#317): this computer's side of the pairs other machines run
   // into its folders (answered through the peer hosts below), and the pairs it runs itself over
   // its direct links. Each pair reaches only the one project folder it names on each end.
@@ -2175,44 +2124,20 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // generation-fenced, and gh is reached through the bounded runner seam —
   // without a verified scope the operations stay typed-unavailable through
   // the composition fallback.
-  // The host-owned service re-reads the repository registry per call; index its
-  // records and repo ids by the registry file's identity. Injected services keep
-  // their direct listRepos path.
-  const hostOwnsRepoList = input.worktreeService === undefined
-  const hostRepoContexts = createIdentityMemo({
-    identity: () => fileIdentity(repoRegistryFile),
-    load: () => {
-      const list: GithubRepoContext[] = scopedRepos().map((record) => {
-        const defaultBranch = record.defaultRef?.replace(/^refs\/heads\//, '')
-        return {
-          repoId: record.id,
-          canonicalRoot: record.canonicalRoot,
-          ...(record.remote !== undefined ? { remote: record.remote } : {}),
-          ...(defaultBranch ? { defaultBranch } : {}),
-        }
-      })
-      const byId = new Map<string, GithubRepoContext>()
-      for (const repo of list) if (!byId.has(repo.repoId)) byId.set(repo.repoId, repo)
-      return { list, byId }
-    },
-  })
-  const registeredRepos = (service?: WorktreeService) => (): readonly GithubRepoContext[] => {
-    if (hostOwnsRepoList && service === worktreeService) return hostRepoContexts.get().list
-    return (service?.listRepos(input.scope!) ?? []).map((repo) => ({
+  // Repository authority must be re-read through the durable store, even when
+  // file metadata is unchanged. Injected services retain their direct path.
+  const registeredRepos = (service?: WorktreeService) => (): readonly GithubRepoContext[] =>
+    (service?.listRepos(input.scope!) ?? []).map((repo) => ({
       repoId: repo.id,
       canonicalRoot: repo.canonicalRoot,
       ...(repo.remote !== undefined ? { remote: repo.remote } : {}),
       ...(repo.defaultBranch !== undefined ? { defaultBranch: repo.defaultBranch } : {}),
     }))
-  }
   const resolveRegisteredRepo = (
     service: WorktreeService | undefined,
     repoId: string
-  ): GithubRepoContext | undefined => {
-    if (hostOwnsRepoList && service === worktreeService)
-      return hostRepoContexts.get().byId.get(repoId)
-    return registeredRepos(service)().find((repo) => repo.repoId === repoId)
-  }
+  ): GithubRepoContext | undefined =>
+    registeredRepos(service)().find((repo) => repo.repoId === repoId)
   const github = input.scope
     ? registerGithubRuntime({
         authority: input.authority,
