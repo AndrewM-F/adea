@@ -22,6 +22,8 @@ export type LeadHandoffPort = Pick<
   'getWorkspaceLead' | 'listChannels' | 'getChannelLeadTurn' | 'cancelLeadTurn' | 'createMessage'
 >
 
+type MutableHandoffLeadTurn = { -readonly [K in keyof HandoffLeadTurn]: HandoffLeadTurn[K] }
+
 type LeadHandoffUnresolvedReason =
   | 'no-link'
   | 'no-lead'
@@ -47,16 +49,17 @@ export type LeadHandoffResolution =
 
 /** Lead-turn states that accept cancellation, mirroring the canonical
  *  workspace-ui leadTurnCanCancel rule. */
-const CANCELLABLE_TURN_STATES: readonly string[] = [
-  'starting',
-  'running',
-  'awaiting_input',
-  'cancelling',
-  'unknown',
-]
-
 export function leadTurnCanCancel(state: string): boolean {
-  return CANCELLABLE_TURN_STATES.includes(state)
+  switch (state) {
+    case 'starting':
+    case 'running':
+    case 'awaiting_input':
+    case 'cancelling':
+    case 'unknown':
+      return true
+    default:
+      return false
+  }
 }
 
 /** Apply the canonical cancellation receipt without dropping the intent's target binding. */
@@ -64,15 +67,18 @@ export function applyLeadTurnCancelReceipt(
   previous: HandoffLeadTurn,
   next: Awaited<ReturnType<AgentHqApiClient['cancelLeadTurn']>>['leadTurn']
 ): HandoffLeadTurn {
-  return {
-    intentId: next.intentId,
-    agentId: previous.agentId,
-    ...(next.dispatchId !== undefined ? { dispatchId: next.dispatchId } : {}),
-    ...(next.attemptId !== undefined ? { attemptId: next.attemptId } : {}),
-    state: next.state as HandoffLeadTurn['state'],
-    canCancel: false,
-    ...(next.handoffTarget === undefined ? {} : { handoffTarget: { ...next.handoffTarget } }),
-  }
+  const receipt = {} as MutableHandoffLeadTurn
+  receipt.intentId = next.intentId
+  receipt.agentId = previous.agentId
+  const dispatchId = next.dispatchId
+  if (dispatchId !== undefined) receipt.dispatchId = dispatchId
+  const attemptId = next.attemptId
+  if (attemptId !== undefined) receipt.attemptId = attemptId
+  receipt.state = next.state as HandoffLeadTurn['state']
+  receipt.canCancel = false
+  const target = next.handoffTarget
+  if (target !== undefined) receipt.handoffTarget = { ...target }
+  return receipt
 }
 
 function toLeadAgent(input: {
@@ -148,16 +154,22 @@ export async function resolveLeadHandoffSupply(
     return { status: 'unresolved', reason: 'request-failed', leadAgent }
   }
   // Admission opens only on the lead's task-less direct channel: task-scoped
-  // channels cannot admit, so they can never coordinate either.
-  const linked = channels.filter(
-    (channel) =>
-      channel.kind === 'direct_agent' &&
-      channel.agentId === leadAgent.id &&
-      (channel.taskId === undefined || channel.taskId === null) &&
-      channel.lifecycleState === 'active'
-  )
-  if (linked.length === 0) return { status: 'unresolved', reason: 'no-channel', leadAgent }
-  if (linked.length > 1) return { status: 'unresolved', reason: 'ambiguous-channels', leadAgent }
+  // channels cannot admit, so they can never coordinate either. Scan once,
+  // without allocating a filtered copy, and fail closed at the second match.
+  const leadId = leadAgent.id
+  let linkedChannel: (typeof channels)[number] | undefined
+  for (let index = 0, length = channels.length; index < length; index += 1) {
+    const channel = channels[index]!
+    if (channel.kind !== 'direct_agent' || channel.agentId !== leadId) continue
+    const channelTaskId = channel.taskId
+    if (channelTaskId !== undefined && channelTaskId !== null) continue
+    if (channel.lifecycleState !== 'active') continue
+    if (linkedChannel !== undefined)
+      return { status: 'unresolved', reason: 'ambiguous-channels', leadAgent }
+    linkedChannel = channel
+  }
+  if (linkedChannel === undefined) return { status: 'unresolved', reason: 'no-channel', leadAgent }
+  const channelId = linkedChannel.id
 
   let turn: {
     intentId: string
@@ -179,52 +191,56 @@ export async function resolveLeadHandoffSupply(
       taskId: string
     }
   } | null
+  const runtimeSessionId = sessionRef.runtimeSessionId
   try {
-    turn = (await port.getChannelLeadTurn(workspaceId, linked[0]!.id, sessionRef.runtimeSessionId))
-      .leadTurn
+    turn = (await port.getChannelLeadTurn(workspaceId, channelId, runtimeSessionId)).leadTurn
   } catch {
     return { status: 'unresolved', reason: 'request-failed', leadAgent }
   }
-  const channelId = linked[0]!.id
   if (!turn) return { status: 'resolved', leadAgent, channelId }
   // Defense in depth: the read is already target-scoped server-side; a
   // mistargeted turn never becomes supply even if it arrives here.
-  if (turn.handoffTarget?.runtimeSessionId !== sessionRef.runtimeSessionId)
+  const target = turn.handoffTarget
+  if (target === undefined) return { status: 'resolved', leadAgent, channelId }
+  const targetRuntimeSessionId = target.runtimeSessionId
+  if (targetRuntimeSessionId !== runtimeSessionId)
     return { status: 'resolved', leadAgent, channelId }
-  return {
-    status: 'resolved',
-    leadAgent,
-    channelId,
-    leadTurn: {
-      intentId: turn.intentId,
-      agentId: leadAgent.id,
-      ...(turn.dispatchId !== undefined ? { dispatchId: turn.dispatchId } : {}),
-      ...(turn.attemptId !== undefined ? { attemptId: turn.attemptId } : {}),
-      state: turn.state as HandoffLeadTurn['state'],
-      canCancel: leadTurnCanCancel(turn.state),
-      // Execution location, never authority: mapped through so the
-      // derivation can name where the lead runs while refusing
-      // coordination without an explicit target-bound observation.
-      ...(turn.runtimeSessionId !== undefined
-        ? { executionRuntimeSessionId: turn.runtimeSessionId }
-        : {}),
-      ...(turn.observedTarget !== undefined &&
-      typeof turn.observedTarget.sessionId === 'string' &&
-      typeof turn.observedTarget.taskId === 'string'
-        ? {
-            observedTarget: {
-              sessionId: turn.observedTarget.sessionId,
-              taskId: turn.observedTarget.taskId,
-            },
-          }
-        : {}),
-      handoffTarget: {
-        runtimeSessionId: turn.handoffTarget.runtimeSessionId,
-        ...(turn.handoffTarget.taskId !== undefined ? { taskId: turn.handoffTarget.taskId } : {}),
-        observedGeneration: turn.handoffTarget.observedGeneration,
-      },
-    },
+  const dispatchId = turn.dispatchId
+  const attemptId = turn.attemptId
+  const state = turn.state
+  const executionRuntimeSessionId = turn.runtimeSessionId
+  const observed = turn.observedTarget
+  let observedTarget: { sessionId: string; taskId: string } | undefined
+  if (observed !== undefined) {
+    const sessionId = observed.sessionId
+    if (typeof sessionId === 'string') {
+      const taskId = observed.taskId
+      if (typeof taskId === 'string') observedTarget = { sessionId, taskId }
+    }
   }
+  const targetTaskId = target.taskId
+  const targetObservedGeneration = target.observedGeneration
+  const handoffTarget = {
+    runtimeSessionId: targetRuntimeSessionId,
+  } as { runtimeSessionId: string; taskId?: string; observedGeneration: number }
+  if (targetTaskId !== undefined) handoffTarget.taskId = targetTaskId
+  handoffTarget.observedGeneration = targetObservedGeneration
+  const leadTurn = {
+    intentId: turn.intentId,
+    agentId: leadId,
+  } as MutableHandoffLeadTurn
+  if (dispatchId !== undefined) leadTurn.dispatchId = dispatchId
+  if (attemptId !== undefined) leadTurn.attemptId = attemptId
+  leadTurn.state = state as HandoffLeadTurn['state']
+  leadTurn.canCancel = leadTurnCanCancel(state)
+  // Execution location, never authority: mapped through so the
+  // derivation can name where the lead runs while refusing
+  // coordination without an explicit target-bound observation.
+  if (executionRuntimeSessionId !== undefined)
+    leadTurn.executionRuntimeSessionId = executionRuntimeSessionId
+  if (observedTarget !== undefined) leadTurn.observedTarget = observedTarget
+  leadTurn.handoffTarget = handoffTarget
+  return { status: 'resolved', leadAgent, channelId, leadTurn }
 }
 
 /**
@@ -274,35 +290,36 @@ export async function requestLeadHandoff(
     expectedGeneration: number
   }>
 ): Promise<LeadHandoffRequest> {
-  const response = await port.createMessage(input.workspaceId, input.channelId, {
+  const { workspaceId, channelId, runtimeSessionId, taskId, expectedGeneration } = input
+  const response = await port.createMessage(workspaceId, channelId, {
     leadTurn: true,
-    bodyText: buildHandoffRequestBody(input.runtimeSessionId),
-    handoffTarget: {
-      runtimeSessionId: input.runtimeSessionId,
-      taskId: input.taskId,
-      expectedGeneration: input.expectedGeneration,
-    },
+    bodyText: buildHandoffRequestBody(runtimeSessionId),
+    handoffTarget: { runtimeSessionId, taskId, expectedGeneration },
     idempotencyKey: crypto.randomUUID(),
   })
   const receipt = response.leadTurn
   const messageId = response.message?.id
   const target = receipt?.handoffTarget
   if (!receipt || !messageId || !target) throw new Error('Lead admission did not return an intent')
+  const targetRuntimeSessionId = target.runtimeSessionId
+  const targetTaskId = target.taskId
+  const targetGeneration = target.observedGeneration
   if (
-    target.runtimeSessionId !== input.runtimeSessionId ||
-    (target.taskId ?? undefined) !== input.taskId ||
-    target.observedGeneration !== input.expectedGeneration
+    targetRuntimeSessionId !== runtimeSessionId ||
+    (targetTaskId ?? undefined) !== taskId ||
+    targetGeneration !== expectedGeneration
   )
     throw new Error('Lead admission returned another target')
+  const handoffTarget = {
+    runtimeSessionId: targetRuntimeSessionId,
+  } as { runtimeSessionId: string; taskId?: string; observedGeneration: number }
+  if (targetTaskId !== undefined) handoffTarget.taskId = targetTaskId
+  handoffTarget.observedGeneration = targetGeneration
   return {
     intentId: receipt.intentId,
     messageId,
-    channelId: input.channelId,
-    handoffTarget: {
-      runtimeSessionId: target.runtimeSessionId,
-      ...(target.taskId !== undefined ? { taskId: target.taskId } : {}),
-      observedGeneration: target.observedGeneration,
-    },
+    channelId,
+    handoffTarget,
   }
 }
 
@@ -332,7 +349,11 @@ export function isHandoffConflictError(error: unknown): boolean {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : 'connection lost'
+  if (error instanceof Error) {
+    const message = error.message
+    if (message) return message
+  }
+  return 'connection lost'
 }
 
 /**
