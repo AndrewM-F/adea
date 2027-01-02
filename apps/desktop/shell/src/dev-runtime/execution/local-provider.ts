@@ -122,7 +122,8 @@ export function createLocalExecutionProvider(
     const setup = setupOf(await gitButlerState())
     // The prerequisite service's answer wins for install progress and failures it ran.
     const prerequisite =
-      reported === REPORT_NOT_READ
+      // An install observed before the host probe may have finished while it was pending.
+      reported === REPORT_NOT_READ || (reported?.state === 'installing' && setup.state === 'active')
         ? await readPrerequisite(input.prerequisites, machineId, GITBUTLER_PREREQUISITE)
         : reported
     if (prerequisite?.state === 'installing') return { state: 'installing' }

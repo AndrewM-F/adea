@@ -136,6 +136,42 @@ async function codeOf(run: () => unknown): Promise<string> {
 }
 
 describe('Local provider (#327)', () => {
+  test('capability observes an install that finishes while GitButler status is pending', async () => {
+    const host = gitButlerFake({ installed: true, mode: true }).host
+    const entered = Promise.withResolvers<void>()
+    const finished = Promise.withResolvers<void>()
+    let state: MachinePrerequisite['state'] = 'installing'
+    const local = createLocalExecutionProvider({
+      scope,
+      platform: 'linux',
+      worktrees: {} as never,
+      gitButler: {
+        ...host,
+        status: async () => {
+          entered.resolve()
+          await finished.promise
+          return host.status()
+        },
+      },
+      prerequisites: {
+        read: async (machineId) => ({
+          machineId,
+          observedAt: new Date().toISOString(),
+          items: [prereq('gitbutler', state, [], ['local'])],
+        }),
+      },
+    })
+    const capability = local.capability(facts)
+    await entered.promise
+    state = 'ready'
+    finished.resolve()
+    expect(await capability).toEqual({
+      mode: 'local',
+      state: 'ready',
+      note: LOCAL_SHARED_FOLDER_NOTE,
+    })
+  })
+
   test('every Local session and pane shares the base checkout, untouched', async () => {
     const f = fixture()
     try {
