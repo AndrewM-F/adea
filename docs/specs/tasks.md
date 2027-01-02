@@ -13,7 +13,7 @@ the inline job block in a conversation and Octy's phone and web Tasks pages all 
 | Session      | One agent run on a machine. A Task may have several; a session need not belong to a Task.     |
 | Thread       | Only a message's replies (`threadRootMessageId`), or another product's own word.              |
 
-"Thread" was the first name of a Task (until v0.167). It stays where it means something else:
+"Thread" is not another word for a Task. It is used only for something else:
 message replies, GitHub and GitLab review threads, operating system threads, and what a harness calls
 its own conversation inside its adapter. The `adea:thread-title:v1` setting names Dev sessions from
 their first message, so it is about sessions, not Tasks.
@@ -56,8 +56,8 @@ a placeholder, and no machine starts it.
 
 ## Compatibility with the old name
 
-Database ids, access rules and history never changed: the rename kept the `tasks` table and its ids.
-What is left reads a value saved under the old name on one device, and writes only the new one:
+Three settings saved on a device may still have a key from when a Task was called a Thread. Each
+reader accepts the old key and writes only the new one:
 
 | Old key                       | Read by                    |
 | ----------------------------- | -------------------------- |

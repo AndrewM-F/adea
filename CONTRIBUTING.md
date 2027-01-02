@@ -5,7 +5,7 @@ GitLab is where code is reviewed, tested, and merged. The personal GitHub mirror
 issues, but pull requests are disabled. For bugs and feature requests, prefer
 [GitLab Issues](https://gitlab.com/adea-ai/ade/adea/-/work_items).
 
-Start with the [contributor handbook](https://gitlab.com/adea-ai/misc/docs/-/blob/main/src/content/docs/handbook/contributing.md)
+Start with the [contributor handbook](https://adea.dev/docs/handbook/contributing/)
 for setup and review. [AGENTS.md](https://gitlab.com/adea-ai/ade/adea/-/blob/main/AGENTS.md)
 has the Adea-specific commands and code map. Put new documentation in
 [adea-ai/misc/docs](https://gitlab.com/adea-ai/misc/docs).

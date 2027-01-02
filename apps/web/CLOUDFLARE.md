@@ -2,7 +2,9 @@
 
 `apps/web` deploys to Cloudflare Workers as a TanStack Start Worker built by
 Vite and the [`@cloudflare/vite-plugin`](https://developers.cloudflare.com/workers/vite-plugin/).
-Cloudflare Workers is the deployment target.
+Every merge to `main` deploys it to octy.ink (see
+[Worker setup and release](#worker-setup-and-release), step 2); the deploy command
+below is for a deploy by hand.
 
 ## Build and deploy commands
 
@@ -28,16 +30,15 @@ and `cf-wrangler build --mode preview`.
 
 **Keep `cf` and `wrangler` in step.** `cf-wrangler` ships inside `wrangler`,
 and `cf deploy --prebuilt` reads only the Build Output version its own release
-understands. Both are pinned exactly in `apps/web/package.json` (`cf` 1.1.0,
-`wrangler` 4.174.0), with `miniflare` 5.20261210.0. Bump them together, and
-check the pair with `cf-wrangler build && cf deploy --prebuilt --dry-run`,
-which runs the checks without uploading.
+understands. Both are pinned exactly in `apps/web/package.json`, with
+`miniflare`. Bump them together, and check the pair with
+`cf-wrangler build && cf deploy --prebuilt --dry-run`, which runs the checks without uploading.
 
 **Preview isolation.** `cf-wrangler build --mode preview` does not swap
 bindings: whatever `cloudflare.config.ts` returns is what the Preview Worker is
 uploaded with. The config therefore branches on the build context
 (`isPreview`, or `--mode preview`). A Preview Worker runs unreviewed
-pull-request code, so it never gets the production Hyperdrive, the production
+merge request code, so it never gets the production Hyperdrive, the production
 database, the auth secrets, or the Control Plane signer. It needs dedicated
 preview resources, selected explicitly, all or none, through build variables:
 `ADEA_PREVIEW_HYPERDRIVE_ID`, `ADEA_PREVIEW_AUTH_HYPERDRIVE_ID`, `ADEA_PREVIEW_SECRETS_STORE_ID`,
@@ -83,20 +84,18 @@ The production `wrangler.jsonc` keeps `main` pointed at the source entry
 to exist while bundling. The plugin then writes the deploy-time manifest to
 `dist/server/wrangler.json`. It carries the same Worker name, account, bindings,
 and asset settings, with `main` rewritten to the built `index.js`. The plugin
-also writes a `.wrangler/deploy/config.json` redirect. The legacy
-`wrangler deploy` and `wrangler versions upload` commands (run from
-`apps/web`) still use the built output automatically, and no step rewrites
-`wrangler.jsonc`.
+also writes a `.wrangler/deploy/config.json` redirect, so `wrangler deploy` and
+`wrangler versions upload` (run from `apps/web`) use the built output too. No
+step rewrites `wrangler.jsonc`.
 
-## One-time setup (Worker + release tooling)
+## Worker setup and release
 
-1. **Worker name.** `cloudflare.config.ts` sets `octy-web` (renamed from
-   `adea-web`, which was renamed from `agent-hq-web`); `wrangler.jsonc` carries
-   the same name for the legacy wrangler path. `cf deploy --prebuilt` takes its
-   name and bindings from `cloudflare.config.ts`, not from `wrangler.jsonc`.
-   Keep dashboard and config in agreement, otherwise CLI deploys miss the
-   Worker. The name
-   `adea-web` now belongs to the static company site in `adea-ai/site`.
+1. **Worker name.** `cloudflare.config.ts` sets `octy-web`, and `wrangler.jsonc`
+   carries the same name for the plain `wrangler` commands. `cf deploy --prebuilt`
+   takes its name and bindings from `cloudflare.config.ts`, not from
+   `wrangler.jsonc`. Keep dashboard and config in agreement, otherwise CLI deploys
+   miss the Worker. `adea-web` is another Worker: the static company site in
+   `adea-ai/misc/site`.
 2. **Deployment from main.** Every merge to `main` starts `octy-web-release`,
    which asks `adea-ai/factory/test-suite` to make octy.ink match the newest
    commit: pending migrations first (rehearsed, backed up, applied), then the
@@ -121,8 +120,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    The app reads the binding captured by the Worker entry at runtime
    (`src/server/worker-bindings.ts`, resolved in
    `src/server/database-connection.ts`) and falls back to `DATABASE_URL`
-   anywhere it is absent (local dev, tests). The existing `postgres.js` driver
-   and all Drizzle transactions work unchanged.
+   anywhere it is absent (local dev, tests).
 4. **Hosted values** (never committed):
    `cloudflare.config.ts` declares every binding because `cf deploy --prebuilt`
    replaces the binding set. Production uses six script-scoped secrets:
@@ -138,8 +136,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    `.railway.internal` host and port), and `CONTROL_PLANE_ORIGIN` names that host
    over plain HTTP. It needs control-api listening on IPv6 (`::`). It is not
    `remote`, so local sessions and CI builds never reach it and fail closed.
-   Follow the production rotation checklist
-   and [signer runbook](../../docs/control-plane-credentials.md).
+   Rotate the signer as the [signer runbook](../../docs/control-plane-credentials.md) describes.
    `ADEA_ALLOWED_EMAILS`, when configured, restricts sign-in/workspace access and
    disables guest sessions. Unset or empty retains the default behavior.
 5. **Local preview.** Copy `.dev.vars.example` to `.dev.vars` (gitignored),
@@ -217,43 +214,42 @@ subscribes to the router history in `src/start/router.tsx`.
 
 ## Database migrations
 
-- **Cloudflare:** run the protected Local Release `web-db adea` step for
-  reviewed migrations. It calls `bun run db:verify` with the existing
-  migration role and requires successful integration evidence before applying
-  changes. The old GitHub Actions migration workflow is not executable.
-- Keep migrations backward-compatible, and confirm a required migration has
-  completed before deploying code that depends on it.
-- Migrations run ONLY as the migration role (owner first-runs poison object
-  ownership and break later migrator runs on `ALTER`). New branches need
-  `GRANT CREATE ON DATABASE` for their migration role.
+- Production migrations run by themselves after a merge to `main`, before the
+  Worker deploys: the release rehearses them on a disposable database, backs up
+  production, applies them and checks the ledger.
+- The fallback by hand is the protected Local Release `web-db adea` step. It
+  calls `bun run db:verify` with the existing migration role and requires
+  successful integration evidence before applying changes. No GitHub Actions
+  workflow runs migrations.
+- Keep migrations backward-compatible: the running version serves until the new
+  one is live. See [database operations](../../docs/database-operations.md).
+- Migrations run only as the migration role. A first run as the database owner
+  leaves the objects owned by it, and later migrator runs then fail on `ALTER`. A
+  new database needs `GRANT CREATE ON DATABASE` for its migration role.
 
 ## Product origin and access
 
 `octy-web` serves the product at `https://octy.ink`; the separate static
 `adea-web` Worker serves the company site at `https://adea.dev`.
 `AUTH_BASE_URL=https://octy.ink` controls product cookies and auth-mail links.
-The owner-approved browser trust list remains
-`AUTH_TRUSTED_ORIGINS=https://octy.ink,https://adea.dev`; this cutover does not
-change that trust surface. Desktop auth uses its separate loopback-origin policy.
+The owner-approved browser trust list is
+`AUTH_TRUSTED_ORIGINS=https://octy.ink,https://adea.dev`. Desktop auth uses its
+separate loopback-origin policy.
 
 Both deploy configurations declare the `octy.ink` and `guest.octy.ink` custom
 domains, `workers_dev: false` / `workersDev: false`, and preview URLs enabled
 behind account Access. `guest.octy.ink` is the cookieless origin for guest
 conversation links. Access does not cover the product domains: an anonymous
 request to `octy.ink` reaches the Worker, which redirects it to `/auth/sign-in`.
-The pinned cf CLI normalizes live domain/send-email metadata for strict deploy
-comparison. Strict comparison remains enabled; inspect and authorize actual
-configuration changes rather than suppressing its warnings.
+`cf deploy` compares the live configuration strictly. Inspect and authorize a
+real configuration change rather than suppressing its warning.
 
-The account Secrets Store is shared with R2, vault and Turnstile records.
-Moving this Worker's bindings does not authorize deleting the entire store.
-The rotation checklist defines the
-required inventory, tests and credential retirement evidence.
+The account Secrets Store also holds R2, vault and Turnstile records, so never
+delete it as part of a credential rotation. The
+[signer runbook](../../docs/control-plane-credentials.md) has the rotation steps.
 
-## Deliberate gaps / follow-ups
+### Desktop origins and database proof
 
-- `AUTH_TRUSTED_ORIGINS` lists the browser-auth origins the
-  product accepts: `octy.ink`, plus `adea.dev` (retained by the owner).
 - The desktop workspace boundary trusts `http://127.0.0.1:4789` (the
   Electrobun shell's page origin) plus the fixed development origins
   `http://127.0.0.1:1420` and `http://127.0.0.1:4799`
@@ -264,34 +260,31 @@ required inventory, tests and credential retirement evidence.
   service with TLS on the loopback interface. They run in qualification,
   scheduled and manual pipelines, not in merge request pipelines.
 
-## Request work and local efficiency qualification
+## Request work
 
-Preview Workers hydrate their isolated lazy Secrets Store bindings before request handlers. Each
-isolate caches only resolved strings, by binding object, for 30 seconds. An
-expired entry is refreshed before use; refresh failures remove the old process
-environment value and are retried on the next request. A replacement binding
-object has no cached value. For overlapping reads, the latest-started read owns that binding's cache and the
-latest-started hydration owns its environment name. Late success/failure cannot
-overwrite/delete a newer publication, including replacement binding objects.
-Concurrent cold requests may each read the store;
-request-owned I/O promises are never shared between Worker invocations. Secret
-rotation can therefore take up to 30 seconds to reach a warm isolate. This cache
-does not cache authentication or authorization decisions.
+A Preview Worker reads its Secrets Store bindings before its request handlers run.
+Each isolate caches the resolved strings, by binding object, for 30 seconds, so a
+rotated secret can take that long to reach a warm isolate. An expired entry is
+refreshed before use. A failed refresh removes the old value from the process
+environment and is tried again on the next request. When reads overlap, the one
+that started last wins; a late answer never overwrites or deletes a newer value.
+Concurrent cold requests may each read the store, because request-owned I/O
+promises are never shared between Worker invocations. Authentication and
+authorization decisions are not cached.
 
-Browser workspace event subscriptions cancel the live stream and retry timer
-while hidden, then resume once from their signed cursor when visible. A pending
-retry deadline survives hiding; visibility/manual resume waits its remainder. Server
-replay, authorization and resync remain authoritative. Desktop summary reads use
-a 60-second visible-window interval and retain their immediate visibility
-refresh. These changes reduce client/store work in local fixtures; production
-CPU, subrequests and Hyperdrive changes require post-rollout observations. The
-`exceededResources` status alone does not identify a CPU-only failure.
+A browser's workspace event subscription closes its live stream and retry timer
+while the page is hidden, and resumes once from its signed cursor when the page is
+visible again. A pending retry deadline survives hiding, and a resume waits out its
+remainder. The server still decides replay, authorization and resync. Desktop
+summary reads run every 60 seconds while the window is visible, and at once when it
+becomes visible. The `exceededResources` status alone does not identify a CPU-only
+failure.
 
 ### Requests run in a Durable Object
 
 Workers Free allows a Worker invocation 10 ms of CPU. An authenticated request needs about that much
-for the database driver alone, so sustained use was refused with empty 503s (`exceededResources`).
-The Worker therefore hands each request to a `RequestRunner` Durable Object
+for the database driver alone, and Cloudflare refuses sustained use past the limit with empty 503s
+(`exceededResources`). The Worker therefore hands each request to a `RequestRunner` Durable Object
 (`src/server/request-runner.ts`), whose invocations have their own 30 s budget, and which runs the
 same handler with the same authentication. The Worker serves these itself: preflights, WebSocket
 upgrades, the workspace event stream, the simulator's routes and every guest link path, however its
@@ -307,14 +300,13 @@ letters are encoded.
   version) and the body was at most 64 KiB with a declared length, because handing a request over
   uses up its body and the Worker keeps a copy of small ones only. Any other write answers 503 and is
   never run twice.
-- **Object requests.** The account's free allowance is 100,000 a day, shared with `PiDeviceRelay` and
-  `PasswordHasher`. The runners stop at 60,000 together (UTC day) and the Worker takes over until the
-  next day. Each stores its count within 5 s of a request, before it can go idle; a reset loses those
+- **Object requests.** The account's free allowance is 100,000 a day, shared with `PiDeviceRelay`,
+  `ExternalAgentRelay` and `PasswordHasher`. The runners stop at 60,000 together (UTC day) and the
+  Worker takes over until the next day. Each stores its count within 5 s of a request, before it can go idle; a reset loses those
   seconds at most. A registry object lists the day's versions so that their counts add up.
 - **Object duration.** The free allowance is 13,000 GB-s a day for the whole account, not for each
-  object. A runner that is awake all day uses 11,059 of it, which leaves 1,941 for `PiDeviceRelay`,
-  `PasswordHasher` and the overlap of two versions after a deploy. The whole account used 16 to 36 a
-  day on Dec 20 and 21, before the runner. If the allowance is spent, every object call fails until
+  object. A runner that is awake all day uses 11,059 of it, which leaves 1,941 for the other
+  objects and the overlap of two versions after a deploy. If the allowance is spent, every object call fails until
   00:00 UTC, the relay's included, so watch it after each change that adds object time.
 
 Unlike a Worker invocation, an object does not close sockets when a request ends, so the request

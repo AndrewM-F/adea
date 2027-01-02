@@ -5,13 +5,13 @@ contract to read before touching
 `apps/desktop/shell/src/commands.ts`; the decision behind it is
 [ADR 0003](https://adea.dev/docs/decisions/adea/adr-035-local-private-content-authority/).
 
-> **Implementation note (2026-09-12):** the desktop shell is now Electrobun
-> (Bun; the system webview on macOS, CEF on Windows and Linux); see [ADR 0006](https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/).
-> Rust module paths under Health and Pinned by refer to the previous shell. The shell implements the
-> `local_content_*` commands in `apps/desktop/shell/src/commands.ts` over a
-> file-backed AES-GCM store; the client reaches them through
-> `apps/web/src/lib/desktop-bridge.ts` (module
-> `apps/web/src/lib/desktop-local-content.ts`).
+The shell implements the `local_content_*` commands in
+`apps/desktop/shell/src/commands.ts` over a file-backed AES-GCM store. The client
+reaches them through `apps/web/src/lib/desktop-bridge.ts` (module
+`apps/web/src/lib/desktop-local-content.ts`).
+
+Some sections below describe a target that is not built: an SQLite store with master
+keys in the operating-system credential store. Each says so in its first line.
 
 ## Current implementation and target limits
 
@@ -71,7 +71,7 @@ same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
 The Dev Runtime attachment provider is a separate scope/session/generation-bound
 local authority, described in [Dev Runtime attachments](./dev-runtime.md#local-chat-attachments-1392).
-It does not extend the transitional `local_content_*` lookup API or reuse its
+It does not extend the `local_content_*` lookup API or reuse its
 content-ID authorization gaps. It reads the existing owner-only device key,
 derives a scope-specific key, and seals display metadata and bounded UTF-8 bytes
 under authenticated associated data in an owner-only SQLite database below
@@ -84,7 +84,7 @@ This adds neither OS-keyring storage nor a cloud attachment service.
 
 ## What is stored
 
-This section describes the target contract, subject to the current limits above.
+Target, not built. [The current implementation](#current-implementation-and-target-limits) differs.
 
 `local-content.sqlite3` in the app data directory, opened with WAL and foreign
 keys. Three tables:
@@ -104,7 +104,7 @@ canonical UUIDs, never row IDs or paths.
 
 ## Encryption
 
-This section describes the target contract, subject to the current limits above.
+Target, not built. [The current implementation](#current-implementation-and-target-limits) differs.
 
 Each record is encrypted independently with AES-256-GCM under a random 256-bit
 master key. The 96-bit nonce is per write and never reused. Authenticated
@@ -118,7 +118,7 @@ key is an explicit unavailable state, never a fabricated plaintext.
 
 ## Key rotation
 
-This section describes the target contract, subject to the current limits above.
+Target, not built. [The current implementation](#current-implementation-and-target-limits) differs.
 
 Rotation is resumable and bounded to 500 records per batch. A durable row records
 the old and new versions; each batch commits ciphertext and progress atomically;
@@ -162,8 +162,8 @@ explicit promotion that changes only `status` and `revision` (`pending` to
 provenance, another workspace, a stale revision or an already-handled entry
 refuses with a stable store code (`memory_invalid_input`, `memory_not_found`,
 `memory_stale_revision`, `memory_invalid_state`) and leaves the entry exactly
-as it was. Nothing else in the device — a profile/persona change, a connection
-binding or the injection switch — rewrites an entry or changes which
+as it was. Nothing else in the device (a profile/persona change, a connection
+binding or the injection switch) rewrites an entry or changes which
 workspace's launch receives it.
 
 **Origin.** `origin` says who created the entry and is derived by the shell
@@ -233,10 +233,10 @@ refused with `memory_unavailable`.
 and are stored `pending` with source `agent`; pending entries are never
 injected. A rejected proposal is deleted, not tombstoned.
 
-**Errors.** Refusals carry only a stable code — `memory_invalid_input`,
+**Errors.** Refusals carry only a stable code (`memory_invalid_input`,
 `memory_not_found`, `memory_stale_revision`, `memory_limit_exceeded`,
 `memory_invalid_state`, `memory_workspace_unauthorized`, or
-`memory_unavailable` for any filesystem or cryptographic failure — and never
+`memory_unavailable` for any filesystem or cryptographic failure) and never
 entry text, paths or key detail.
 
 **Not yet shipped.** Memory entries are `local_only` in this implementation:
@@ -443,19 +443,16 @@ implemented and need their own reviewed design.
 
 The cloud holds `ContentRef` metadata only: identity, digest, policies and
 bounded revision metadata, never a body. The local store remains the plaintext
-authority and keeps its master key private. There is no cloud replica store:
-the legacy `content_replicas` table and its route were removed unused (#1868),
-so publishing `adea_e2ee_sync` revisions to the cloud needs a new,
-separately reviewed contract. Local-only content continues to report an
+authority and keeps its master key private. There is no cloud replica store, so
+publishing `adea_e2ee_sync` revisions to the cloud needs a new, separately
+reviewed contract. Local-only content continues to report an
 explicit unavailable state when its authority is offline.
 
-The synchronized policy was spelled `agent_hq_e2ee_sync` before the product
-became Adea. Migration 0080 renamed the Postgres enum label in place, and every
-reader still accepts the old spelling (`normalizeContentSynchronizationPolicy`
-in `@adea-ai/types`): the content-ref API maps it on input, and the desktop's
-`local-content/index.json` maps it on read. Portable export documents
-(versions 1 and 2) keep the old spelling as their wire value so older readers
-accept new exports; the importer maps it back.
+Every reader of the synchronization policy accepts `agent_hq_e2ee_sync`, the older
+spelling of `adea_e2ee_sync` (`normalizeContentSynchronizationPolicy` in
+`@adea-ai/types`): the content-ref API maps it on input, and the desktop maps it when it
+reads `local-content/index.json`. Portable export documents (versions 1 and 2) write the
+older spelling so that older readers accept new exports; the importer maps it back.
 
 ## Guest links of one conversation (adea#409)
 
@@ -544,12 +541,12 @@ guest links off for their workspace alone (below).
 
 ## Who may call it
 
-This section describes the target contract, subject to the current limits above.
+Two independent checks, both required. The first is built. The second is a target: today a
+command only has to match the shell's current workspace scope, as described in
+[the current implementation](#current-implementation-and-target-limits).
 
-Two independent checks, both required:
-
-1. **Trusted window**: the call must come from the app's own window. In the
-   Electrobun shell this is the M10 channel gate
+1. **Trusted window**: the call must come from the app's own window. This is the
+   signed shell channel
    (`apps/desktop/shell/src/dev-runtime/channel/`): the window authenticates
    with a single-use launch bootstrap at `dev.runtime.handshake.v1` and signs
    every request, so loopback presence, a rebinding host, or a cross-origin
@@ -567,34 +564,23 @@ an id into a filename validates it against the minted id shapes (128-bit hex
 or canonical UUID) first, so a hostile `contentId` is rejected instead of
 resolving outside the content directory.
 
-Inputs are bounded: 2 MiB of plaintext per record, UUID validation everywhere,
+Target bounds: 2 MiB of plaintext per record, UUID validation everywhere,
 parameterized SQL, and bounded search results. Returned errors are generic and
 carry no plaintext, key material, or cryptographic detail.
 
 ## Health
 
-This section describes the target contract, subject to the current limits above.
-
-`LocalContentState::store_health()` is the single answer to "is the store
-usable": an open repository whose key is readable. The `local_content_health`
-command reports it for an authorized workspace, and the capability snapshot
-reports the same flag as the `localContent` capability, so the two views cannot
-disagree.
+Target, not built. The store is usable only when its repository is open and its key is
+readable. `local_content_health` and the capability snapshot should report that one answer,
+so the two views cannot disagree. Today the command always answers `{ ok: true }`.
 
 ## Pinned by
 
-The Rust tests below describe historical evidence for the target contract.
-Current shell channel and command-boundary tests cover their stated boundaries;
-they do not establish the missing SQLite, workspace, health, or rotation behavior.
+These tests cover the boundaries they name. None of them proves the target SQLite store,
+workspace membership check, health answer or key rotation.
 
-- `local_content.rs` unit tests: ciphertext-at-rest with cross-workspace and
-  AAD substitution attempts, workspace scoping, search bounds and no plaintext
-  index, idempotent create, revision-checked update and tombstone, resumable
-  rotation with key retirement, error messages that do not echo plaintext.
-- `window_trust.rs` unit tests: packaged, lookalike, and navigated origins.
-  (The Electrobun lane's equivalent lives in
-  `apps/desktop/tests/shell-channel.test.ts`: origin/rebinding refusals,
-  bootstrap single use, and content-id traversal rejection.)
+- `apps/desktop/tests/shell-channel.test.ts`: origin and rebinding refusals, bootstrap
+  single use, and content-id traversal rejection.
 - `scripts/checks/desktop-ipc-boundary.test.ts`: the `local_content_*` and `memory_*`
   command surface, its grant, and the client's calls.
 - `apps/desktop/tests/workspace-memory-store.test.ts`: encrypted round trip,
@@ -888,10 +874,10 @@ Any person connects their own Bot the same way:
 
 The connector offers these tools:
 
-- `reply` — answer the message. Arguments: `claim`, `text`, `reply_id`, and optionally `attachments` (https links with `url`, `name`, `mimeType`), plus `sequence` (or `part`), `of` and `sequence_id` when one answer is several messages.
-- `post` — post without a claim. Arguments: `role` (`assistant` or `user`), `text`, `message_id`, and the same optional `attachments` and sequence fields. Use it when the claim was refused or expired, and pass `sequence_id` so parts of one posted answer stay together.
-- `status` — show a short working line. Argument: `text` (1 to 160 characters). It clears on the next reply or post, or after 2 minutes.
-- `receipts` — read delivery receipts. Argument: `ids`, up to 50 `reply_id` or `message_id` values. Each is `waiting`, `delivered` or `unknown`. ADEA does not report whether the person has read the message.
+- `reply`: answer the message. Arguments: `claim`, `text`, `reply_id`, and optionally `attachments` (https links with `url`, `name`, `mimeType`), plus `sequence` (or `part`), `of` and `sequence_id` when one answer is several messages.
+- `post`: post without a claim. Arguments: `role` (`assistant` or `user`), `text`, `message_id`, and the same optional `attachments` and sequence fields. Use it when the claim was refused or expired, and pass `sequence_id` so parts of one posted answer stay together.
+- `status`: show a short working line. Argument: `text` (1 to 160 characters). It clears on the next reply or post, or after 2 minutes.
+- `receipts`: read delivery receipts. Argument: `ids`, up to 50 `reply_id` or `message_id` values. Each is `waiting`, `delivered` or `unknown`. ADEA does not report whether the person has read the message.
 
 A message from ADEA may include optional `attachments` (`name`, `mimeType`, `sizeBytes`, and sometimes `url`). The Grok Bot setup routine forwards every attachment exactly as given to the main conversation, along with `howToReply`. The main conversation downloads each `url` right away because the links expire after 15 minutes. Attachments without a `url` remain name/type only.
 

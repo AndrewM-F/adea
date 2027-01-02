@@ -5,7 +5,7 @@ host surface styles. Reusable controls come from the published
 `@adea-ai/ui` package. Import its component subpaths directly; do not add another
 local primitive or a forwarding barrel here. Scene branding and Three.js runtime
 behavior stay in their owning packages. The Solid stack is recorded in
-[decision 0007](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/).
+[ADR-039](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/).
 
 The root lint configuration (`[lint]` in `bunfig.toml`) also enforces the published consumer rules for
 inline CSS and icon actions. Use shared `ActionButton` with a nonblank tooltip
@@ -62,7 +62,7 @@ including nested hosts such as `apps/desktop/shell/src`,
 and that each configured root still exists and contains eligible source. A new
 CSS-bearing package therefore fails closed until its source root is reviewed.
 
-The rule is a gate with a burn-down, not a rewrite:
+The list of exceptions can only shrink:
 
 - Files in `BASELINE` may carry an exact number of literals, each entry with a
   reason. Adding a literal fails the build, and so does removing one without
@@ -74,9 +74,8 @@ The rule is a gate with a burn-down, not a rewrite:
   properties. CSS-wide/semantic keywords, quoted strings, URLs, comments, and
   TS/TSX class-name strings are not treated as palette values.
 
-Why it is worth a gate: with it, restyling is a token swap and dark mode is a
-second set of declarations. Without it, every hardcoded value is a small rewrite
-that nobody schedules.
+With the rule, restyling is a token swap and dark mode is a second set of declarations.
+Without it, every hardcoded value has to be rewritten by hand.
 
 The built-in palettes are the complete published `@adea-ai/themes` catalogue,
 carried by the exact `@adea-ai/ui` version pinned in this package's manifest and
@@ -88,7 +87,8 @@ policy.
 A scanner regression rejects palette literals in consumer properties and
 direct overrides of shared color roles.
 
-Adea runs the published ThemeProvider (ADR 0014) through the host seams that
+Adea runs the published ThemeProvider
+([ADR-047](https://adea.dev/docs/decisions/adea/adr-047-shared-theme-provider/)) through the host seams that
 `@adea-ai/app-framework` ships: `appearance-preferences` (the stored V2
 document, its keys and legacy migration, and the boot script rendered from the
 same schema), `custom-theme-library` (imported themes and their own recovery
@@ -101,13 +101,13 @@ reads the shared context (`useOptionalTheme` from
 `accentRolesFor`. The pre-paint script resolves the saved theme attribute
 without embedding palette data. Native surface capability and reduced
 transparency are provider options. Unknown or removed catalogue IDs resolve to
-the default of the same appearance and the original stored record is preserved.
+the default of the same appearance, and the stored record is kept as it was.
 
 The account menu comes from the framework (`@adea-ai/app-framework/app-utilities`). Scene settings and movement controls belong to the Agent Sim engine, which depends on the published UI rather than this package. The app keeps only the `data-agent-hq-on-screen-controls` hook that positions those controls. Don't add an account drawer, scene settings or generic controls here.
 
 The appearance adapter opts into published `@adea-ai/ui/fonts.css` so every offered non-System family has a self-hosted face. System remains the default for UI, content, and code; browser evidence must show it downloads no font assets and that selecting a bundled family loads that actual face. The host does not copy font files or declarations.
 
-The application loads `@adea-ai/ui/appearance-font-settings.css` after shared
+The application loads `@adea-ai/ui/appearance-font-settings.css` after the shared
 `theme.css` to project the UI, Content, and Code typography roles before first
-paint. This opt-in role stylesheet is separate from optional `fonts.css` font
-faces, so generic shared component consumers keep their existing CSS cost.
+paint. It is separate from the optional `fonts.css` font faces, so
+a consumer that needs neither loads neither.

@@ -5,8 +5,8 @@ workspace switching, and the wiring between the shared runtime and the packages.
 
 ## Running it
 
-From the repository root, `portless` serves it at `https://adea.localhost`. Without
-`portless`, run `PORT=3004 bun run dev`.
+From the repository root, `bun run dev` serves it at `http://localhost:3000`; set `PORT` for
+another port. With Portless installed, `portless` serves it at `https://adea.localhost` instead.
 
 Development keeps Vite's strict filesystem boundary. The only outside paths it allows are
 the four font directories of the published UI package, so linked package installs work

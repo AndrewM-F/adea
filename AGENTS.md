@@ -152,11 +152,12 @@ editing are already answered there.
 
 For installed-app profile work, also read [the native isolation spec](docs/specs/installed-app-native-isolation.md), which defines the SDK evidence limits and native qualification gates.
 
-For any Dev Runtime row, also read ADR 0009, the exact
-`docs/specs/dev-runtime-operations.json`, the donor audit, the exact
-`docs/research/dev-view-source-manifest.json`, the implementation guide, and the
-M12 plan before editing; the manifest is the checkout/source/test handoff, not
-optional background.
+Before editing anything in the Dev Runtime row, also read
+[ADR-041](https://adea.dev/docs/decisions/adea/adr-041-dev-view/),
+`docs/specs/dev-runtime-operations.json`, the
+[donor audit](docs/research/dev-view-donor-audit.md) and
+`docs/research/dev-view-source-manifest.json`. The manifest is the checkout, source
+and test handoff, not optional background.
 
 A change to the behaviour a spec describes lands **in the same commit** as the
 update to that page. `scripts/checks/check-docs.ts` (run by
@@ -296,7 +297,7 @@ user-visible change" box instead.
 
 ## Tests
 
-Adea's tests live in [adea-ai/misc/test-suite](https://gitlab.com/adea-ai/misc/test-suite), and this
+Adea's tests live in [adea-ai/factory/test-suite](https://gitlab.com/adea-ai/factory/test-suite), and this
 repository's merge request pipelines run one of its suites: `unit-coverage`, the coverage run
 (`bun run test:coverage`) with the per-file limits in `bunfig.toml`. The nightly test-suite run runs
 them all.

@@ -9,22 +9,18 @@ the workspace events route, or `packages/data/src/events.ts`.
 **Changelog discipline:** a change to the behaviour described here lands in the
 same commit as the update to this page (see `../../CONTRIBUTING.md`).
 
-**Projects, not rooms:** [ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/)
-renamed the cloud room entity to projects in one migration (`0030`). The
-`project` family (`project.created`, `project.updated`, `project.archived`,
-`project.reordered`, `project.restored`, `project.deleted`) replaced `room.*`,
-`task.room_changed` became `task.project_changed`, and `agent.room_assigned`
-became `agent.project_assigned`. Explicit project-state promotion appends
-`project.restored`; it emits `channel.restored` only for channels archived by
-the project cascade (`archive_source = 'project_cascade'`), never for channels
-archived individually (aggregate `channel`, payload `actorUserId`, `channelId`,
-`projectId`; ids only, like `channel.archived`). The `room` aggregate type
-survives in the database enum only so historical rows stay readable; no
-current contract emits it, and a client that replays an old `room.*` event
-treats it as an unknown family and refreshes the workspace.
+**Projects.** The project family is `project.created`, `project.updated`, `project.archived`,
+`project.reordered`, `project.restored` and `project.deleted`; a task or agent that moves
+appends `task.project_changed` or `agent.project_assigned`
+([ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/)).
+Explicit project-state promotion appends `project.restored`. It emits `channel.restored` only
+for channels archived by the project cascade (`archive_source = 'project_cascade'`), never for
+channels archived individually (aggregate `channel`, payload `actorUserId`, `channelId`,
+`projectId`; ids only, like `channel.archived`). The database enum keeps a `room` aggregate
+type so that old rows stay readable. No current contract emits it, and a client that replays
+a `room.*` event treats it as an unknown family and refreshes the workspace.
 
-**Sharing:** ADR 0012 (workspace memory, connections and sharing) made delivery
-per principal. A `members` project, its agents, channels, messages, tasks and their artifacts are visible
+**Sharing.** Delivery is per principal (ADR 0012, workspace memory, connections and sharing). A `members` project, its agents, channels, messages, tasks and their artifacts are visible
 only to its project members plus workspace owners and admins, so the stream classifies every event
 for its subscriber before framing it ([per-principal filtering](#per-principal-filtering)). New
 types: `project.visibility_changed`, `project.members_changed` (aggregate `project`, payload
@@ -38,7 +34,7 @@ types: `project.visibility_changed`, `project.members_changed` (aggregate `proje
 `workspace_events` is append-only product state. Clients synchronize from it and
 recall it after a disconnect; no transport is a source of truth, and no client
 state is authoritative. Channel/Message rows plus ContentRef
-state remain the canonical conversation history — the event log says _what
+state remain the canonical conversation history; the event log says _what
 changed_, never the body of a conversation.
 
 **Per-workspace sequence.** Every event carries `workspace_sequence`, allocated
@@ -66,8 +62,8 @@ transactions; none of them insert into the log directly.
 
 `WORKSPACE_EVENT_CONTRACTS` registers every durable type with its payload schema
 version, aggregate type, and the payload key holding the aggregate id. An
-unregistered type is refused, which is how transient presentation signals —
-`message.delta`, typing indicators, cursors, camera and animation frames — stay
+unregistered type is refused, which is how transient presentation signals
+(`message.delta`, typing indicators, cursors, camera and animation frames) stay
 out of durable history, and why conversation correctness never depends on
 replaying a token stream.
 
@@ -152,7 +148,7 @@ execution's configuration or current compatibility.
   (`session-revoked`) ends delivery within that window instead of at the next
   reconnect. The ending frame names which authorization changed. Denials answer
   identically for unknown and unauthorized workspaces. Both the first check and
-  the recheck use `workspace.events.read` — the catalog permission for this
+  the recheck use `workspace.events.read`, the catalog permission for this
   surface, held by every role that can read the workspace.
 - **Cursor v1** is opaque, versioned, HMAC-signed, workspace-bound, and expires.
   The key is derived from the deployment's auth cookie secret with a
@@ -166,7 +162,7 @@ execution's configuration or current compatibility.
   a later head. Without a usable secret the frame is omitted. A cursor inside the retained window replays every missed event
   in sequence order before live delivery. A cursor outside the window, expired,
   foreign, or ahead of the head produces `resync_required` with its reason and a
-  fresh cursor — never a silent gap.
+  fresh cursor, never a silent gap.
 - **Retention.** `pruneWorkspaceEventsBefore` drops a workspace's oldest events
   in bounded batches and cascades to their publication records. Nothing schedules
   it yet: the retained window is an operator decision (how far back a client may
@@ -210,13 +206,13 @@ execution's configuration or current compatibility.
 
 The log stays one shared, ordered history per workspace; filtering happens at delivery.
 `classifyWorkspaceEventsForUser` (`packages/db/src/event-visibility.ts`) takes each page the
-stream is about to send — replay and live alike — and the subscriber's **current** project and channel access,
+stream is about to send (replay and live alike) and the subscriber's **current** project and channel access,
 and gives every event one of four outcomes:
 
 - **deliver**: sent as logged. `project.reordered` is narrowed to the project ids the subscriber can
   see.
 - **redacted**: the event changes what the subscriber can see but concerns a project hidden from
-  them — `project.visibility_changed`, `project.members_changed`, `task.project_changed`, and agent
+  them: `project.visibility_changed`, `project.members_changed`, `task.project_changed`, and agent
   events naming a hidden project. The frame keeps the type, so the client refreshes, but drops the
   payload, aggregate id, actor and correlation id.
 - **audience_changed**: a version-2 `channel.updated` records a change from workspace visibility
@@ -319,7 +315,7 @@ The stream's guarantees are checkable against a running host without special
 tooling:
 
 - **Replay and cursors**: bootstrap a guest, open the stream, create a Project, then
-  reconnect with the cursor printed in the earlier frame's `id:` — only events
+  reconnect with the cursor printed in the earlier frame's `id:`; only events
   after it are replayed.
 - **Recovery**: present a cursor from another workspace, a tampered one, or one
   from before the retained window; each answers `resync_required` with its
@@ -452,14 +448,14 @@ desktop sessions share one path, and the cursor travels explicitly.
   stream from the retained signed cursor, so an always-open but unattended window
   holds no stream polling the hosted database. Pausing changes no authorization or replay decision. A stale cursor
   still receives the server's ordinary resync response.
-- One subscription is mounted in the workspace navigation shell — above view
-  switching — only while the workspace is hosted. Device-local Home has no
+- One subscription is mounted in the workspace navigation shell, above view
+  switching, only while the workspace is hosted. Device-local Home has no
   hosted event log: it opens no cloud event request, reads no cloud credential
   for this subscription, and schedules no reconnect. Switching to a local scope
   stops the previous hosted subscription; returning to a hosted scope starts one.
   Browser and hosted desktop workspaces retain the same authenticated stream.
 - The hosted subscription stays above view
-  switching — so conventional, spatial, and dev surfaces read the same query
+  switching, so conventional, spatial, and dev surfaces read the same query
   state without reconnecting on each surface change, and transient UI
   coordination stays in the Solid workspace store (`solid-js/store`; decision
   [0007](https://adea.dev/docs/decisions/adea/adr-039-solid-tanstack-start/)).

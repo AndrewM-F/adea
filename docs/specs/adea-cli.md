@@ -4,7 +4,7 @@ Adea Server is the `adea` command: the headless install of Adea, beside Adea Des
 runs Adea on a machine without a desktop session: a server, a VM, a cloud dev
 box or a spare Mac. It runs that machine's agents headless and pairs the machine with
 the person's Adea account. Web and mobile then drive it as remote controls through the end-to-end
-encrypted relay, exactly as they drive a desktop machine. Tracking issue: #1721 (M27).
+encrypted relay, exactly as they drive a desktop machine.
 
 Read this page before touching `apps/desktop/shell/src/cli/**`, the return-link panel in
 `apps/web/src/components/desktop-auth-complete.tsx`, or the CLI's packaging.

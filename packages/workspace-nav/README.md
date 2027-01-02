@@ -1,7 +1,7 @@
 # @adea-ai/workspace-nav
 
 The shared Workspace › Project › Leaf sidebar of
-[ADR 0011](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/). Both
+[ADR-043](https://adea.dev/docs/decisions/adea/adr-043-unified-workspace-projects/). Both
 `@adea-ai/dev-view` and `@adea-ai/workspace-ui` consume it, so it depends only
 on `@adea-ai/ui`, `@adea-ai/app-ui`, `@adea-ai/types`, `solid-js`,
 `@solidjs/web` and `@lucide/solid`.
@@ -20,8 +20,8 @@ The package has no root entry point; import from these subpaths:
   bar's Workspace › Project › Leaf path as data, with each earlier crumb's
   default-leaf target (absent when it would reopen what is shown).
   `@adea-ai/workspace-ui/workspace-breadcrumbs` renders it in the title slot.
-- `./workspace-nav` holds `WorkspaceNav`, which is presentational: all data and callbacks arrive through
-  props. It composes the published `Tree`, dropdown-menu, `ActionButton` and
+- `./workspace-nav` holds `WorkspaceNav`, which is presentational: all data and
+  callbacks arrive through props. It composes the published `Tree`, dropdown-menu, `ActionButton` and
   `Badge` primitives. Row hooks live in `@adea-ai/app-ui/workspace-nav.css`.
 - `./workspace-sidebar` holds `WorkspaceSidebar`, the resizable contextual
   sidebar frame that Dev, Agent, Virtual and Source control use.

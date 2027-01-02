@@ -213,7 +213,7 @@ with the migration-role connection from the approved secret store. The
 operator supplies `SIM_ALLOWLIST_ACTION` and `SIM_ALLOWLIST_OWNER_EMAIL`,
 and sets `SIM_ALLOWLIST_WORKSPACE_NAME` or `SIM_ALLOWLIST_SURFACES` when
 necessary. Never put credentials in the command line or a workflow input.
-The retired GitHub workflow no longer executes. The browser
+The browser
 acceptance fixture supplies disposable in-memory stores and authority; it never
 targets the application database.
 

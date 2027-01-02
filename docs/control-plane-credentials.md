@@ -12,19 +12,15 @@ The production signer's key id is `octy-web-signer-2026-10-30`
 static-token fallback. Run the commands below only as the owner,
 against the environment you mean to change.
 
-## Contract 4 consumer boundary
+## Contract version
 
-The SDK administration, marketplace, project-state, Dev launch decision and local
-lead relay requests now use public contract 4.0. The desktop local decision
-producer uses the same outer version. Runtime discovery accepts only
-machine-owned `local_device` connections (`managed_local` or `external_local`);
-the pinned SDK rejects retired cloud/remote-host vocabulary before projection.
-Major-3 SDK responses fail closed rather than silently falling back. The separate
-execution-event delivery and lead event-page schema remain version 1; these are
-not public request-envelope versions. Signing claims, scopes and credential
-storage are unchanged. Deploy these consumers only against a Control Plane and
-local Pi hosts supporting contract 4; no production deployment is performed by
-this source migration.
+Requests for SDK administration, the marketplace, project state, Dev launch decisions and the
+local lead relay use public contract 4.0, and so does the desktop's local decision producer.
+A response in major version 3 fails closed. The execution-event delivery and lead event-page
+schemas are version 1; those are not request-envelope versions. Runtime discovery accepts only
+machine-owned `local_device` connections (`managed_local` or `external_local`); the pinned SDK
+rejects any other kind before projection. Deploy these consumers only against a Control Plane and
+local Pi hosts that support contract 4.
 
 The desktop build pins one published Pi host bundle by release and SHA-256 in
 `apps/desktop/shell/src/pi-device/pi-host-pin.json`. The pin identifies the
@@ -67,6 +63,9 @@ production backend readiness.
   | Marketplace installation uninstall          | `marketplace:uninstall`    | `[]`         |
   | Project-state initialization                | `project-state:initialize` | `[<prj_>]`   |
 
+  Every scope the signer can issue, including device sync and Roam spending, is in
+  `ControlPlaneServiceScope` in the same file.
+
   The Control Plane trusted keys (`CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS`)
   carry only `keyId` and `publicKey`; they do not restrict scopes. Each route
   checks the scopes the signed claims carry, so adding a scope here needs no
@@ -98,7 +97,7 @@ production backend readiness.
   keys (Settings › Machines › Providers) are saved in Pi Roam's own store on
   the computer they are typed on. No Adea web route accepts one, and the
   window's other devices can neither read nor change them.
-- **Automations stay on the machine (adea#400; Workflows until adea#445).**
+- **Automations stay on the machine (adea#400).**
   Settings › Machines › Octy › Automations lists, saves, approves, runs and
   cancels the workspace's own automations on the Pi host of the machine it is
   opened on (`apps/desktop/shell/src/pi-device/local-automations.ts`, bridge
@@ -128,8 +127,6 @@ production backend readiness.
   (`apps/web/src/server/control-plane-transport.ts`). Without the binding such an
   origin fails closed. Loopback HTTP is allowed only outside production. The SDK
   and its runtime schemas are blocked from browser bundles.
-  These pins cover administration today; execution submission, Local IPC,
-  and remote relay integration remain M11 work.
 
 - **Marketplace.** The proxy sets both the envelope `workspaceId` and the
   nested `workspaceIdentity.workspaceId` to the active workspace's mapped
@@ -140,8 +137,7 @@ production backend readiness.
   discovery and device sync requests fail closed with
   `503 CONTROL_PLANE_UNAVAILABLE` without calling the Control Plane. If the key is set but the key
   id, issuer, key format or workspace mapping is invalid, requests fail
-  closed the same way. `CONTROL_PLANE_SERVICE_TOKEN` and
-  `CONTROL_PLANE_SCOPE_WORKSPACE_ID` are no longer read.
+  closed the same way.
 
 | Name                           | Kind                   | Value                                                                 |
 | ------------------------------ | ---------------------- | --------------------------------------------------------------------- |

@@ -6,8 +6,8 @@ PostgreSQL (Railway) instance; `/auth/client` is the browser client that talks t
 `/api/auth/*` proxy.
 
 Authentication is optional for guest use. It proves a provider credential when a user chooses to
-persist a temporary workspace, but it never grants workspace access by itself. See [the
-authentication operations guide](https://adea.dev/docs/reference/adea/authentication/) for temporary users, workspace
+persist a temporary workspace, but it never grants workspace access by itself. See the
+[authentication operations guide](https://adea.dev/docs/reference/adea/authentication/) for temporary users, workspace
 claiming, authorization, security, callbacks, observability, and provider-migration conventions.
 
 ## Self-hosted Better Auth
@@ -55,7 +55,7 @@ node-postgres can apply the requested SSL mode. The PostgreSQL integration test 
 runs Better Auth's supported programmatic migration, and verifies signup, persisted session, and
 revocation against the real adapter.
 
-The retained local Worker acceptance (`bun run --cwd apps/web start:test:auth-worker`, also included
+The local Worker acceptance test (`bun run --cwd apps/web start:test:auth-worker`, also included
 in `start:test:local`) runs the production-built Wrangler Worker against a separate auth schema in
 its disposable PostgreSQL project. The Bun preparation phase runs a separate verification-enabled
 signup through an in-memory recording delivery fixture. Worker requests use synthetic config with
@@ -93,10 +93,9 @@ bun run --cwd packages/auth schema-init -- --apply # runs Better Auth's migratio
   is not detected; initialize only a fresh schema with this command.
 - The runtime role has no `CREATE` on the auth schema, so it cannot create these tables even if
   misconfigured. It may plan (read-only) but apply is refused by the database.
-- Upstream migration logging is disabled for this command, so the only error output is the single JSON
-  line below. Errors print one JSON line with the failing stage (`config`, `connect`, `target`, `inspect`,
-  `apply`, `cleanup`). Each message is passed through redaction of the connection string and its password.
+- Upstream migration logging is off for this command. An error prints one JSON line with the failing
+  stage (`config`, `connect`, `target`, `inspect`, `apply`, `cleanup`). Each message is passed through redaction of the connection string and its password.
   The pool is always released.
 
 `scripts/database/fresh-postgres-acceptance` uses the same `applyAuthSchema()` for its disposable PostgreSQL
-journey. Wiring the command into a hosted deploy step remains a separate, owner-approved change.
+journey. No hosted deploy runs the command.

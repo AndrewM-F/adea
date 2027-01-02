@@ -43,8 +43,7 @@ rebuilding the rail, toolbar, resizing, or collapse behavior.
 
 Fresh device preferences enable Agent and Dev only. App Library enables Virtual,
 Kanban, Source control, Usage and installed apps through the shared persisted
-order/hidden record (`rail-preferences`). Existing explicit choices survive
-without a schema reset. A disabled destination falls back to an enabled app, or
+order/hidden record (`rail-preferences`). A disabled destination falls back to an enabled app, or
 to App Library when none is; it does not initialize optional views or hosted Sim
 resources.
 
@@ -90,15 +89,15 @@ shared reduced-motion contract.
 Workspace dialogs import `ModalDialog` directly from the published
 `@adea-ai/ui` package. Product hooks provide layout and workspace-specific
 content; the shared component owns the overlay, header, close action, and
-background containment. These controlled dialogs keep `modal={false}` for
-their existing nonmodal interaction mode while the shared modal manages inert
-background elements and restores their previous state on close or unmount.
+background containment. These controlled dialogs pass `modal={false}` and stay
+nonmodal, while the shared component makes the background inert and restores it on
+close or unmount.
 
 Task and creation forms retain domain validation, labels, submission, and layout.
 Published `Label`, `Input`, and `Textarea` own their typography, borders, padding,
 shape, and focus treatment; host selectors must not replace those appearances.
-Task details open in the published `Sheet`, preserving
-dismissal and focus restoration.
+Task details open in the published `Sheet`, which handles dismissal and restores
+focus.
 
 ## Settings navigation
 
@@ -123,7 +122,7 @@ resize handle receives pointer input along its full height. Content scrolling
 and clipping belong to the inner sidebar content. Width changes persist after
 pointer release and reload, alongside the keyboard resize path.
 
-Workspace containers do not reset descendant controls' typography, focus outlines, disabled appearance, or SVG dimensions. Those contracts come from the published primitives and their size/variant props, consistently in the inline and virtual sidebars and the rest of the workspace.
+Workspace containers never reset descendant controls' typography, focus outlines, disabled appearance or SVG dimensions. Those come from the published primitives and their size and variant props.
 
 ## Settings provider failures
 
@@ -153,24 +152,22 @@ The lead conversation's composer offers the lead model and its reasoning effort 
 
 At save, the choice resolves through the authenticated metadata API to an immutable reference and revision. Only those references enter the canonical intent, never credentials, account snapshots, or accepted execution pins. An ambiguous message retry retains the original resolved refs and key; a changed choice on the same key is refused. Changing workspace while a choice resolves invalidates it.
 
-The mounted role-choice fixture uses scripted metadata/message HTTP. It is not evidence for provider, funding or child-allocation behavior in Control Plane.
-
 ## Workspace settings
 
 Workspace General distinguishes the caller's stable personal root from additional
 workspaces. The root keeps editable identity controls and explains persistence;
-it never renders Delete workspace, even with a stale `canDelete` capability.
+it never shows Delete workspace, even with a stale `canDelete` capability.
 Home defaults to a home icon; additional workspace marks default to a box, and
 the icon is chosen from a dropdown. The New workspace dialog creates additional
 workspaces without account bindings.
 
-Workspace General has no ordering controls. The per-member order is
-still served by the reorder route and the database, but no settings control
-changes it.
+Workspace General has no ordering controls: the reorder route and the database keep a
+per-member order that no settings control changes.
 
 Active permanent workspace deletion is unavailable until a server-owned
 cleanup-completion verifier exists. An additional workspace can be archived
 instead. General shows the owner a disabled Delete workspace action that says
 permanent delete isn't available yet; desktop headers or prepare intent cannot
-authorize it. Pending/restarted retries keep cloud and remaining local data. Blank additional workspaces have no seeded bindings and
-use the device default, which can be an existing CLI sign-in.
+authorize it. A retry of a pending deletion keeps the cloud data and the remaining
+local data. A new additional workspace has no account bindings and uses the device
+default, which can be an existing CLI sign-in.

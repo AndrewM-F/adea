@@ -28,8 +28,7 @@ directories; this tree is the repository-level lane.
 
 `install.sh`, `install.ps1` and `install.test.ts` stay at the root of this
 directory on purpose: the release lane reads `scripts/install.sh` and
-`scripts/install.ps1` out of each release tag, including tags cut before this
-layout existed. The shared commands also stay at the root: `check-backend`,
+`scripts/install.ps1` out of each release tag, older tags included. The shared commands also stay at the root: `check-backend`,
 `doctor`, `install-hooks`, `mr`, `preflight` and `sync-repos`, with
 `check-typescript-only.ts`.
 

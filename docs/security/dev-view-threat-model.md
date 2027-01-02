@@ -1,6 +1,8 @@
 # Dev View threat model
 
-- Status: M12 design threat model. The code it plans for is on main. The threat
+- Status: design threat model for Dev View, whose code is on main. "M10" below is the
+  signed command channel in [desktop authentication](../specs/desktop-auth.md#ipc-contract),
+  "M12" is Dev View and "M14" is production remote nodes. The threat
   table's Existing controls and Gap columns (TM-001 to TM-014) record the state
   before that code landed, so check a gap against the
   [Dev Runtime spec](../specs/dev-runtime.md) and the code before you act on it.
