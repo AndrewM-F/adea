@@ -65,10 +65,8 @@ import { createChangeWindow } from './change-window'
 import {
   branchLabel,
   keepStatusEntries,
-  changeEntries,
   changeLabel,
   commitHint,
-  listCheckState,
   moveChangeFocus,
   sameDiffHunks,
   sameDiffLines,
@@ -95,6 +93,14 @@ import {
   type DiffRenderModel,
   type DiffRenderOutcome,
 } from './diff-render-model'
+import {
+  createStatusProjector,
+  historyCommitAge,
+  historyCommitViews,
+  statusPathSide,
+  type HistoryCommit,
+  type HistoryCommitView,
+} from './source-control-pane-view'
 import {
   diffKeyAction,
   firstDiffPosition,
@@ -233,22 +239,6 @@ const GITBUTLER_WORKSPACE = 'gitbutler/workspace'
 /** The most changes one status read returns. */
 const STATUS_PAGE = 500
 
-/** The side of a file's diff to show: the wanted one, unless its changes are all on the other
- *  (staged or unstaged in full since). */
-function sideWithChanges(
-  entries: GitStatus['entries'],
-  path: string,
-  wanted: 'worktree' | 'staged'
-): 'worktree' | 'staged' {
-  const sides = entries
-    .filter((entry) => entry.path.relativePath === path)
-    .flatMap((entry) => [
-      ...(entry.untracked || entry.unstaged !== '.' ? (['worktree'] as const) : []),
-      ...(!entry.untracked && entry.staged !== '.' ? (['staged'] as const) : []),
-    ])
-  return sides.includes(wanted) ? wanted : (sides[0] ?? wanted)
-}
-
 const ReviewSendDialog = lazy(
   () => import('./review-send-dialog').then((module) => ({ default: module.ReviewSendDialog })),
   { dismiss: (props) => props.onClose() }
@@ -279,11 +269,21 @@ function hunkButtonKey(position: DiffPosition): string {
   return `${position.group}:${position.hunk}`
 }
 
+/** Adds a numbered line key to a side-line bucket. */
+function addLineKey(side: Map<number, string[]>, number: number | undefined, key: string): void {
+  if (number === undefined) return
+  const bucket = side.get(number)
+  if (bucket) bucket.push(key)
+  else side.set(number, [key])
+}
+
 /**
  * Commit messages not yet committed, by worktree: selecting another session, or closing the pane,
  * leaves each one to come back to. They last until the page goes.
  */
 const unsentMessages = new Map<string, string>()
+/** Stable empty notes list for diff lines without notes, so each line keeps one `For` source. */
+const NO_REVIEW_NOTES: readonly ReviewNote[] = []
 /** The commit keys as the Commit button's tooltip spells them; empty while they are off. */
 function commitShortcut(): string {
   followShortcuts()
@@ -304,9 +304,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     emptyStatusCache(0)
   )
   const status = (): GitStatusReply | undefined => statusCache().value
+  const statusProjector = createStatusProjector()
+  const statusView = createMemo(() => statusProjector.project(status()))
   const [history, setHistory] = createSignal<readonly HistoryCommit[]>([])
   // Relative times are read against the moment the page loaded, so they never tick mid-read.
   const [historyNow, setHistoryNow] = createSignal(Date.now())
+  const historyRows = createMemo(() => historyCommitViews(history()))
   const [message, setMessage] = createSignal('')
   const messageKey = (worktreeId: string) => {
     const at = scope()
@@ -496,16 +499,26 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setAttributionPartial(evidence.partial)
   }
 
+  /** Each hunk's visibility under the provenance filter, computed once per filter or attribution read. */
+  const hunkVisibility = createMemo(() => {
+    const filter = attributionFilter()
+    if (filter === 'all') return undefined
+    const marks = attribution()
+    return diffHunks().map((hunk, index) =>
+      hunk.lines.some(
+        (line, at) =>
+          line.kind === 'add' && (marks.get(`${index}:${at}`)?.kind ?? 'unknown') === filter
+      )
+    )
+  })
   /** Whether a hunk has a line the provenance filter keeps. */
   const hunkShown = (index: number): boolean => {
-    const filter = attributionFilter()
-    if (filter === 'all') return true
-    const hunk = diffHunks()[index]
-    if (!hunk) return false
-    return hunk.lines.some(
-      (line, at) =>
-        line.kind === 'add' && (attribution().get(`${index}:${at}`)?.kind ?? 'unknown') === filter
-    )
+    const visible = hunkVisibility()
+    return visible === undefined ? true : (visible[index] ?? false)
+  }
+  const anyHunkShown = (): boolean => {
+    const visible = hunkVisibility()
+    return visible === undefined ? diffHunks().length > 0 : visible.some(Boolean)
   }
   /** The sessions the open diff attributes lines to, with their line counts. */
   const attributedSessions = createMemo(() => {
@@ -593,11 +606,21 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setNotesSignal(key ? loadReviewNotes(browserStorage(), key, new Date()) : [])
   }
 
-  /** The numbered lines of one hunk of the open diff page. */
-  const numberedHunk = (index: number): readonly NumberedDiffLine[] => {
-    const hunk = diffHunks()[index]
-    return hunk ? numberHunkLines(hunk) : []
+  /** The numbered lines of every hunk of the open diff page, numbered once per page on demand. */
+  let numberedFor: readonly DiffHunk[] | undefined
+  let numberedLines: readonly (readonly NumberedDiffLine[])[] = []
+  const noNumberedLines: readonly NumberedDiffLine[] = []
+  const numberedHunks = (): readonly (readonly NumberedDiffLine[])[] => {
+    const hunks = diffHunks()
+    if (numberedFor !== hunks) {
+      numberedFor = hunks
+      numberedLines = hunks.map((hunk) => numberHunkLines(hunk))
+    }
+    return numberedLines
   }
+  /** The numbered lines of one hunk of the open diff page. */
+  const numberedHunk = (index: number): readonly NumberedDiffLine[] =>
+    numberedHunks()[index] ?? noNumberedLines
 
   function revisionNow() {
     const current = status()
@@ -705,10 +728,25 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const target = diffTarget()
     const placed = new Map<string, ReviewNote[]>()
     const fileNotes: ReviewNote[] = []
-    if (!target) return { placed, fileNotes }
+    const currentNotes = notes()
+    if (!target || currentNotes.length === 0) return { placed, fileNotes }
     const states = reviewStates()
     const hunks = diffHunks()
-    for (const note of notes()) {
+    const numbered = numberedHunks()
+    const newSide = new Map<number, string[]>()
+    const oldSide = new Map<number, string[]>()
+    for (let index = 0; index < hunks.length; index += 1) {
+      const hunk = hunks[index]!
+      if (hunk.path.relativePath !== target) continue
+      const lines = numbered[index] ?? []
+      for (let at = 0; at < lines.length; at += 1) {
+        const line = lines[at]!
+        const key = `${index}:${at}`
+        addLineKey(newSide, line.newLine, key)
+        addLineKey(oldSide, line.oldLine, key)
+      }
+    }
+    for (const note of currentNotes) {
       const state = states.get(note.id)
       if (state?.kind === 'stale') continue
       const anchor = effectiveAnchor(note, state)
@@ -718,16 +756,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         fileNotes.push(note)
         continue
       }
-      hunks.forEach((hunk, index) => {
-        if (hunk.path.relativePath !== target) return
-        numberHunkLines(hunk).forEach((line, at) => {
-          if ((range.side === 'new' ? line.newLine : line.oldLine) !== range.end) return
-          const key = `${index}:${at}`
-          const bucket = placed.get(key)
-          if (bucket) bucket.push(note)
-          else placed.set(key, [note])
-        })
-      })
+      const keys = (range.side === 'new' ? newSide : oldSide).get(range.end)
+      if (!keys) continue
+      for (const key of keys) {
+        const bucket = placed.get(key)
+        if (bucket) bucket.push(note)
+        else placed.set(key, [note])
+      }
     }
     return { placed, fileNotes }
   })
@@ -923,6 +958,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     statusRead.invalidate()
     historyRead.invalidate()
     historyHead = undefined
+    statusProjector.reset()
     setStatusCache(emptyStatusCache<GitStatusReply>(0))
     setNoGit(false)
     setHistory([])
@@ -1027,7 +1063,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setNoGit(false)
       const place = untrack(() => {
         const path = focusedPath()
-        return path === undefined ? -1 : rows().findIndex((row) => row.path === path)
+        return path === undefined ? -1 : statusView().rowIndex(path)
       })
       setStatusCache((current) =>
         cacheStatus(keepStatusEntries(current.value, reply), context.generation)
@@ -1149,7 +1185,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         planDigest: plan.digest,
       })
       if (sameWorktree(context) && diffTarget() === entry.path) closeDiff()
-      const place = rows().findIndex((row) => row.path === entry.path)
+      const place = statusView().rowIndex(entry.path)
       await refreshStatus()
       // The dialog gave focus back to a row that is gone now.
       setTimeout(() => focusWasDropped() && focusChangeRow(place), 0)
@@ -1354,12 +1390,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const activeScope = scope()
     const target = diffTarget()
     if (!activeScope || target === undefined || noteInHand()) return
-    const listed = reply.entries.some((entry) => entry.path.relativePath === target)
+    const { listed, side } = statusPathSide(reply.entries, target, diffMode())
     if (!listed && reply.entries.length < STATUS_PAGE) {
       closeDiff()
       return
     }
-    const side = sideWithChanges(reply.entries, target, diffMode())
     if (side !== diffMode()) {
       await showDiff(target, side)
       return
@@ -1386,7 +1421,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     if (props.indexOnly) return
     // A new file is one hunk that no index entry can take a part of: stage the file.
     const path = hunk.path.relativePath
-    if (rows().some((row) => row.path === path && row.untracked)) {
+    if (statusView().hasUntracked(path)) {
       await stagePaths([path])
       return
     }
@@ -1416,11 +1451,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         focusHunkAfterRender = position
         await showDiff(
           file,
-          sideWithChanges(
+          statusPathSide(
             status()?.entries ?? [],
             file,
             direction === 'stage' ? 'worktree' : 'staged'
-          )
+          ).side
         )
       }
     } catch (reply) {
@@ -1446,17 +1481,14 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // Rows are reconciled by path, so a status re-read (every stage, unstage and watcher push)
   // updates a row in place: the row keeps its DOM node, and with it keyboard focus.
   const rowItems = createProjection<ChangeEntry[]>(
-    () => {
-      const current = status()
-      return current ? [...changeEntries(current)] : []
-    },
+    () => statusView().rows,
     [],
     // A file untracked again while its removal is staged (`git rm --cached`) is two rows of one path.
     { key: (row: ChangeEntry) => (row.untracked ? `${row.path}/` : row.path) }
   )
   const rows = (): readonly ChangeEntry[] => rowItems
-  const stagedCount = () => rows().filter((row) => row.check !== 'unchecked').length
-  const listCheck = () => listCheckState(rows())
+  const stagedCount = () => statusView().stagedCount
+  const listCheck = () => statusView().check
   const showsCommit = () => !props.indexOnly || props.allowStagedCommit === true
   const canCommit = () =>
     showsCommit() && stagedCount() > 0 && message().trim().length > 0 && !busy()
@@ -1479,7 +1511,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     count: () => rows().length,
     pin: () => {
       const path = focusedPath()
-      return path === undefined ? -1 : rows().findIndex((row) => row.path === path)
+      return path === undefined ? -1 : statusView().rowIndex(path)
     },
     scroller: '.dev-sc__scroll',
   })
@@ -1870,13 +1902,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           </SectionHead>
           <Show when={sections().history}>
             <ul class="dev-sc__history" aria-label="Recent commits">
-              <For each={history()}>
+              <For each={historyRows()}>
                 {(commit, index) => (
                   <HistoryRow
                     commit={commit}
                     head={index() === 0}
                     first={index() === 0}
-                    last={index() === history().length - 1}
+                    last={index() === historyRows().length - 1}
                     now={historyNow()}
                   />
                 )}
@@ -2054,9 +2086,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       kind={line.kind}
                                       text={line.text}
                                       marked={lineMarked(entry.index, lineIndex())}
-                                      notes={inlineNotes().placed.get(
-                                        `${entry.index}:${lineIndex()}`
-                                      )}
+                                      notes={
+                                        inlineNotes().placed.get(`${entry.index}:${lineIndex()}`) ??
+                                        NO_REVIEW_NOTES
+                                      }
                                       states={reviewStates()}
                                       composer={composerAt(entry.index, lineIndex())}
                                       path={group.path}
@@ -2074,9 +2107,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       onRemove={(id) =>
                                         setNotes((current) => removeNote(current, id))
                                       }
-                                      attribution={attribution().get(
-                                        `${entry.index}:${lineIndex()}`
-                                      )}
+                                      attribution={
+                                        line.kind === 'add'
+                                          ? attribution().get(`${entry.index}:${lineIndex()}`)
+                                          : undefined
+                                      }
                                       sessionTitle={sessionTitle}
                                     />
                                   )}
@@ -2087,7 +2122,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                         </For>
                       )}
                     </For>
-                    <Show when={!diffHunks().some((_, index) => hunkShown(index))}>
+                    <Show when={!anyHunkShown()}>
                       <div class="dev-sc__diff-line--meta">
                         {diffHunks().length === 0
                           ? 'No textual changes'
@@ -2345,10 +2380,11 @@ function createRemote(input: {
   }
   const [repository, setRepository] = createSignal<GitHubRepository | undefined>()
   const [openPullRequests, setOpenPullRequests] = createSignal<readonly RemotePullRequest[]>([])
+  const headRef = createMemo(() => props.status?.headRef)
   const pullRequest = createMemo(() => {
-    const headRef = props.status?.headRef
-    if (headRef === undefined) return undefined
-    return openPullRequests().find((pr) => pr.headRef === headRef)
+    const ref = headRef()
+    if (ref === undefined) return undefined
+    return openPullRequests().find((pr) => pr.headRef === ref)
   })
   const [checks, setChecks] = createSignal<readonly GitHubCheck[]>([])
   const [prBase, setPrBase] = createSignal('main')
@@ -3064,72 +3100,21 @@ type RemotePullRequest = Pick<
   | 'reconciled'
 > & { readonly baseSha?: string }
 
-type HistoryCommit = Readonly<{
-  sha: string
-  parents?: readonly string[]
-  authorName: string
-  authoredAt?: string
-  subject: string
-}>
-
-/** "4m", "3h", "2d", "5w", then a short date: the History column stays narrow. */
-function compactAge(iso: string | undefined, now: number): string {
-  const then = iso === undefined ? Number.NaN : Date.parse(iso)
-  if (Number.isNaN(then)) return ''
-  const minutes = Math.max(0, Math.floor((now - then) / 60_000))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  if (days < 60) return `${Math.floor(days / 7)}w`
-  return new Date(then).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-}
-
-/** The author's first letter for the avatar: "A. Mahoney-Fernandes" is "A". */
-function authorInitial(name: string): string {
-  const letter = /[\p{L}\p{N}]/u.exec(name)?.[0]
-  return letter === undefined ? '?' : letter.toUpperCase()
-}
-
-/** A stable hue per author, so one person's commits read as one colour down the list. */
-function authorTone(name: string): number {
-  let hash = 0
-  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
-  return hash % 4
-}
-
 /**
  * One commit, one 26px row: a graph lane (HEAD filled, merges hollow), the author's avatar, the
  * subject, and a relative time that becomes the short hash on hover. The full subject,
  * author, date and hash are in the row's tooltip.
  */
 function HistoryRow(props: {
-  commit: HistoryCommit
+  commit: HistoryCommitView
   head: boolean
   first: boolean
   last: boolean
   now: number
 }): JSX.Element {
-  const short = () => props.commit.sha.slice(0, 7)
-  const merge = () => (props.commit.parents?.length ?? 0) > 1
-  const when = () => {
-    const at = props.commit.authoredAt
-    if (at === undefined || Number.isNaN(Date.parse(at))) return ''
-    return new Date(at).toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-  }
-  const details = () =>
-    [props.commit.subject, [props.commit.authorName, when(), short()].filter(Boolean).join(' · ')]
-      .filter(Boolean)
-      .join('\n')
+  const age = () => historyCommitAge(props.commit, props.now)
   return (
-    <li class="dev-sc__commit-row" title={details()} data-sha={props.commit.sha}>
+    <li class="dev-sc__commit-row" title={props.commit.details} data-sha={props.commit.sha}>
       <span
         class={cn('dev-sc__lane', {
           'dev-sc__lane--up': !props.first,
@@ -3140,24 +3125,20 @@ function HistoryRow(props: {
         <span
           class={cn('dev-sc__lane-dot', {
             'dev-sc__lane-dot--head': props.head,
-            'dev-sc__lane-dot--merge': merge() && !props.head,
+            'dev-sc__lane-dot--merge': props.commit.merge && !props.head,
           })}
         />
       </span>
-      <span
-        class="dev-sc__avatar"
-        data-tone={authorTone(props.commit.authorName)}
-        aria-hidden="true"
-      >
-        {authorInitial(props.commit.authorName)}
+      <span class="dev-sc__avatar" data-tone={props.commit.tone} aria-hidden="true">
+        {props.commit.initial}
       </span>
       <span class="dev-sc__commit-subject">{props.commit.subject}</span>
-      <span class="sr-only">{`, ${props.commit.authorName}${when() ? `, ${when()}` : ''}`}</span>
+      <span class="sr-only">{`, ${props.commit.authorName}${props.commit.when ? `, ${props.commit.when}` : ''}`}</span>
       <span class="dev-sc__commit-age" aria-hidden="true">
-        {compactAge(props.commit.authoredAt, props.now)}
+        {age()}
       </span>
       <span class="dev-sc__commit-sha" aria-hidden="true">
-        {short()}
+        {props.commit.short}
       </span>
     </li>
   )
