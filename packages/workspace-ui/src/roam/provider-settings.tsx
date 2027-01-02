@@ -26,7 +26,7 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Ellipsis, KeyRound, Trash2 } from '@lucide/solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 
@@ -34,28 +34,22 @@ import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { addProviderRequested, takeAddProviderRequest } from '../provider-setup-intent'
 import { keepFocus } from './keep-place'
 import { RoamProviderDialog, type RoamProviderTarget } from './provider-dialog'
-import { roamProviderErrorText, VAULT_PROBLEM, vaultProblemText } from './provider-words'
+import {
+  hasUsableKey,
+  providerState,
+  roamProviderErrorText,
+  VAULT_PROBLEM,
+  vaultProblemText,
+} from './provider-words'
 import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
 import { isRoamOff } from './setup-state'
 
-function stateOf(provider: RoamProvider): { tone: StatusTone; label: string } {
-  if (provider.unreadable) return { tone: 'warning', label: 'Can’t be read' }
-  if (provider.signInAgain && provider.method === 'oauth')
-    return { tone: 'warning', label: 'Sign in again' }
-  if (provider.signInAgain || !provider.set) return { tone: 'warning', label: 'Needs a key' }
-  return { tone: 'success', label: provider.method === 'oauth' ? 'Signed in' : 'Connected' }
-}
-
 function aboutOf(provider: RoamProvider): string {
   if (provider.configFile) return 'Set in a config file on this computer.'
   return provider.method === 'oauth' ? 'Your subscription' : 'Your API key'
 }
-
-/** Whether agents can answer with one of these now. */
-const hasUsableKey = (providers: readonly RoamProvider[]) =>
-  providers.some((each) => each.set && !each.signInAgain && !each.unreadable)
 
 /** Another device has no say over the keys on this computer, and Roam may be off. */
 const notHere = (ended: RoamError | true | undefined) =>
@@ -180,7 +174,7 @@ export function RoamProviderSettings(props: {
                       data-roam-provider={provider().type}
                     >
                       <span class="flex items-center justify-end gap-2">
-                        <StatusChip {...stateOf(provider())} />
+                        <StatusChip {...providerState(provider())} />
                         <Show when={provider().can.replace || provider().can.remove}>
                           <DropdownMenu placement="bottom-end" gutter={4}>
                             <DropdownMenuTrigger

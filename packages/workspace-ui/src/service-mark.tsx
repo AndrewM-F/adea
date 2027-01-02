@@ -95,6 +95,8 @@ export function ServiceMark(props: {
 export function ServiceRow(props: {
   serviceId: string
   name: string
+  /** Its mark, where it isn't a service's own. */
+  mark?: JSX.Element
   children: JSX.Element
 }): JSX.Element {
   return (
@@ -102,7 +104,12 @@ export function ServiceRow(props: {
       {/* The name keeps its width: the control moves under it before the name truncates. */}
       <div class="flex min-w-0 flex-auto items-center gap-3">
         <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
-          <ServiceMark serviceId={props.serviceId} name={props.name} />
+          <Show
+            when={props.mark}
+            fallback={<ServiceMark serviceId={props.serviceId} name={props.name} />}
+          >
+            {props.mark}
+          </Show>
         </span>
         <span class="truncate text-sm font-medium" title={props.name}>
           {props.name}

@@ -34,8 +34,7 @@ import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
-import { Progress } from '@adea-ai/ui/components/ui/progress'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Box, Layers, Network } from '@lucide/solid'
 import {
   createEffect,
@@ -73,6 +72,7 @@ import {
   type DevOnboardingStage,
   type DevOnboardingState,
 } from './model'
+import { SetupFrame, SetupPoints } from './setup-frame'
 import { PersonalizeStage, type AppearanceModePort } from './personalize-stage'
 import { StageActions } from './stage-actions'
 
@@ -236,143 +236,119 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
         </div>
       }
     >
-      <section
-        class="flex h-full min-h-0 flex-col items-center overflow-y-auto px-6 py-10 outline-none"
-        aria-labelledby="dev-onboarding-title"
-        data-dev-onboarding={state().stage}
+      <SetupFrame
+        view="dev"
+        stage={state().stage}
+        progress={stageIndex() / (DEV_ONBOARDING_STAGES.length - 1)}
+        title={TITLES[state().stage]}
+        titleRef={(element) => (title = element)}
+        onSkipSetup={() => update(dismissDevOnboarding)}
       >
-        <div class="flex w-full max-w-2xl flex-col gap-6">
-          <div class="flex items-center gap-3">
-            <Progress
-              class="flex-1"
-              aria-label="Setup progress"
-              value={(stageIndex() / (DEV_ONBOARDING_STAGES.length - 1)) * 100}
+        <Switch>
+          <Match when={state().stage === 'welcome'}>
+            <Welcome onStart={() => advance('done')} />
+          </Match>
+          <Match when={state().stage === 'machines'}>
+            <MachinesStage
+              targets={targets()}
+              selected={machines()}
+              {...(props.runtime ? { runtime: props.runtime } : {})}
+              onChange={(next) => update((current) => ({ ...current, machines: next }))}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => update(dismissDevOnboarding)}
-            >
-              Skip setup
-            </Button>
-          </div>
-          <Heading
-            size="page"
-            id="dev-onboarding-title"
-            tabindex={-1}
-            ref={(element) => (title = element)}
-          >
-            {TITLES[state().stage]}
-          </Heading>
-          <Switch>
-            <Match when={state().stage === 'welcome'}>
-              <Welcome onStart={() => advance('done')} />
-            </Match>
-            <Match when={state().stage === 'machines'}>
-              <MachinesStage
-                targets={targets()}
-                selected={machines()}
-                {...(props.runtime ? { runtime: props.runtime } : {})}
-                onChange={(next) => update((current) => ({ ...current, machines: next }))}
-              />
-              <StageActions
-                onBack={back}
-                onSkip={() => {
-                  update((current) => ({ ...current, machines: LOCAL_ONLY }))
-                  advance('skipped')
-                }}
-                primary="Continue"
-                onPrimary={() => {
-                  update((current) => ({ ...current, machines: machines() }))
-                  advance('done')
-                }}
-              />
-            </Match>
-            {/* These read each chosen machine as they open, so a reload waits for the list. */}
-            <Match
-              when={!targets() && (state().stage === 'execution' || state().stage === 'agents')}
-            >
-              <LoadingSkeleton label="Finding your machines" count={2} />
-            </Match>
-            <Match when={state().stage === 'execution'}>
-              <ExecutionStage
-                targets={selectedTargets()}
-                {...(props.runtime ? { runtime: props.runtime } : {})}
-                local={props.local}
-                fleet={fleet()}
-                {...(gitbutlerStatus() ? { gitbutlerStatus: gitbutlerStatus()! } : {})}
-                mode={state().execution.mode}
-                overrides={state().execution.overrides}
-                onChange={(mode, overrides) =>
-                  update((current) => ({ ...current, execution: { mode, overrides } }))
-                }
-                onDone={() => {
-                  // The chosen mode is stored even when it was the shown default.
-                  update((current) => ({
-                    ...current,
-                    execution: { ...current.execution, mode: current.execution.mode ?? 'local' },
-                  }))
-                  advance('done')
-                }}
-                onSkip={() => advance('skipped')}
-                onBack={back}
-              />
-            </Match>
-            <Match when={state().stage === 'agents'}>
-              <Show
-                when={harnesses()}
-                fallback={
-                  <>
-                    <Text tone="muted">Agents install with ADEA Desktop.</Text>
-                    <StageActions
-                      onBack={back}
-                      primary="Continue"
-                      onPrimary={() => advance('skipped')}
-                    />
-                  </>
-                }
-              >
-                {(controller) => (
-                  <AgentsStage
-                    targets={selectedTargets()}
-                    controller={controller()}
-                    {...(props.openLink ? { openLink: props.openLink } : {})}
-                    onDone={() => advance('done')}
-                    onSkip={() => advance('skipped')}
+            <StageActions
+              onBack={back}
+              onSkip={() => {
+                update((current) => ({ ...current, machines: LOCAL_ONLY }))
+                advance('skipped')
+              }}
+              primary="Continue"
+              onPrimary={() => {
+                update((current) => ({ ...current, machines: machines() }))
+                advance('done')
+              }}
+            />
+          </Match>
+          {/* These read each chosen machine as they open, so a reload waits for the list. */}
+          <Match when={!targets() && (state().stage === 'execution' || state().stage === 'agents')}>
+            <LoadingSkeleton label="Finding your machines" count={2} />
+          </Match>
+          <Match when={state().stage === 'execution'}>
+            <ExecutionStage
+              targets={selectedTargets()}
+              {...(props.runtime ? { runtime: props.runtime } : {})}
+              local={props.local}
+              fleet={fleet()}
+              {...(gitbutlerStatus() ? { gitbutlerStatus: gitbutlerStatus()! } : {})}
+              mode={state().execution.mode}
+              overrides={state().execution.overrides}
+              onChange={(mode, overrides) =>
+                update((current) => ({ ...current, execution: { mode, overrides } }))
+              }
+              onDone={() => {
+                // The chosen mode is stored even when it was the shown default.
+                update((current) => ({
+                  ...current,
+                  execution: { ...current.execution, mode: current.execution.mode ?? 'local' },
+                }))
+                advance('done')
+              }}
+              onSkip={() => advance('skipped')}
+              onBack={back}
+            />
+          </Match>
+          <Match when={state().stage === 'agents'}>
+            <Show
+              when={harnesses()}
+              fallback={
+                <>
+                  <Text tone="muted">Agents install with ADEA Desktop.</Text>
+                  <StageActions
                     onBack={back}
+                    primary="Continue"
+                    onPrimary={() => advance('skipped')}
                   />
-                )}
-              </Show>
-            </Match>
-            <Match when={state().stage === 'personalize'}>
-              <PersonalizeStage
-                theme={props.theme}
-                onDone={() => advance('done')}
-                onSkip={() => advance('skipped')}
-                onBack={back}
-              />
-            </Match>
-            <Match when={state().stage === 'project'}>
-              <ProjectStage
-                targets={selectedTargets()}
-                state={state()}
-                adapter={props.firstProject}
-                {...(gitbutlerStatus() ? { gitbutlerStatus: gitbutlerStatus()! } : {})}
-                onOpen={(machineId) => {
-                  update(openingFirstProject)
-                  props.firstProject.open(machineId)
-                }}
-                onSkip={() => {
-                  update((current) => finishDevOnboarding(current, 'skipped'))
-                  announceDevDiscovery(latest)
-                }}
-                onBack={back}
-              />
-            </Match>
-          </Switch>
-        </div>
-      </section>
+                </>
+              }
+            >
+              {(controller) => (
+                <AgentsStage
+                  targets={selectedTargets()}
+                  controller={controller()}
+                  {...(props.openLink ? { openLink: props.openLink } : {})}
+                  onDone={() => advance('done')}
+                  onSkip={() => advance('skipped')}
+                  onBack={back}
+                />
+              )}
+            </Show>
+          </Match>
+          <Match when={state().stage === 'personalize'}>
+            <PersonalizeStage
+              theme={props.theme}
+              onDone={() => advance('done')}
+              onSkip={() => advance('skipped')}
+              onBack={back}
+            />
+          </Match>
+          <Match when={state().stage === 'project'}>
+            <ProjectStage
+              targets={selectedTargets()}
+              state={state()}
+              adapter={props.firstProject}
+              {...(gitbutlerStatus() ? { gitbutlerStatus: gitbutlerStatus()! } : {})}
+              onOpen={(machineId) => {
+                update(openingFirstProject)
+                props.firstProject.open(machineId)
+              }}
+              onSkip={() => {
+                update((current) => finishDevOnboarding(current, 'skipped'))
+                announceDevDiscovery(latest)
+              }}
+              onBack={back}
+            />
+          </Match>
+        </Switch>
+      </SetupFrame>
     </Show>
   )
 }
@@ -385,18 +361,7 @@ function Welcome(props: { onStart: () => void }): JSX.Element {
   ]
   return (
     <div class="flex flex-col gap-4" data-onboarding-welcome>
-      <ul class="flex flex-col gap-3">
-        <For each={points}>
-          {(point) => (
-            <li class="flex items-center gap-3">
-              <span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
-                <point.icon class="size-4" aria-hidden="true" />
-              </span>
-              <Text as="span">{point.text}</Text>
-            </li>
-          )}
-        </For>
-      </ul>
+      <SetupPoints points={points} />
       <StageActions primary="Get started" onPrimary={props.onStart} />
     </div>
   )

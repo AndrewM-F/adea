@@ -31,6 +31,7 @@ export const ACCOUNT_SEALED_OWNER_KEY = 'adea:account-sealed-owner:v1'
 const SIGNED_OUT = ''
 
 const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
+  'adea.agent-onboarding.v1',
   'adea.dev-layout-recent.v1',
   'adea.dev-onboarding.v1',
   // Unsaved source text, and which project was open.

@@ -127,7 +127,9 @@ export function RoamProviderDialog(props: {
             ? `Sign in to ${choice()?.name ?? 'the provider'} again`
             : target.replace
               ? `Replace the ${choice()?.name ?? 'provider'} key`
-              : 'Connect a provider'
+              : target.type && choice()
+                ? `Connect ${choice()!.name}`
+                : 'Connect a provider'
       }
       description={
         signingIn()

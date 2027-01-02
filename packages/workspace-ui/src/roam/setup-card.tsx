@@ -4,7 +4,6 @@
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type {
-  RoamModelThinking,
   RoamProviderModels,
   RoamSetupOps,
   RoamSetupStatus,
@@ -12,7 +11,7 @@ import type {
 } from '@adea-ai/types/roam/setup'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
-import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
+import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -27,27 +26,16 @@ import { Item, ItemDescription, ItemTitle } from '@adea-ai/ui/components/ui/item
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { JSX } from '@solidjs/web'
 import { Bot, KeyRound, MessageSquare } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
-import { ProviderMark } from '../provider-mark'
 import { keepFocus } from './keep-place'
 import { VAULT_PROBLEM, vaultProblemText } from './provider-words'
 import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
+import { createSetupModels } from './setup-models'
 import { isRoamOff, nextSetupStep, roamErrorText } from './setup-state'
-
-const LEVELS: readonly { id: RoamModelThinking; label: string }[] = [
-  { id: 'off', label: 'Off' },
-  { id: 'minimal', label: 'Minimal' },
-  { id: 'low', label: 'Low' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'high', label: 'High' },
-  { id: 'xhigh', label: 'Extra high' },
-  { id: 'max', label: 'Max' },
-]
-const modelId = (provider: string, model: string) => `${provider}\u0000${model}`
 
 export type RoamSetupCardProps = {
   connection: RoamConnection<RoamSetupOps & RoamSpendOps>
@@ -398,65 +386,14 @@ function ModelStep(props: {
   status: RoamSetupStatus
   onRead: (offers: readonly RoamProviderModels[]) => void
 }) {
-  const [offers, setOffers] = createSignal<readonly RoamProviderModels[]>()
-  const [failed, setFailed] = createSignal(false)
-  const [attempt, setAttempt] = createSignal(0)
-  const [picked, setPicked] = createSignal<string>()
-  const providers = createMemo(() =>
-    props.status.providers.map(({ provider }) => provider).join('\u0000')
-  )
-
-  // Read again when a provider is connected or removed.
-  createEffect(
-    () => [props.connection, props.workspace, providers(), attempt()] as const,
-    ([connection, workspace]) => {
-      const asked = new AbortController()
-      setFailed(false)
-      connection
-        .call('setup.models', workspace ? { workspace } : {}, { signal: asked.signal })
-        .then((read) => {
-          if (asked.signal.aborted) return
-          setOffers(read)
-          props.onRead(read)
-        })
-        .catch(() => {
-          if (!asked.signal.aborted) setFailed(true)
-        })
-      return () => asked.abort()
-    }
-  )
-
-  const options = createMemo<readonly ModelOption[]>(() =>
-    (offers() ?? []).flatMap(({ provider, name, models }) =>
-      models.map((each) => ({
-        id: modelId(provider, each.model),
-        label: each.name,
-        provider: name,
-        ...(each.reasoning ? { efforts: LEVELS } : {}),
-      }))
-    )
-  )
-  const iconOf = (name: string) => (
-    <ProviderMark
-      providerId={offers()?.find((each) => each.name === name)?.provider ?? name}
-      name={name}
-    />
-  )
-
-  const choose = async (id: string) => {
-    const [provider = '', model = ''] = id.split('\u0000')
-    setPicked(id)
-    try {
-      await props.connection.call('setup.setModel', {
-        ...(props.workspace ? { workspace: props.workspace } : {}),
-        provider,
-        model,
-      })
-    } catch (error) {
-      setPicked(undefined)
-      notifyError('The model was not saved', { description: roamErrorText(error) })
-    }
-  }
+  const models = createSetupModels({
+    connection: () => props.connection,
+    workspace: () => props.workspace,
+    status: () => props.status,
+  })
+  createEffect(models.offers, (offers) => {
+    if (offers) props.onRead(offers)
+  })
 
   return (
     <Show
@@ -464,29 +401,24 @@ function ModelStep(props: {
       fallback={<Badge variant="outline">Waiting for an owner</Badge>}
     >
       <Show
-        when={!failed()}
+        when={!models.failed()}
         fallback={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setAttempt((count) => count + 1)}
-          >
+          <Button type="button" variant="outline" size="sm" onClick={models.reload}>
             Load models again
           </Button>
         }
       >
-        <Show when={offers()} fallback={<Spinner size="inline" label="Loading models" />}>
+        <Show when={models.offers()} fallback={<Spinner size="inline" label="Loading models" />}>
           <ModelSelector
             label="Model for new conversations"
-            models={options()}
-            value={picked()}
-            onChange={(id) => void choose(id)}
-            modelIcon={(model) => iconOf(model.provider)}
+            models={models.options()}
+            value={models.shown()}
+            onChange={(id) => void models.choose(id)}
+            modelIcon={(model) => models.icon(model)}
             disabledReason={
-              options().length === 0
+              models.options().length === 0
                 ? 'Your providers offer no chat models right now.'
-                : picked()
+                : models.saving()
                   ? 'Saving'
                   : undefined
             }
