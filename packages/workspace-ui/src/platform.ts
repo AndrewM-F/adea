@@ -901,16 +901,63 @@ export type UsageLimitBalance = Readonly<{
   spent?: number
 }>
 
-/** Formats a credit/cash balance for Home and Settings (`$14.20`, `¥42.50`, `120 credits`). */
-export function formatUsageBalance(balance: UsageLimitBalance): string {
-  const amount = Math.max(0, balance.remaining)
-  const currency = balance.currency.toUpperCase()
+// Usage polls reproject every account even when balances repeat; formatting calls `toFixed` and
+// `toUpperCase` each time. Cache the rendered strings by amount and currency in a bounded map so
+// re-reads reuse them without retaining more than a fixed set of rendered balances.
+const USAGE_BALANCE_FORMAT_CACHE_LIMIT = 512
+const usageBalanceFormatCache = new Map<string, Map<number, string>>()
+let usageBalanceFormatCacheEntries = 0
+
+function formatUsageBalanceUncached(amount: number, rawCurrency: string): string {
+  const currency = rawCurrency.toUpperCase()
   const decimals = amount >= 100 ? 0 : 2
   if (currency === 'USD') return `$${amount.toFixed(decimals)}`
   if (currency === 'CNY' || currency === 'RMB') return `¥${amount.toFixed(decimals)}`
   if (currency === 'EUR') return `€${amount.toFixed(decimals)}`
   if (currency === 'GBP') return `£${amount.toFixed(decimals)}`
-  return `${amount.toFixed(decimals)} ${balance.currency}`
+  return `${amount.toFixed(decimals)} ${rawCurrency}`
+}
+
+function rememberUsageBalanceFormat(rawCurrency: string, amount: number, formatted: string): void {
+  let byAmount = usageBalanceFormatCache.get(rawCurrency)
+  if (!byAmount) {
+    byAmount = new Map()
+    usageBalanceFormatCache.set(rawCurrency, byAmount)
+  }
+  const sizeBefore = byAmount.size
+  byAmount.set(amount, formatted)
+  if (byAmount.size === sizeBefore) return
+  usageBalanceFormatCacheEntries += 1
+  if (usageBalanceFormatCacheEntries <= USAGE_BALANCE_FORMAT_CACHE_LIMIT) return
+  const oldestCurrency = usageBalanceFormatCache.keys().next().value
+  if (oldestCurrency === undefined) return
+  const oldestByAmount = usageBalanceFormatCache.get(oldestCurrency)
+  if (!oldestByAmount) {
+    usageBalanceFormatCache.delete(oldestCurrency)
+    return
+  }
+  const oldestAmount = oldestByAmount.keys().next().value
+  if (oldestAmount === undefined) {
+    usageBalanceFormatCache.delete(oldestCurrency)
+    return
+  }
+  oldestByAmount.delete(oldestAmount)
+  usageBalanceFormatCacheEntries -= 1
+  if (oldestByAmount.size === 0) usageBalanceFormatCache.delete(oldestCurrency)
+}
+
+/** Formats a credit/cash balance for Home and Settings (`$14.20`, `¥42.50`, `120 credits`). */
+export function formatUsageBalance(balance: UsageLimitBalance): string {
+  const amount = Math.max(0, balance.remaining)
+  const rawCurrency = balance.currency
+  if (typeof rawCurrency === 'string') {
+    const cached = usageBalanceFormatCache.get(rawCurrency)?.get(amount)
+    if (cached !== undefined) return cached
+    const formatted = formatUsageBalanceUncached(amount, rawCurrency)
+    rememberUsageBalanceFormat(rawCurrency, amount, formatted)
+    return formatted
+  }
+  return formatUsageBalanceUncached(amount, rawCurrency)
 }
 
 /** One limit window of a plan: the 5-hour session, the week, the billing month. */
