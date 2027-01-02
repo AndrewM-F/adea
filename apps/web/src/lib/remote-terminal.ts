@@ -40,17 +40,26 @@ const FINAL = new Set([
   'path_denied',
 ])
 
-const fromBase64 = (data: string) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+const fromBase64 = (data: string) => {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
 const toBase64 = (bytes: Uint8Array) => {
+  if (bytes.length <= 4096) return btoa(String.fromCharCode(...bytes))
   let binary = ''
   for (let index = 0; index < bytes.length; index += 4096)
     binary += String.fromCharCode(...bytes.subarray(index, index + 4096))
   return btoa(binary)
 }
 
+const textEncoder = new TextEncoder()
+
 /** Text as terminal input chunks the machine takes in one write each, never cutting a character. */
 export function terminalInputChunks(text: string): Uint8Array[] {
-  const bytes = new TextEncoder().encode(text)
+  const bytes = textEncoder.encode(text)
+  if (bytes.length <= PEER_TERMINAL_MAX_WRITE_BYTES) return bytes.length === 0 ? [] : [bytes]
   const chunks: Uint8Array[] = []
   let start = 0
   while (start < bytes.length) {
@@ -127,16 +136,17 @@ export function openRemoteTerminal(input: {
         )
         if (!current()) return
         if (!chunk) throw new Error('The machine sent terminal output that cannot be read.')
-        const bytes = fromBase64(chunk.data)
+        const bytes = chunk.data.length > 0 ? fromBase64(chunk.data) : undefined
         if (chunk.sequence !== cursor) throw new Error('The machine skipped some terminal output.')
-        show(filter.push(bytes))
+        if (bytes) show(filter.push(bytes))
         cursor = chunk.nextSequence
-        if (bytes.byteLength === 0 && chunk.closed === 'exited') {
+        const empty = bytes === undefined || bytes.byteLength === 0
+        if (empty && chunk.closed === 'exited') {
           show(filter.flush())
           say('ended')
           return
         }
-        if (bytes.byteLength === 0 && chunk.closed === 'lost') {
+        if (empty && chunk.closed === 'lost') {
           show(filter.flush())
           failed = new Error('Output stopped arriving from the machine.')
         } else {
@@ -188,30 +198,37 @@ export function openRemoteTerminal(input: {
       })
   }
 
-  let size: Readonly<{ cols: number; rows: number }> | undefined
-  let sent = ''
+  let targetCols = 0
+  let targetRows = 0
+  let sentCols = 0
+  let sentRows = 0
   let resizing = false
   const resize = (cols: number, rows: number) => {
     if (closed || cols < 2 || rows < 2) return
-    size = { cols, rows }
+    targetCols = cols
+    targetRows = rows
     if (resizing) return
     resizing = true
     void (async () => {
       try {
         for (;;) {
-          const next = size
-          if (closed || !next || `${next.cols}x${next.rows}` === sent) break
-          sent = `${next.cols}x${next.rows}`
+          if (closed || targetCols < 2 || targetRows < 2) break
+          if (targetCols === sentCols && targetRows === sentRows) break
+          const nextCols = targetCols
+          const nextRows = targetRows
+          sentCols = nextCols
+          sentRows = nextRows
           await input.send({
             v: 1,
             operation: 'dev.terminal.resize',
-            body: { terminalId, expectedGeneration: generation, ...next },
+            body: { terminalId, expectedGeneration: generation, cols: nextCols, rows: nextRows },
             resource: { kind: 'terminal', id: terminalId, generation },
           })
         }
       } catch {
         // The program keeps its size; the next real change of size asks again.
-        sent = ''
+        sentCols = 0
+        sentRows = 0
       } finally {
         resizing = false
       }
@@ -247,35 +264,61 @@ export function pasteNeedsConfirmation(text: string): boolean {
 
 /** Pasted text as the terminal takes it, with every control character but tabs and newlines gone. */
 export function pasteInput(text: string, bracketed: boolean): string {
-  const clean = [...text.replaceAll('\r\n', '\r').replaceAll('\n', '\r')]
-    .filter((char) => {
-      const code = char.codePointAt(0)!
-      return (
-        code === 0x09 ||
-        code === 0x0d ||
-        (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f))
-      )
-    })
-    .join('')
+  let clean = ''
+  let start = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code === 0x0d) {
+      if (index + 1 < text.length && text.charCodeAt(index + 1) === 0x0a) {
+        clean += text.slice(start, index + 1)
+        start = index + 2
+        index += 1
+      }
+      continue
+    }
+    if (code === 0x0a) {
+      clean += `${text.slice(start, index)}\r`
+      start = index + 1
+      continue
+    }
+    if ((code < 0x20 && code !== 0x09) || (code >= 0x7f && code <= 0x9f)) {
+      clean += text.slice(start, index)
+      start = index + 1
+    }
+  }
+  if (start > 0) clean += text.slice(start)
+  else clean = text
   return bracketed ? `\u001b[200~${clean}\u001b[201~` : clean
 }
 
 export type TouchKey = 'esc' | 'tab' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'enter'
 
+const NORMAL_TOUCH_KEYS: Readonly<Record<TouchKey, string>> = {
+  esc: '\u001b',
+  tab: '\t',
+  enter: '\r',
+  up: '\u001b[A',
+  down: '\u001b[B',
+  right: '\u001b[C',
+  left: '\u001b[D',
+  home: '\u001b[H',
+  end: '\u001b[F',
+}
+const APPLICATION_TOUCH_KEYS: Readonly<Record<TouchKey, string>> = {
+  esc: '\u001b',
+  tab: '\t',
+  enter: '\r',
+  up: '\u001bOA',
+  down: '\u001bOB',
+  right: '\u001bOC',
+  left: '\u001bOD',
+  home: '\u001bOH',
+  end: '\u001bOF',
+}
+
 /** The bytes a touch key sends, in the cursor mode the program asked for. */
 export function touchKeyInput(key: TouchKey, applicationCursor: boolean): string {
-  const cursor = applicationCursor ? '\u001bO' : '\u001b['
-  return {
-    esc: '\u001b',
-    tab: '\t',
-    enter: '\r',
-    up: `${cursor}A`,
-    down: `${cursor}B`,
-    right: `${cursor}C`,
-    left: `${cursor}D`,
-    home: `${cursor}H`,
-    end: `${cursor}F`,
-  }[key]
+  return (applicationCursor ? APPLICATION_TOUCH_KEYS : NORMAL_TOUCH_KEYS)[key]
 }
 
 /** Typed text with a sticky Ctrl or Alt applied to its first character, as a keyboard sends it. */
