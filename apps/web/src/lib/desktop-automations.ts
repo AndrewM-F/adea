@@ -16,6 +16,7 @@ import type {
   AutomationOutputValues,
   AutomationRun,
   AutomationRunState,
+  AutomationSchedule,
   AutomationSkipReason,
   AutomationSpec,
   AutomationStep,
@@ -30,23 +31,24 @@ import type {
 import { invoke } from './desktop-bridge'
 
 type Fields = Record<string, unknown>
-const RUN_STATES: readonly AutomationRunState[] = [
+type Writable<T> = { -readonly [K in keyof T]: T[K] }
+const RUN_STATES: ReadonlySet<unknown> = new Set<AutomationRunState>([
   'queued',
   'running',
   'succeeded',
   'failed',
   'cancelled',
   'skipped',
-]
+])
 /** Who the agent host names as having paused a run whose agent step met a used-up budget. */
 const BUDGET_PAUSER = 'workspace-budget'
-const SKIP_REASONS: readonly AutomationSkipReason[] = [
+const SKIP_REASONS: ReadonlySet<unknown> = new Set<AutomationSkipReason>([
   'overlap',
   'concurrency_limit',
   'expired',
   'precheck',
   'background_paused',
-]
+])
 
 function record(value: unknown): Fields {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
@@ -63,7 +65,9 @@ const count = (value: unknown): number => {
   return value
 }
 const optionalText = (value: unknown) => (typeof value === 'string' ? value : undefined)
-const STEP_STATES: readonly AutomationStepRunState[] = [
+const optionalRecord = (value: unknown): Fields | undefined =>
+  value === undefined ? undefined : record(value)
+const STEP_STATES: ReadonlySet<unknown> = new Set<AutomationStepRunState>([
   'pending',
   'waiting',
   'running',
@@ -71,223 +75,229 @@ const STEP_STATES: readonly AutomationStepRunState[] = [
   'failed',
   'cancelled',
   'skipped',
-]
-/** Optional text fields, kept only when present. */
-function texts<K extends string>(item: Fields, keys: readonly K[]): Partial<Record<K, string>> {
-  const out: Partial<Record<K, string>> = {}
-  for (const key of keys) {
-    const value = optionalText(item[key])
-    if (value !== undefined) out[key] = value
-  }
-  return out
-}
+])
 
 function decodeInput(value: unknown): AutomationInput {
   const item = record(value)
-  if (item.type !== 'string' && item.type !== 'number' && item.type !== 'boolean')
-    throw new Error('corrupt_state')
+  const type = item.type
+  if (type !== 'string' && type !== 'number' && type !== 'boolean') throw new Error('corrupt_state')
   const description = optionalText(item.description)
-  return {
+  const out: Writable<AutomationInput> = {
     name: text(item.name),
-    type: item.type,
+    type,
     required: item.required === true,
-    ...(description === undefined ? {} : { description }),
   }
+  if (description !== undefined) out.description = description
+  return out
 }
 
 function decodeOutputField(value: unknown): AutomationOutputField {
-  const { name, type, required, description } = decodeInput(value)
-  return { name, type, required, ...(description === undefined ? {} : { description }) }
+  return decodeInput(value)
 }
 
 /** A check step's check: its id and the values of its declared inputs. */
 function decodeCheck(value: unknown): AutomationCheck {
   const item = record(value)
+  const id = text(item.id)
+  const inputs = item.inputs
   return {
-    id: text(item.id),
-    inputs: item.inputs === undefined ? {} : decodeOutputValues(item.inputs),
+    id,
+    inputs: inputs === undefined ? {} : decodeOutputValues(inputs),
   }
 }
 
 function decodeStep(value: unknown): AutomationStep {
   const item = record(value)
-  if (item.kind !== 'agent' && item.kind !== 'approval' && item.kind !== 'check')
-    throw new Error('corrupt_state')
-  if (item.kind === 'check' && item.check === undefined) throw new Error('corrupt_state')
+  const kind = item.kind
+  if (kind !== 'agent' && kind !== 'approval' && kind !== 'check') throw new Error('corrupt_state')
+  const check = item.check
+  if (kind === 'check' && check === undefined) throw new Error('corrupt_state')
   const prompt = optionalText(item.prompt)
-  const output = item.output === undefined ? undefined : record(item.output)
-  if (output && !Array.isArray(output.fields)) throw new Error('corrupt_state')
-  const timeout = item.timeout === undefined ? undefined : record(item.timeout)
-  if (timeout && timeout.onTimeout !== 'fail' && timeout.onTimeout !== 'reject')
-    throw new Error('corrupt_state')
-  return {
+  const output = optionalRecord(item.output)
+  const fields = output === undefined ? undefined : output.fields
+  if (output && !Array.isArray(fields)) throw new Error('corrupt_state')
+  const timeout = optionalRecord(item.timeout)
+  const onTimeout = timeout?.onTimeout
+  if (timeout && onTimeout !== 'fail' && onTimeout !== 'reject') throw new Error('corrupt_state')
+  const reasonRequiredOn = item.reasonRequiredOn
+  const continueIf = item.continueIf
+  const out = {
     id: text(item.id),
     title: text(item.title),
-    kind: item.kind,
-    ...(prompt === undefined ? {} : { prompt }),
-    ...(item.kind === 'check' ? { check: decodeCheck(item.check) } : {}),
-    maxAttempts: count(item.maxAttempts),
-    ...(output ? { output: { fields: (output.fields as unknown[]).map(decodeOutputField) } } : {}),
-    ...(timeout
-      ? {
-          timeout: {
-            afterMinutes: count(timeout.afterMinutes),
-            onTimeout: timeout.onTimeout as 'fail' | 'reject',
-          },
-        }
-      : {}),
-    ...(Array.isArray(item.reasonRequiredOn) && item.reasonRequiredOn.includes('reject')
-      ? { reasonRequiredOn: ['reject' as const] }
-      : {}),
-    ...(typeof item.continueIf === 'string' ? { continueIf: item.continueIf } : {}),
+    kind,
+  } as Writable<AutomationStep>
+  if (prompt !== undefined) out.prompt = prompt
+  if (kind === 'check') out.check = decodeCheck(check)
+  out.maxAttempts = count(item.maxAttempts)
+  if (output) out.output = { fields: (fields as unknown[]).map(decodeOutputField) }
+  if (timeout) {
+    out.timeout = {
+      afterMinutes: count(timeout.afterMinutes),
+      onTimeout: onTimeout as 'fail' | 'reject',
+    }
   }
+  if (Array.isArray(reasonRequiredOn) && reasonRequiredOn.includes('reject'))
+    out.reasonRequiredOn = ['reject']
+  if (typeof continueIf === 'string') out.continueIf = continueIf
+  return out
 }
 
 /** Reported output values: text, finite numbers, and true or false only. */
 function decodeOutputValues(value: unknown): AutomationOutputValues {
+  const source = record(value)
   const out: Record<string, string | number | boolean> = {}
-  for (const [name, entry] of Object.entries(record(value))) {
-    if (
-      typeof entry !== 'string' &&
-      typeof entry !== 'boolean' &&
-      !(typeof entry === 'number' && Number.isFinite(entry))
-    )
+  for (const name in source) {
+    if (!Object.hasOwn(source, name)) continue
+    const entry = source[name]
+    const type = typeof entry
+    if (type === 'string' || type === 'boolean') {
+      out[name] = entry as string | boolean
+    } else if (type === 'number' && Number.isFinite(entry)) {
+      out[name] = entry as number
+    } else {
       throw new Error('corrupt_state')
-    out[name] = entry
+    }
   }
   return out
 }
 
 function decodeSpec(value: unknown): AutomationSpec {
   const item = record(value)
-  if (!Array.isArray(item.inputs) || !Array.isArray(item.steps)) throw new Error('corrupt_state')
+  const inputs = item.inputs
+  const steps = item.steps
+  if (!Array.isArray(inputs) || !Array.isArray(steps)) throw new Error('corrupt_state')
   const description = optionalText(item.description)
-  const schedule = item.schedule === undefined ? undefined : record(item.schedule)
-  return {
-    name: text(item.name),
-    ...(description === undefined ? {} : { description }),
-    inputs: item.inputs.map(decodeInput),
-    steps: item.steps.map(decodeStep),
-    ...(schedule
-      ? {
-          schedule: {
-            cron: text(schedule.cron),
-            timeZone: text(schedule.timeZone),
-            overlap: schedule.overlap === 'queue' ? 'queue' : 'skip',
-            ...(schedule.expireAfterMinutes === undefined
-              ? {}
-              : { expireAfterMinutes: count(schedule.expireAfterMinutes) }),
-          },
-        }
-      : {}),
-    maxConcurrentRuns: count(item.maxConcurrentRuns),
+  const schedule = optionalRecord(item.schedule)
+  const out = { name: text(item.name) } as Writable<AutomationSpec>
+  if (description !== undefined) out.description = description
+  out.inputs = inputs.map(decodeInput)
+  out.steps = steps.map(decodeStep)
+  if (schedule) {
+    const scheduleOut: Writable<AutomationSchedule> = {
+      cron: text(schedule.cron),
+      timeZone: text(schedule.timeZone),
+      overlap: schedule.overlap === 'queue' ? 'queue' : 'skip',
+    }
+    const expireAfterMinutes = schedule.expireAfterMinutes
+    if (expireAfterMinutes !== undefined) scheduleOut.expireAfterMinutes = count(expireAfterMinutes)
+    out.schedule = scheduleOut
   }
+  out.maxConcurrentRuns = count(item.maxConcurrentRuns)
+  return out
 }
+
+const BUILT_IN_KINDS: ReadonlySet<unknown> = new Set<AutomationBuiltInKind>([
+  'morning-brief',
+  'check-ins',
+])
+const VERDICTS: ReadonlySet<unknown> = new Set(['quiet', 'actionable', 'failure'])
 
 export function decodeAutomation(value: unknown): Automation {
   const item = record(value)
-  const approval = item.approval === undefined ? undefined : record(item.approval)
+  const approval = optionalRecord(item.approval)
   const nextRunAt = optionalText(item.nextRunAt)
-  const webhook = item.webhook === undefined ? undefined : record(item.webhook)
-  return {
+  const webhook = optionalRecord(item.webhook)
+  const origin = item.origin
+  const out: Writable<Automation> = {
     automationId: text(item.automationId ?? item.workflowId),
     version: count(item.version),
     spec: decodeSpec(item.spec),
     specDigest: text(item.specDigest),
     updatedAt: text(item.updatedAt),
-    ...(approval
-      ? {
-          approval: {
-            version: count(approval.version),
-            specDigest: text(approval.specDigest),
-            approvedAt: text(approval.approvedAt),
-          },
-        }
-      : {}),
-    ...(nextRunAt === undefined ? {} : { nextRunAt }),
-    ...(webhook ? { webhook: { configuredAt: text(webhook.configuredAt) } } : {}),
-    ...(item.origin === 'built-in' ? { builtIn: true as const } : {}),
-    ...(item.origin === 'built-in' && BUILT_IN_KINDS.includes(item.builtIn as AutomationBuiltInKind)
-      ? { builtInKind: item.builtIn as AutomationBuiltInKind }
-      : {}),
   }
+  if (approval) {
+    out.approval = {
+      version: count(approval.version),
+      specDigest: text(approval.specDigest),
+      approvedAt: text(approval.approvedAt),
+    }
+  }
+  if (nextRunAt !== undefined) out.nextRunAt = nextRunAt
+  if (webhook) out.webhook = { configuredAt: text(webhook.configuredAt) }
+  if (origin === 'built-in') {
+    out.builtIn = true
+    const builtInKind = item.builtIn
+    if (BUILT_IN_KINDS.has(builtInKind)) out.builtInKind = builtInKind as AutomationBuiltInKind
+  }
+  return out
 }
-
-const BUILT_IN_KINDS: readonly AutomationBuiltInKind[] = ['morning-brief', 'check-ins']
-const VERDICTS = ['quiet', 'actionable', 'failure'] as const
 
 function decodeStepRun(value: unknown): AutomationStepRun {
   const item = record(value)
-  if (item.kind !== 'agent' && item.kind !== 'approval' && item.kind !== 'check')
-    throw new Error('corrupt_state')
-  if (!STEP_STATES.includes(item.state as AutomationStepRunState)) throw new Error('corrupt_state')
-  return {
+  const kind = item.kind
+  if (kind !== 'agent' && kind !== 'approval' && kind !== 'check') throw new Error('corrupt_state')
+  const state = item.state
+  if (!STEP_STATES.has(state)) throw new Error('corrupt_state')
+  const out: Writable<AutomationStepRun> = {
     stepId: text(item.stepId),
-    kind: item.kind,
-    state: item.state as AutomationStepRunState,
+    kind,
+    state: state as AutomationStepRunState,
     attempts: count(item.attempts),
-    ...(item.releases === undefined ? {} : { releases: count(item.releases) }),
-    ...texts(item, [
-      'startedAt',
-      'waitingSince',
-      'finishedAt',
-      'summary',
-      'outputReference',
-      'failureCode',
-    ] as const),
-    ...(item.output === undefined ? {} : { output: decodeOutputValues(item.output) }),
-    ...(VERDICTS.includes(item.verdict as (typeof VERDICTS)[number])
-      ? { verdict: item.verdict as (typeof VERDICTS)[number] }
-      : {}),
   }
+  const releases = item.releases
+  if (releases !== undefined) out.releases = count(releases)
+  const startedAt = optionalText(item.startedAt)
+  if (startedAt !== undefined) out.startedAt = startedAt
+  const waitingSince = optionalText(item.waitingSince)
+  if (waitingSince !== undefined) out.waitingSince = waitingSince
+  const finishedAt = optionalText(item.finishedAt)
+  if (finishedAt !== undefined) out.finishedAt = finishedAt
+  const summary = optionalText(item.summary)
+  if (summary !== undefined) out.summary = summary
+  const outputReference = optionalText(item.outputReference)
+  if (outputReference !== undefined) out.outputReference = outputReference
+  const failureCode = optionalText(item.failureCode)
+  if (failureCode !== undefined) out.failureCode = failureCode
+  const output = item.output
+  if (output !== undefined) out.output = decodeOutputValues(output)
+  const verdict = item.verdict
+  if (VERDICTS.has(verdict)) out.verdict = verdict as NonNullable<AutomationStepRun['verdict']>
+  return out
 }
 
 export function decodeAutomationRun(value: unknown): AutomationRun {
   const item = record(value)
-  if (!RUN_STATES.includes(item.state as AutomationRunState)) throw new Error('corrupt_state')
-  if (item.trigger !== 'manual' && item.trigger !== 'schedule' && item.trigger !== 'webhook')
+  const state = item.state
+  if (!RUN_STATES.has(state)) throw new Error('corrupt_state')
+  const trigger = item.trigger
+  if (trigger !== 'manual' && trigger !== 'schedule' && trigger !== 'webhook')
     throw new Error('corrupt_state')
-  const paused = item.paused === undefined ? undefined : record(item.paused)
-  const failure = item.failure === undefined ? undefined : record(item.failure)
-  if (item.steps !== undefined && !Array.isArray(item.steps)) throw new Error('corrupt_state')
+  const paused = optionalRecord(item.paused)
+  const failure = optionalRecord(item.failure)
+  const steps = item.steps
+  if (steps !== undefined && !Array.isArray(steps)) throw new Error('corrupt_state')
   const failedStep = failure ? optionalText(failure.stepId) : undefined
-  if (
-    item.skipReason !== undefined &&
-    !SKIP_REASONS.includes(item.skipReason as AutomationSkipReason)
-  )
-    throw new Error('corrupt_state')
-  return {
+  const skipReason = item.skipReason
+  if (skipReason !== undefined && !SKIP_REASONS.has(skipReason)) throw new Error('corrupt_state')
+  const out: Writable<AutomationRun> = {
     runId: text(item.runId),
     automationId: text(item.automationId ?? item.workflowId),
     version: count(item.version),
-    trigger: item.trigger,
-    state: item.state as AutomationRunState,
+    trigger,
+    state: state as AutomationRunState,
     createdAt: text(item.createdAt),
     updatedAt: text(item.updatedAt),
-    ...texts(item, ['scheduledFor', 'finishedAt'] as const),
-    ...(paused
-      ? {
-          paused: {
-            at: text(paused.at),
-            // The agent host names itself as the pauser when the spend budget is used up.
-            ...(paused.by === BUDGET_PAUSER ? { budget: true as const } : {}),
-          },
-        }
-      : {}),
-    ...(Array.isArray(item.steps) ? { steps: item.steps.map(decodeStepRun) } : {}),
-    ...(failure
-      ? {
-          failure: {
-            code: text(failure.code),
-            ...(failedStep === undefined ? {} : { stepId: failedStep }),
-          },
-        }
-      : {}),
-    ...(item.skipReason === undefined
-      ? {}
-      : { skipReason: item.skipReason as AutomationSkipReason }),
-    ...(item.coalesced === undefined ? {} : { coalesced: count(item.coalesced) }),
   }
+  const scheduledFor = optionalText(item.scheduledFor)
+  if (scheduledFor !== undefined) out.scheduledFor = scheduledFor
+  const finishedAt = optionalText(item.finishedAt)
+  if (finishedAt !== undefined) out.finishedAt = finishedAt
+  if (paused) {
+    const pausedOut: Writable<NonNullable<AutomationRun['paused']>> = { at: text(paused.at) }
+    // The agent host names itself as the pauser when the spend budget is used up.
+    if (paused.by === BUDGET_PAUSER) pausedOut.budget = true
+    out.paused = pausedOut
+  }
+  if (Array.isArray(steps)) out.steps = steps.map(decodeStepRun)
+  if (failure) {
+    const failureOut: Writable<NonNullable<AutomationRun['failure']>> = { code: text(failure.code) }
+    if (failedStep !== undefined) failureOut.stepId = failedStep
+    out.failure = failureOut
+  }
+  if (skipReason !== undefined) out.skipReason = skipReason as AutomationSkipReason
+  const coalesced = item.coalesced
+  if (coalesced !== undefined) out.coalesced = count(coalesced)
+  return out
 }
 
 function decodeEndpoint(value: unknown): AutomationWebhookEndpoint {
@@ -300,56 +310,58 @@ function decodeEndpoint(value: unknown): AutomationWebhookEndpoint {
 }
 
 function decodeStepWorker(value: Fields): AutomationStepWorker {
-  const current = value.current === undefined ? undefined : record(value.current)
-  const last = value.last === undefined ? undefined : record(value.last)
-  if (last && last.outcome !== 'succeeded' && last.outcome !== 'failed')
-    throw new Error('corrupt_state')
+  const current = optionalRecord(value.current)
+  const last = optionalRecord(value.last)
+  const outcome = last?.outcome
+  if (last && outcome !== 'succeeded' && outcome !== 'failed') throw new Error('corrupt_state')
   const failureCode = last ? optionalText(last.failureCode) : undefined
-  return {
-    enabled: value.enabled === true,
-    ...texts(value, ['worktreeId'] as const),
-    ...(value.builtInsContained === true ? { builtInsContained: true } : {}),
-    ...(typeof value.briefSources === 'number' && value.briefSources >= 0
-      ? { briefSources: value.briefSources }
-      : {}),
-    ...(current
-      ? {
-          current: {
-            runId: text(current.runId),
-            stepId: text(current.stepId),
-            title: text(current.title),
-            startedAt: text(current.startedAt),
-          },
-        }
-      : {}),
-    ...(last
-      ? {
-          last: {
-            runId: text(last.runId),
-            stepId: text(last.stepId),
-            title: text(last.title),
-            outcome: last.outcome as 'succeeded' | 'failed',
-            at: text(last.at),
-            ...(failureCode === undefined ? {} : { failureCode }),
-          },
-        }
-      : {}),
+  const out: Writable<AutomationStepWorker> = { enabled: value.enabled === true }
+  const worktreeId = optionalText(value.worktreeId)
+  if (worktreeId !== undefined) out.worktreeId = worktreeId
+  if (value.builtInsContained === true) out.builtInsContained = true
+  const briefSources = value.briefSources
+  if (typeof briefSources === 'number' && briefSources >= 0) out.briefSources = briefSources
+  if (current) {
+    out.current = {
+      runId: text(current.runId),
+      stepId: text(current.stepId),
+      title: text(current.title),
+      startedAt: text(current.startedAt),
+    }
   }
+  if (last) {
+    const lastOut: Writable<NonNullable<AutomationStepWorker['last']>> = {
+      runId: text(last.runId),
+      stepId: text(last.stepId),
+      title: text(last.title),
+      outcome: outcome as 'succeeded' | 'failed',
+      at: text(last.at),
+    }
+    if (failureCode !== undefined) lastOut.failureCode = failureCode
+    out.last = lastOut
+  }
+  return out
 }
 
 /** The host's `{ background, finishing }` answer (adea#442). */
 function decodeBackgroundWork(value: unknown): BackgroundWorkHold {
   const answer = record(value)
   const item = record(answer.background)
-  if (item.state !== 'running' && item.state !== 'paused') throw new Error('corrupt_state')
-  if (typeof item.lead !== 'boolean') throw new Error('corrupt_state')
-  return {
-    state: item.state,
+  const state = item.state
+  if (state !== 'running' && state !== 'paused') throw new Error('corrupt_state')
+  const lead = item.lead
+  if (typeof lead !== 'boolean') throw new Error('corrupt_state')
+  const out: Writable<BackgroundWorkHold> = {
+    state,
     revision: count(item.revision),
-    lead: item.lead,
+    lead,
     finishing: count(answer.finishing),
-    ...texts(item, ['pausedAt', 'resumedAt'] as const),
   }
+  const pausedAt = optionalText(item.pausedAt)
+  if (pausedAt !== undefined) out.pausedAt = pausedAt
+  const resumedAt = optionalText(item.resumedAt)
+  if (resumedAt !== undefined) out.resumedAt = resumedAt
+  return out
 }
 
 function decodeCheckout(value: unknown): AutomationCheckout {
