@@ -53,7 +53,14 @@ export function createDesktopAccountDeletion<Session extends CheckedSession>(
   }>
 ): DesktopAccountDeletion {
   return Object.freeze({
-    open: async () => options.openExternal(options.url()),
+    open() {
+      try {
+        // Keep the native-Promise contract without an async wrapper allocation for a native promise.
+        return Promise.resolve(options.openExternal(options.url()))
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    },
     async check() {
       const checked = options.session()
       if (!checked) return 'stale'
