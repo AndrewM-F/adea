@@ -3,7 +3,18 @@ import type {
   ThreadReadStateSummary,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
@@ -12,8 +23,8 @@ import {
   admissionFromRow,
   admissionInForce,
   audienceGrantFromRow,
-  type GroupHistoryAccess,
   channelIsAmongGroups,
+  type GroupHistoryAccess,
   groupChannelIdsInForce,
   groupHistoryAccessByUser,
   groupHistoryMessageAndThreadVisibleCondition,
@@ -49,6 +60,46 @@ type Database = AgentHqDatabase | AgentHqTransaction
 
 /** A column of the read state's per-thread reply aggregate. */
 const aggregated = (column: string) => sql.raw(`thread_aggregate.${column}`)
+
+/** Shared empty thread list: a channel without threads gets the same frozen [] each read. */
+const EMPTY_THREADS: readonly ThreadReadStateSummary[] = Object.freeze([])
+
+/** Whether a group message's sequence is inside the bound threshold map for its channel. */
+const messageVisible = (thresholds: SQLWrapper, channelId: SQL, sequence: SQL) =>
+  sql`coalesce(${sequence} >= (${thresholds} ->> ${channelId}::text)::bigint, false)`
+
+/** Bound group history predicates for one read, built once from the admissions map. */
+function readStateGroupScope(
+  database: Database,
+  historyAccess: ReadonlyMap<string, GroupHistoryAccess>
+) {
+  if (!historyAccess.size) return undefined
+  const groupIds: Record<string, boolean> = {}
+  const historyThresholds: Record<string, number> = {}
+  const summaryThresholds: Record<string, number> = {}
+  for (const [channelId, history] of historyAccess) {
+    const key = channelId.toLowerCase()
+    groupIds[key] = true
+    historyThresholds[key] = history.includesEarlierHistory ? 0 : history.joinedSequence
+    summaryThresholds[key] = history.includesEarlierSummary ? 0 : history.joinedSequence
+  }
+  const cte = database.$with('read_state_scope', {
+    groupIds: sql<Record<string, boolean>>`group_ids`.as('group_ids'),
+    historyThresholds: sql<Record<string, number>>`history_thresholds`.as('history_thresholds'),
+    summaryThresholds: sql<Record<string, number>>`summary_thresholds`.as('summary_thresholds'),
+  }).as(sql`select
+      ${JSON.stringify(groupIds)}::jsonb as group_ids,
+      ${JSON.stringify(historyThresholds)}::jsonb as history_thresholds,
+      ${JSON.stringify(summaryThresholds)}::jsonb as summary_thresholds`)
+  return {
+    cte,
+    columns: {
+      groupIds: cte.groupIds,
+      historyThresholds: cte.historyThresholds,
+      summaryThresholds: cte.summaryThresholds,
+    },
+  }
+}
 
 // Active channels the principal can see: workspace-visible or listing them as
 // a participant (groups by canonical admission), outside every hidden project.
@@ -137,7 +188,7 @@ async function lockCurrentGroupChannelIdsForReadStateWrite(
       and(
         eq(channels.workspaceId, workspaceId),
         eq(channels.kind, 'group'),
-        inArray(channels.id, [...channelIds])
+        sql`${channels.id} = any(${sql.param([...channelIds])}::uuid[])`
       )
     )
     .orderBy(asc(channels.id))
@@ -163,7 +214,7 @@ async function lockCurrentGroupChannelIdsForReadStateWrite(
             and ${legacyAudienceQuarantine.principalKind} = ${groupAdmissions.principalKind}
             and ${legacyAudienceQuarantine.principalId} = ${groupAdmissions.userId}
         )`,
-        inArray(groupAdmissions.channelId, activeGroupIds)
+        sql`${groupAdmissions.channelId} = any(${sql.param(activeGroupIds)}::uuid[])`
       )
     )
     .orderBy(
@@ -180,8 +231,8 @@ async function lockCurrentGroupChannelIdsForReadStateWrite(
         .where(
           and(
             eq(groupAudienceGrants.workspaceId, workspaceId),
-            inArray(groupAudienceGrants.channelId, activeGroupIds),
-            inArray(groupAudienceGrants.grantId, grantIds)
+            sql`${groupAudienceGrants.channelId} = any(${sql.param(activeGroupIds)}::uuid[])`,
+            sql`${groupAudienceGrants.grantId} = any(${sql.param(grantIds)}::text[])`
           )
         )
         .orderBy(asc(groupAudienceGrants.channelId), asc(groupAudienceGrants.grantId))
@@ -194,18 +245,21 @@ async function lockCurrentGroupChannelIdsForReadStateWrite(
       .where(
         and(
           eq(groupSharingGrants.workspaceId, workspaceId),
-          inArray(groupSharingGrants.channelId, activeGroupIds)
+          sql`${groupSharingGrants.channelId} = any(${sql.param(activeGroupIds)}::uuid[])`
         )
       )
       .orderBy(asc(groupSharingGrants.channelId), asc(groupSharingGrants.grantId))
       .for('update')
-  const grantByBinding = new Map(
-    grants.map((grant) => [JSON.stringify([grant.channelId, grant.grantId]), grant])
-  )
+  const grantsByChannel = new Map<string, Map<string, (typeof grants)[number]>>()
+  for (const grant of grants) {
+    let byGrant = grantsByChannel.get(grant.channelId)
+    if (!byGrant) grantsByChannel.set(grant.channelId, (byGrant = new Map()))
+    byGrant.set(grant.grantId, grant)
+  }
   const now = new Date().toISOString()
   const inForceGroupIds = new Set<string>()
   for (const row of admissions) {
-    const grantRow = grantByBinding.get(JSON.stringify([row.channelId, row.authGrantId]))
+    const grantRow = grantsByChannel.get(row.channelId)?.get(row.authGrantId)
     const audienceGrant = grantRow ? audienceGrantFromRow(row.channelId, grantRow) : null
     const grantWindow = audienceGrant
       ? resolveAdmissionWindow(
@@ -259,7 +313,8 @@ async function requireChannel(
     database,
     principal.userId,
     new Date().toISOString(),
-    workspaceId
+    workspaceId,
+    { channelIds: [channelId] }
   )
   if (!inForce.has(channelId)) throw new Error('Read state unavailable')
   const locked = await lockCurrentGroupChannelIdsForReadStateWrite(
@@ -333,63 +388,56 @@ async function listReadStateForUserInSnapshot(
   ])
   const inForce = [...historyAccess.keys()]
   const channelReadFrontier = sql`coalesce(${channelReadStates.lastReadSequence}, 0)`
-  const groupChannelIds = [...historyAccess.keys()]
-  const visibleSummaryMessage = groupSummaryMessageVisibleCondition({
-    channelId: sql`${messages.channelId}`,
-    sequence: sql`${messages.sequence}`,
-    access: historyAccess,
-  })
+  const groupScope = readStateGroupScope(database, historyAccess)
+  const groupColumns = groupScope?.columns
+  const channelInGroups = (channelId: SQL) =>
+    groupColumns ? sql`(${groupColumns.groupIds} ? ${channelId}::text)` : sql`false`
+  const historyVisible = (channelId: SQL, sequence: SQL) =>
+    messageVisible(groupColumns!.historyThresholds, channelId, sequence)
+  const summaryVisible = (channelId: SQL, sequence: SQL) =>
+    messageVisible(groupColumns!.summaryThresholds, channelId, sequence)
   const topMessage = alias(messages, 'top_message')
-  const visibleSummaryTopLevel = groupChannelIds.length
+  // Both predicates below are applied only to top-level messages (thread root is null), where
+  // the shared thread-root gate is already satisfied. Summary visibility carries its own
+  // threshold; the exposed frontier also requires history visibility.
+  const visibleSummaryTopLevel = groupColumns
     ? sql`(
-        not ${channelIsAmongGroups(sql`${messages.channelId}`, groupChannelIds)}
-        or (
-          ${visibleSummaryMessage}
-          and ${groupHistoryMessageAndThreadVisibleCondition({
-            channelId: sql`${messages.channelId}`,
-            sequence: sql`${messages.sequence}`,
-            threadRootMessageId: sql`${messages.threadRootMessageId}`,
-            access: historyAccess,
-          })}
-        )
+        ${summaryVisible(sql`${messages.channelId}`, sql`${messages.sequence}`)}
+        and ${historyVisible(sql`${messages.channelId}`, sql`${messages.sequence}`)}
       )`
     : sql`true`
   // Earlier-summary sharing may expose unread aggregates without allowing the
   // reader to see earlier messages or use their sequences as a read frontier.
-  const aggregateVisibleSummaryTopLevel = groupChannelIds.length
-    ? sql`(
-        not ${channelIsAmongGroups(sql`${messages.channelId}`, groupChannelIds)}
-        or ${groupSummaryMessageAndThreadVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          threadRootMessageId: sql`${messages.threadRootMessageId}`,
-          access: historyAccess,
-        })}
-      )`
+  const aggregateVisibleSummaryTopLevel = groupColumns
+    ? summaryVisible(sql`${messages.channelId}`, sql`${messages.sequence}`)
     : sql`true`
   // The thread aggregate's reply visibility, for the replies of `table` (the messages table or an
-  // alias of it).
+  // alias of it). Replies always name a thread root, so both history and summary visibility are
+  // checked against the message and its root in one root lookup.
   const visibleGroupThreadReply = (table: {
     channelId: SQL
     sequence: SQL
     threadRootMessageId: SQL
   }) =>
-    groupChannelIds.length
+    groupColumns
       ? sql`(
-        not ${channelIsAmongGroups(table.channelId, groupChannelIds)}
+        not ${channelInGroups(table.channelId)}
         or (
-          ${groupHistoryMessageAndThreadVisibleCondition({
-            channelId: table.channelId,
-            sequence: table.sequence,
-            threadRootMessageId: table.threadRootMessageId,
-            access: historyAccess,
-          })}
-          and ${groupSummaryMessageAndThreadVisibleCondition({
-            channelId: table.channelId,
-            sequence: table.sequence,
-            threadRootMessageId: table.threadRootMessageId,
-            access: historyAccess,
-          })}
+          ${historyVisible(table.channelId, table.sequence)}
+          and ${summaryVisible(table.channelId, table.sequence)}
+          and exists (
+            select 1 from ${messages} as history_root
+            where history_root.id = ${table.threadRootMessageId}
+              and history_root.channel_id = ${table.channelId}
+              and ${historyVisible(
+                sql.raw('history_root.channel_id'),
+                sql.raw('history_root.sequence')
+              )}
+              and ${summaryVisible(
+                sql.raw('history_root.channel_id'),
+                sql.raw('history_root.sequence')
+              )}
+          )
         )
       )`
       : sql`true`
@@ -405,23 +453,46 @@ async function listReadStateForUserInSnapshot(
       and ${visibleSummaryTopLevel}
   ), 0) end`.mapWith(Number)
   const threadRoot = alias(messages, 'read_state_thread_root')
-  const threadAggregate = database
+  const threadBase = database
     .select({
       channelId: sql<string>`${messages.channelId}`.as('channel_id'),
       latestSequence: sql<number>`max(${messages.sequence})`.mapWith(Number).as('latest_sequence'),
-      replyCount: sql<number>`count(*)`.mapWith(Number).as('reply_count'),
+      lastReadSequence: sql<number | null>`${threadReadStates.lastReadSequence}`
+        .mapWith(threadReadStates.lastReadSequence)
+        .as('last_read_sequence'),
+      manuallyUnread: sql<boolean | null>`${threadReadStates.manuallyUnread}`
+        .mapWith(threadReadStates.manuallyUnread)
+        .as('manually_unread'),
+      readAt: sql<Date | null>`${threadReadStates.readAt}`
+        .mapWith(threadReadStates.readAt)
+        .as('read_at'),
       threadRootMessageId: sql<string>`${messages.threadRootMessageId}`.as(
         'thread_root_message_id'
       ),
+      unreadCount:
+        sql<number>`count(*) filter (where ${messages.sequence} > coalesce(${threadReadStates.lastReadSequence}, 0))`
+          .mapWith(Number)
+          .as('unread_count'),
+      updatedAt: sql<Date | null>`${threadReadStates.updatedAt}`
+        .mapWith(threadReadStates.updatedAt)
+        .as('updated_at'),
     })
     .from(messages)
+    .innerJoin(channels, eq(channels.id, messages.channelId))
+  const threadScoped = groupScope ? threadBase.crossJoin(groupScope.cte) : threadBase
+  const threadAggregate = threadScoped
+    .leftJoin(
+      threadReadStates,
+      and(
+        eq(threadReadStates.workspaceId, workspaceId),
+        eq(threadReadStates.userId, principal.userId),
+        eq(threadReadStates.threadRootMessageId, messages.threadRootMessageId)
+      )
+    )
     .where(
       and(
         eq(messages.workspaceId, workspaceId),
-        inArray(
-          messages.channelId,
-          accessibleChannelIds(database, workspaceId, principal, scope, inForce)
-        ),
+        accessibleChannelCondition(workspaceId, principal, scope, inForce),
         ...(channelIds ? [inArray(messages.channelId, [...channelIds])] : []),
         isNotNull(messages.threadRootMessageId),
         isNull(messages.deletedAt),
@@ -432,7 +503,14 @@ async function listReadStateForUserInSnapshot(
         })
       )
     )
-    .groupBy(messages.channelId, messages.threadRootMessageId)
+    .groupBy(
+      messages.channelId,
+      messages.threadRootMessageId,
+      threadReadStates.lastReadSequence,
+      threadReadStates.manuallyUnread,
+      threadReadStates.readAt,
+      threadReadStates.updatedAt
+    )
     .as('thread_aggregate')
   // The top-level messages past the read frontier, read once per channel: how many the reader
   // may count, and whether any of them is a reply (whose ancestry may hide it). The count names
@@ -461,100 +539,78 @@ async function listReadStateForUserInSnapshot(
       )
     )
     .as('unread_top_level')
-  const [channelRows, threadRows] = await Promise.all([
-    database
-      .select({
-        channelId: channels.id,
-        hasUnreadReply: sql<boolean>`coalesce(${unreadTopLevel.hasReply}, false)`.mapWith(Boolean),
-        lastReadSequence: channelReadStates.lastReadSequence,
-        latestTopLevelSequence: latestVisibleTopLevel,
-        manuallyUnread: channelReadStates.manuallyUnread,
-        readAt: channelReadStates.readAt,
-        topCreatedAt: topMessage.createdAt,
-        topId: topMessage.id,
-        topReplyToMessageId: topMessage.replyToMessageId,
-        topLevelUnreadCount: sql<number>`coalesce(${unreadTopLevel.count}, 0)`.mapWith(Number),
-        updatedAt: channelReadStates.updatedAt,
-      })
-      .from(channels)
-      .leftJoin(
-        channelReadStates,
-        and(
-          eq(channelReadStates.workspaceId, workspaceId),
-          eq(channelReadStates.userId, principal.userId),
-          eq(channelReadStates.channelId, channels.id)
-        )
+  const channelBase = (groupScope ? database.with(groupScope.cte) : database)
+    .select({
+      channelId: channels.id,
+      hasUnreadReply: sql<boolean>`coalesce(${unreadTopLevel.hasReply}, false)`.mapWith(Boolean),
+      lastReadSequence: channelReadStates.lastReadSequence,
+      latestTopLevelSequence: latestVisibleTopLevel,
+      manuallyUnread: channelReadStates.manuallyUnread,
+      readAt: channelReadStates.readAt,
+      topCreatedAt: topMessage.createdAt,
+      topId: topMessage.id,
+      topReplyToMessageId: topMessage.replyToMessageId,
+      topLevelUnreadCount: sql<number>`coalesce(${unreadTopLevel.count}, 0)`.mapWith(Number),
+      updatedAt: channelReadStates.updatedAt,
+    })
+    .from(channels)
+  const channelScoped = groupScope ? channelBase.crossJoin(groupScope.cte) : channelBase
+  const channelRowsQuery = channelScoped
+    .leftJoin(
+      channelReadStates,
+      and(
+        eq(channelReadStates.workspaceId, workspaceId),
+        eq(channelReadStates.userId, principal.userId),
+        eq(channelReadStates.channelId, channels.id)
       )
-      .leftJoinLateral(unreadTopLevel, sql`true`)
-      .leftJoin(
-        topMessage,
-        and(
-          eq(topMessage.channelId, channels.id),
-          eq(topMessage.workspaceId, workspaceId),
-          eq(topMessage.sequence, latestVisibleTopLevel),
-          isNull(topMessage.threadRootMessageId),
-          isNull(topMessage.deletedAt)
-        )
+    )
+    .leftJoinLateral(unreadTopLevel, sql`true`)
+    .leftJoin(
+      topMessage,
+      and(
+        eq(topMessage.channelId, channels.id),
+        eq(topMessage.workspaceId, workspaceId),
+        eq(topMessage.sequence, latestVisibleTopLevel),
+        isNull(topMessage.threadRootMessageId),
+        isNull(topMessage.deletedAt)
       )
-      .where(
-        and(
-          accessibleChannelCondition(workspaceId, principal, scope, inForce),
-          ...(channelIds ? [inArray(channels.id, [...channelIds])] : [])
-        )
+    )
+    .where(
+      and(
+        accessibleChannelCondition(workspaceId, principal, scope, inForce),
+        ...(channelIds ? [inArray(channels.id, [...channelIds])] : [])
       )
-      .orderBy(asc(channels.id)),
-    // Replies are grouped per thread first, from the thread index, so the root and read state are
-    // joined once per thread rather than once per reply. A thread's unread replies are counted
-    // only when its read frontier is behind its newest reply; a thread never read counts them all.
-    database
-      .select({
-        channelId: sql<string>`${aggregated('channel_id')}`,
-        lastReadSequence: threadReadStates.lastReadSequence,
-        latestSequence: sql<number>`${aggregated('latest_sequence')}`.mapWith(Number),
-        manuallyUnread: threadReadStates.manuallyUnread,
-        readAt: threadReadStates.readAt,
-        rootId: threadRoot.id,
-        rootReplyToMessageId: threadRoot.replyToMessageId,
-        threadRootMessageId: sql<string>`${aggregated('thread_root_message_id')}`,
-        unreadCount: sql<number>`case
-          when ${threadReadStates.lastReadSequence} is null then ${aggregated('reply_count')}
-          when ${threadReadStates.lastReadSequence} >= ${aggregated('latest_sequence')} then 0
-          else (
-            select count(*) from ${messages} as unread_reply
-            where unread_reply.workspace_id = ${workspaceId}
-              and unread_reply.channel_id = ${aggregated('channel_id')}
-              and unread_reply.thread_root_message_id = ${aggregated('thread_root_message_id')}
-              and unread_reply.sequence > ${threadReadStates.lastReadSequence}
-              and unread_reply.deleted_at is null
-              and ${visibleGroupThreadReply({
-                channelId: sql.raw('unread_reply.channel_id'),
-                sequence: sql.raw('unread_reply.sequence'),
-                threadRootMessageId: sql.raw('unread_reply.thread_root_message_id'),
-              })}
-          )
-        end`.mapWith(Number),
-        updatedAt: threadReadStates.updatedAt,
-      })
-      .from(threadAggregate)
-      .innerJoin(
-        threadRoot,
-        and(
-          sql`${threadRoot.id} = ${aggregated('thread_root_message_id')}`,
-          eq(threadRoot.workspaceId, workspaceId),
-          sql`${threadRoot.channelId} = ${aggregated('channel_id')}`,
-          isNull(threadRoot.threadRootMessageId),
-          isNull(threadRoot.deletedAt)
-        )
-      )
-      .leftJoin(
-        threadReadStates,
-        and(
-          eq(threadReadStates.workspaceId, workspaceId),
-          eq(threadReadStates.userId, principal.userId),
-          sql`${threadReadStates.threadRootMessageId} = ${aggregated('thread_root_message_id')}`
-        )
+    )
+    .orderBy(asc(channels.id))
+  const threadRowsQuery = (groupScope ? database.with(groupScope.cte) : database)
+    .select({
+      channelId: sql<string>`${aggregated('channel_id')}`,
+      lastReadSequence: sql<number | null>`${aggregated('last_read_sequence')}`.mapWith(
+        threadReadStates.lastReadSequence
       ),
-  ])
+      latestSequence: sql<number>`${aggregated('latest_sequence')}`.mapWith(Number),
+      manuallyUnread: sql<boolean | null>`${aggregated('manually_unread')}`.mapWith(
+        threadReadStates.manuallyUnread
+      ),
+      readAt: sql<Date | null>`${aggregated('read_at')}`.mapWith(threadReadStates.readAt),
+      rootId: threadRoot.id,
+      rootReplyToMessageId: threadRoot.replyToMessageId,
+      threadRootMessageId: sql<string>`${aggregated('thread_root_message_id')}`,
+      unreadCount: sql<number>`${aggregated('unread_count')}`.mapWith(Number),
+      updatedAt: sql<Date | null>`${aggregated('updated_at')}`.mapWith(threadReadStates.updatedAt),
+    })
+    .from(threadAggregate)
+    .innerJoin(
+      threadRoot,
+      and(
+        sql`${threadRoot.id} = ${aggregated('thread_root_message_id')}`,
+        eq(threadRoot.workspaceId, workspaceId),
+        sql`${threadRoot.channelId} = ${aggregated('channel_id')}`,
+        isNull(threadRoot.threadRootMessageId),
+        isNull(threadRoot.deletedAt)
+      )
+    )
+  const [channelRows, threadRows] = await Promise.all([channelRowsQuery, threadRowsQuery])
   if (!channelRows.length) return Object.freeze([])
 
   // Top-level replies count only while their whole ancestry is visible. The exposed frontier
@@ -625,63 +681,84 @@ async function listReadStateForUserInSnapshot(
     : new Map<string, number>()
 
   // A thread is shown, and counted, only while its root is visible to the reader. A hidden root
-  // leaves the thread out whole: its replies stay stored and its watermark is not touched.
-  const visibleThreadRoots = new Set(
-    (
-      await filterVisibleMessageRows(
-        database,
-        threadRows.map((row) => ({
-          id: row.rootId,
-          replyToMessageId: row.rootReplyToMessageId,
-          threadRootMessageId: null,
-        }))
-      )
-    ).map((row) => row.id)
-  )
-  const threadsByChannel = new Map<string, ThreadReadStateSummary[]>()
+  // leaves the thread out whole: its replies stay stored and its watermark is not touched. A
+  // top-level root needs no ancestry gate; only roots that are themselves replies are sent.
+  const visibleThreadRoots = new Set<string>()
+  const gatedThreadRoots: {
+    id: string
+    replyToMessageId: string | null
+    threadRootMessageId: null
+  }[] = []
+  for (const row of threadRows) {
+    if (row.rootReplyToMessageId === null) visibleThreadRoots.add(row.threadRootMessageId)
+    else
+      gatedThreadRoots.push({
+        id: row.rootId,
+        replyToMessageId: row.rootReplyToMessageId,
+        threadRootMessageId: null,
+      })
+  }
+  if (gatedThreadRoots.length)
+    for (const row of await filterVisibleMessageRows(database, gatedThreadRoots))
+      visibleThreadRoots.add(row.id)
+  const visibleThreads: { channelId: string; thread: ThreadReadStateSummary }[] = []
   for (const row of threadRows) {
     if (!visibleThreadRoots.has(row.threadRootMessageId)) continue
-    const thread: ThreadReadStateSummary = Object.freeze({
-      lastReadSequence: Math.min(row.lastReadSequence ?? 0, row.latestSequence),
-      latestSequence: row.latestSequence,
-      manuallyUnread: row.manuallyUnread ?? false,
-      ...(row.readAt ? { readAt: row.readAt.toISOString() } : {}),
-      threadRootMessageId: row.threadRootMessageId,
-      unreadCount: row.unreadCount,
-      ...(row.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : {}),
+    visibleThreads.push({
+      channelId: row.channelId,
+      thread: Object.freeze({
+        lastReadSequence: Math.min(row.lastReadSequence ?? 0, row.latestSequence),
+        latestSequence: row.latestSequence,
+        manuallyUnread: row.manuallyUnread ?? false,
+        ...(row.readAt ? { readAt: row.readAt.toISOString() } : {}),
+        threadRootMessageId: row.threadRootMessageId,
+        unreadCount: row.unreadCount,
+        ...(row.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : {}),
+      }),
     })
-    const bucket = threadsByChannel.get(row.channelId)
-    if (bucket) bucket.push(thread)
-    else threadsByChannel.set(row.channelId, [thread])
   }
+  // Sort all threads once, newest reply first with the root id tie-break. Buckets keep their
+  // relative order when appended, so each channel's list is already in output order.
+  visibleThreads.sort(
+    (left, right) =>
+      right.thread.latestSequence - left.thread.latestSequence ||
+      left.thread.threadRootMessageId.localeCompare(right.thread.threadRootMessageId)
+  )
+  const threadsByChannel = new Map<string, ThreadReadStateSummary[]>()
+  const threadUnreadByChannel = new Map<string, number>()
+  for (const { channelId, thread } of visibleThreads) {
+    const bucket = threadsByChannel.get(channelId)
+    if (bucket) bucket.push(thread)
+    else threadsByChannel.set(channelId, [thread])
+    threadUnreadByChannel.set(
+      channelId,
+      (threadUnreadByChannel.get(channelId) ?? 0) +
+        thread.unreadCount +
+        (thread.manuallyUnread ? 1 : 0)
+    )
+  }
+  for (const bucket of threadsByChannel.values()) Object.freeze(bucket)
 
   return Object.freeze(
     channelRows.map((row) => {
-      const threads = (threadsByChannel.get(row.channelId) ?? []).toSorted(
-        (left, right) =>
-          right.latestSequence - left.latestSequence ||
-          left.threadRootMessageId.localeCompare(right.threadRootMessageId)
-      )
-      const threadUnreadCount = threads.reduce(
-        (total, thread) => total + thread.unreadCount + (thread.manuallyUnread ? 1 : 0),
-        0
-      )
+      const threads = threadsByChannel.get(row.channelId) ?? EMPTY_THREADS
+      const frontier = frontiers.get(row.channelId) ?? 0
+      const latestActivityAt = activityByChannel.get(row.channelId)
       const manuallyUnread = row.manuallyUnread ?? false
       const topLevelUnreadCount = Math.max(
         0,
         row.topLevelUnreadCount - (hiddenByChannel.get(row.channelId) ?? 0)
       )
+      const threadUnreadCount = threadUnreadByChannel.get(row.channelId) ?? 0
       return Object.freeze({
         channelId: row.channelId,
-        latestTopLevelSequence: frontiers.get(row.channelId) ?? 0,
-        ...(activityByChannel.has(row.channelId)
-          ? { latestActivityAt: activityByChannel.get(row.channelId)!.toISOString() }
-          : {}),
-        lastReadSequence: Math.min(row.lastReadSequence ?? 0, frontiers.get(row.channelId) ?? 0),
+        latestTopLevelSequence: frontier,
+        ...(latestActivityAt ? { latestActivityAt: latestActivityAt.toISOString() } : {}),
+        lastReadSequence: Math.min(row.lastReadSequence ?? 0, frontier),
         manuallyUnread,
         ...(row.readAt ? { readAt: row.readAt.toISOString() } : {}),
         threadUnreadCount,
-        threads: Object.freeze(threads),
+        threads,
         topLevelUnreadCount,
         unread: manuallyUnread || topLevelUnreadCount > 0 || threadUnreadCount > 0,
         ...(row.updatedAt ? { updatedAt: row.updatedAt.toISOString() } : {}),
@@ -787,7 +864,11 @@ async function writeChannelState(
   isGroup: boolean
 ) {
   const [existing] = await transaction
-    .select()
+    .select({
+      lastReadSequence: channelReadStates.lastReadSequence,
+      manuallyUnread: channelReadStates.manuallyUnread,
+      readAt: channelReadStates.readAt,
+    })
     .from(channelReadStates)
     .where(
       and(
@@ -925,7 +1006,11 @@ export async function markThreadReadState(
         })
       : null
     const [root] = await transaction
-      .select()
+      .select({
+        id: messages.id,
+        replyToMessageId: messages.replyToMessageId,
+        threadRootMessageId: messages.threadRootMessageId,
+      })
       .from(messages)
       .where(
         and(
@@ -953,7 +1038,11 @@ export async function markThreadReadState(
     )
       throw new Error('Read state invalid')
     const [existing] = await transaction
-      .select()
+      .select({
+        lastReadSequence: threadReadStates.lastReadSequence,
+        manuallyUnread: threadReadStates.manuallyUnread,
+        readAt: threadReadStates.readAt,
+      })
       .from(threadReadStates)
       .where(
         and(
@@ -1064,63 +1153,93 @@ export async function markAllChannelsRead(
     // below is a fixed number of statements regardless of workspace size.
     const messageScope = and(
       eq(messages.workspaceId, workspaceId),
-      inArray(messages.channelId, channelIds),
+      sql`${messages.channelId} = any(${sql.param(channelIds)}::uuid[])`,
       isNull(messages.deletedAt)
     )
-    const [channelFrontiers, threadFrontiers, existingChannels, existingThreads] =
-      await Promise.all([
-        transaction
-          .select({
-            channelId: messages.channelId,
-            latest: sql<number>`max(${messages.sequence})`.mapWith(Number),
-          })
-          .from(messages)
-          .innerJoin(channels, eq(channels.id, messages.channelId))
-          .where(
-            and(
-              messageScope,
-              isNull(messages.threadRootMessageId),
-              sql`(${channels.kind} <> 'group' or ${visibleGroupTopLevel})`
-            )
+    const threadAggregate = transaction
+      .select({
+        channelId: messages.channelId,
+        threadRootMessageId: messages.threadRootMessageId,
+        latest: sql<number>`max(${messages.sequence})`.mapWith(Number).as('latest'),
+      })
+      .from(messages)
+      .innerJoin(channels, eq(channels.id, messages.channelId))
+      .where(
+        and(
+          messageScope,
+          isNotNull(messages.threadRootMessageId),
+          sql`(${channels.kind} <> 'group' or ${visibleGroupThread})`
+        )
+      )
+      .groupBy(messages.channelId, messages.threadRootMessageId)
+      .as('thread_frontiers')
+    const groupThreadChannel = channelIsAmongGroups(
+      sql`${threadAggregate.channelId}`,
+      historyAccess.keys()
+    )
+    const [channelFrontiers, threadFrontiers] = await Promise.all([
+      transaction
+        .select({
+          channelId: channels.id,
+          latest:
+            sql<number>`case when ${channels.kind} <> 'group' then ${channels.latestMessageSequence} else coalesce((
+            select max(${messages.sequence}) from ${messages}
+            where ${messages.workspaceId} = ${workspaceId}
+              and ${messages.channelId} = ${channels.id}
+              and ${messages.threadRootMessageId} is null
+              and ${messages.deletedAt} is null
+              and ${visibleGroupTopLevel}
+          ), 0) end`.mapWith(Number),
+          existingLastReadSequence: channelReadStates.lastReadSequence,
+          existingManuallyUnread: channelReadStates.manuallyUnread,
+        })
+        .from(channels)
+        .leftJoin(
+          channelReadStates,
+          and(
+            eq(channelReadStates.workspaceId, workspaceId),
+            eq(channelReadStates.userId, principal.userId),
+            eq(channelReadStates.channelId, channels.id)
           )
-          .groupBy(messages.channelId),
-        transaction
-          .select({
-            channelId: messages.channelId,
-            threadRootMessageId: messages.threadRootMessageId,
-            latest: sql<number>`max(${messages.sequence})`.mapWith(Number),
-          })
-          .from(messages)
-          .innerJoin(channels, eq(channels.id, messages.channelId))
-          .where(
-            and(
-              messageScope,
-              isNotNull(messages.threadRootMessageId),
-              sql`(${channels.kind} <> 'group' or ${visibleGroupThread})`
-            )
+        )
+        .where(
+          and(
+            eq(channels.workspaceId, workspaceId),
+            sql`${channels.id} = any(${sql.param(channelIds)}::uuid[])`
           )
-          .groupBy(messages.channelId, messages.threadRootMessageId),
-        transaction
-          .select()
-          .from(channelReadStates)
-          .where(
-            and(
-              eq(channelReadStates.workspaceId, workspaceId),
-              eq(channelReadStates.userId, principal.userId),
-              inArray(channelReadStates.channelId, channelIds)
+        ),
+      // A thread whose read state is already at the current frontier needs no write. Filtering
+      // here keeps unchanged mark-all reads from returning or rewriting every thread.
+      transaction
+        .select({
+          channelId: threadAggregate.channelId,
+          threadRootMessageId: threadAggregate.threadRootMessageId,
+          latest: sql<number>`${threadAggregate.latest}`.mapWith(Number),
+        })
+        .from(threadAggregate)
+        .leftJoin(
+          threadReadStates,
+          and(
+            eq(threadReadStates.workspaceId, workspaceId),
+            eq(threadReadStates.userId, principal.userId),
+            eq(threadReadStates.threadRootMessageId, threadAggregate.threadRootMessageId)
+          )
+        )
+        .where(
+          sql`(
+            ${threadReadStates.id} is null
+            or ${threadReadStates.manuallyUnread}
+            or (
+              ${groupThreadChannel}
+              and ${threadReadStates.lastReadSequence} <> ${threadAggregate.latest}
             )
-          ),
-        transaction
-          .select()
-          .from(threadReadStates)
-          .where(
-            and(
-              eq(threadReadStates.workspaceId, workspaceId),
-              eq(threadReadStates.userId, principal.userId),
-              inArray(threadReadStates.channelId, channelIds)
+            or (
+              not ${groupThreadChannel}
+              and ${threadReadStates.lastReadSequence} < ${threadAggregate.latest}
             )
-          ),
-      ])
+          )`
+        ),
+    ])
     const visibleChannelFrontiers = await readVisibleTopLevelFrontiers(
       transaction,
       channelFrontiers.map((row) => ({
@@ -1131,17 +1250,36 @@ export async function markAllChannelsRead(
       historyAccess
     )
 
-    const existingChannelById = new Map(existingChannels.map((row) => [row.channelId, row]))
-    const existingThreadByRoot = new Map(
-      existingThreads.map((row) => [row.threadRootMessageId, row])
-    )
+    const channelRowById = new Map(channelFrontiers.map((row) => [row.channelId, row]))
     const now = new Date()
-    const channelWrites: (typeof channelReadStates.$inferInsert)[] = []
-    const threadWrites: (typeof threadReadStates.$inferInsert)[] = []
+    const channelWrites: {
+      channelId: string
+      lastReadSequence: number
+      manuallyUnread: boolean
+      readAt: Date
+      userId: string
+      workspaceId: string
+    }[] = []
+    const threadWrites: {
+      channelId: string
+      lastReadSequence: number
+      manuallyUnread: boolean
+      readAt: Date
+      threadRootMessageId: string
+      userId: string
+      workspaceId: string
+    }[] = []
 
     for (const channelId of channelIds) {
       const latest = visibleChannelFrontiers.get(channelId) ?? 0
-      const existing = existingChannelById.get(channelId)
+      const row = channelRowById.get(channelId)
+      const existing =
+        row && row.existingLastReadSequence !== null
+          ? {
+              lastReadSequence: row.existingLastReadSequence,
+              manuallyUnread: row.existingManuallyUnread ?? false,
+            }
+          : undefined
       // The current visible window is the cap, even if a stale persisted
       // frontier was written before the participant's history narrowed.
       const lastReadSequence = latest
@@ -1166,37 +1304,48 @@ export async function markAllChannelsRead(
 
     // Mark-all does not run past a thread whose root the reader cannot see: its watermark stays,
     // so its replies are unread again when the root is visible.
-    const threadRootRows = await transaction
-      .select()
-      .from(messages)
-      .where(
-        and(
-          inArray(
-            messages.id,
-            threadFrontiers.flatMap((row) =>
-              row.threadRootMessageId ? [row.threadRootMessageId] : []
+    const threadRootIds = [
+      ...new Set(
+        threadFrontiers.flatMap((row) => (row.threadRootMessageId ? [row.threadRootMessageId] : []))
+      ),
+    ]
+    const threadRootRows = threadRootIds.length
+      ? await transaction
+          .select({
+            id: messages.id,
+            replyToMessageId: messages.replyToMessageId,
+            threadRootMessageId: messages.threadRootMessageId,
+          })
+          .from(messages)
+          .where(
+            and(
+              sql`${messages.id} = any(${sql.param(threadRootIds)}::uuid[])`,
+              isNull(messages.threadRootMessageId)
             )
-          ),
-          isNull(messages.threadRootMessageId)
-        )
-      )
-    const visibleThreadRoots = new Set(
-      (await filterVisibleMessageRows(transaction, threadRootRows)).map((row) => row.id)
-    )
+          )
+      : []
+    const visibleThreadRoots = new Set<string>()
+    const gatedThreadRoots: {
+      id: string
+      replyToMessageId: string | null
+      threadRootMessageId: null
+    }[] = []
+    for (const row of threadRootRows) {
+      if (row.replyToMessageId === null) visibleThreadRoots.add(row.id)
+      else
+        gatedThreadRoots.push({
+          id: row.id,
+          replyToMessageId: row.replyToMessageId,
+          threadRootMessageId: null,
+        })
+    }
+    if (gatedThreadRoots.length)
+      for (const row of await filterVisibleMessageRows(transaction, gatedThreadRoots))
+        visibleThreadRoots.add(row.id)
     for (const row of threadFrontiers) {
       if (!row.threadRootMessageId || !visibleThreadRoots.has(row.threadRootMessageId)) continue
-      const existing = existingThreadByRoot.get(row.threadRootMessageId)
       // Hidden roots have no visible thread frontier to advance or retain.
       const targetThreadSequence = row.latest ?? 0
-      const isGroup = historyAccess.has(row.channelId)
-      if (
-        existing &&
-        existing.manuallyUnread === false &&
-        (isGroup
-          ? existing.lastReadSequence === targetThreadSequence
-          : existing.lastReadSequence >= targetThreadSequence)
-      )
-        continue
       threadWrites.push({
         channelId: row.channelId,
         lastReadSequence: targetThreadSequence,
@@ -1208,87 +1357,95 @@ export async function markAllChannelsRead(
       })
     }
 
-    const groupChannelCaps = channelIds
-      .filter((channelId) => historyAccess.has(channelId))
-      .map((channelId) => ({
-        channelId,
-        latest: visibleChannelFrontiers.get(channelId) ?? 0,
+    const channelCaps = channelWrites
+      .filter((row) => historyAccess.has(row.channelId))
+      .map((row) => ({
+        channelId: row.channelId,
+        latest: visibleChannelFrontiers.get(row.channelId) ?? 0,
       }))
-    const groupThreadCaps = threadFrontiers.filter((row) => historyAccess.has(row.channelId))
-    const channelFrontierWrite = groupChannelCaps.length
-      ? sql`case
-          when excluded.channel_id in (${sql.join(
-            groupChannelCaps.map(({ channelId }) => sql`${channelId}::uuid`),
-            sql`, `
-          )}) then least(
-            greatest(${channelReadStates.lastReadSequence}, excluded.last_read_sequence),
-            case ${sql.join(
-              groupChannelCaps.map(
-                ({ channelId, latest }) =>
-                  sql`when excluded.channel_id = ${channelId}::uuid then ${latest}`
-              ),
-              sql` `
-            )} else 0 end
+    const threadCaps = threadWrites
+      .filter((row) => historyAccess.has(row.channelId))
+      .map((row) => ({
+        threadRootMessageId: row.threadRootMessageId,
+        latest: row.lastReadSequence,
+      }))
+    const channelCapMap = channelCaps.length
+      ? JSON.stringify(
+          Object.fromEntries(
+            channelCaps.map(({ channelId, latest }) => [channelId.toLowerCase(), latest])
           )
-          else greatest(${channelReadStates.lastReadSequence}, excluded.last_read_sequence)
-        end`
+        )
+      : undefined
+    const threadCapMap = threadCaps.length
+      ? JSON.stringify(
+          Object.fromEntries(
+            threadCaps.map(({ threadRootMessageId, latest }) => [
+              threadRootMessageId.toLowerCase(),
+              latest,
+            ])
+          )
+        )
+      : undefined
+    const channelFrontierWrite = channelCapMap
+      ? sql`least(
+          greatest(${channelReadStates.lastReadSequence}, excluded.last_read_sequence),
+          coalesce((${channelCapMap}::jsonb ->> excluded.channel_id::text)::bigint, 9223372036854775807)
+        )`
       : sql`greatest(${channelReadStates.lastReadSequence}, excluded.last_read_sequence)`
-    const threadFrontierWrite = groupThreadCaps.length
-      ? sql`case
-          when excluded.thread_root_message_id in (${sql.join(
-            groupThreadCaps.map(({ threadRootMessageId }) => sql`${threadRootMessageId}::uuid`),
-            sql`, `
-          )}) then least(
-            greatest(${threadReadStates.lastReadSequence}, excluded.last_read_sequence),
-            case ${sql.join(
-              groupThreadCaps.map(
-                ({ threadRootMessageId, latest }) =>
-                  sql`when excluded.thread_root_message_id = ${threadRootMessageId}::uuid then ${latest ?? 0}`
-              ),
-              sql` `
-            )} else 0 end
-          )
-          else greatest(${threadReadStates.lastReadSequence}, excluded.last_read_sequence)
-        end`
+    const threadFrontierWrite = threadCapMap
+      ? sql`least(
+          greatest(${threadReadStates.lastReadSequence}, excluded.last_read_sequence),
+          coalesce((${threadCapMap}::jsonb ->> excluded.thread_root_message_id::text)::bigint, 9223372036854775807)
+        )`
       : sql`greatest(${threadReadStates.lastReadSequence}, excluded.last_read_sequence)`
 
     if (channelWrites.length > 0) {
-      await transaction
-        .insert(channelReadStates)
-        .values(channelWrites)
-        .onConflictDoUpdate({
-          target: [
-            channelReadStates.workspaceId,
-            channelReadStates.userId,
-            channelReadStates.channelId,
-          ],
-          set: {
-            lastReadSequence: channelFrontierWrite,
-            manuallyUnread: false,
-            readAt: now,
-            updatedAt: now,
-            version: sql`${channelReadStates.version} + 1`,
-          },
-        })
+      const rows = JSON.stringify(channelWrites.map((row) => [row.channelId, row.lastReadSequence]))
+      await transaction.execute(sql`
+        insert into ${channelReadStates} (
+          workspace_id, user_id, channel_id, last_read_sequence, manually_unread, read_at
+        )
+        select
+          ${workspaceId}::uuid,
+          ${principal.userId}::uuid,
+          (value ->> 0)::uuid,
+          (value ->> 1)::bigint,
+          false,
+          ${now.toISOString()}::timestamptz
+        from jsonb_array_elements(${rows}::jsonb) as item(value)
+        on conflict (workspace_id, user_id, channel_id) do update set
+          last_read_sequence = ${channelFrontierWrite},
+          manually_unread = false,
+          read_at = excluded.read_at,
+          updated_at = excluded.read_at,
+          version = ${channelReadStates.version} + 1
+      `)
     }
     if (threadWrites.length > 0) {
-      await transaction
-        .insert(threadReadStates)
-        .values(threadWrites)
-        .onConflictDoUpdate({
-          target: [
-            threadReadStates.workspaceId,
-            threadReadStates.userId,
-            threadReadStates.threadRootMessageId,
-          ],
-          set: {
-            lastReadSequence: threadFrontierWrite,
-            manuallyUnread: false,
-            readAt: now,
-            updatedAt: now,
-            version: sql`${threadReadStates.version} + 1`,
-          },
-        })
+      const rows = JSON.stringify(
+        threadWrites.map((row) => [row.channelId, row.threadRootMessageId, row.lastReadSequence])
+      )
+      await transaction.execute(sql`
+        insert into ${threadReadStates} (
+          workspace_id, user_id, channel_id, thread_root_message_id,
+          last_read_sequence, manually_unread, read_at
+        )
+        select
+          ${workspaceId}::uuid,
+          ${principal.userId}::uuid,
+          (value ->> 0)::uuid,
+          (value ->> 1)::uuid,
+          (value ->> 2)::bigint,
+          false,
+          ${now.toISOString()}::timestamptz
+        from jsonb_array_elements(${rows}::jsonb) as item(value)
+        on conflict (workspace_id, user_id, thread_root_message_id) do update set
+          last_read_sequence = ${threadFrontierWrite},
+          manually_unread = false,
+          read_at = excluded.read_at,
+          updated_at = excluded.read_at,
+          version = ${threadReadStates.version} + 1
+      `)
     }
 
     if (channelWrites.length > 0 || threadWrites.length > 0)
