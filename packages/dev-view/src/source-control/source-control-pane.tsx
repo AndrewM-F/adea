@@ -457,14 +457,18 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       import('./attribution-model'),
       import('./attribution-evidence'),
     ])
+    if (!isLatest() || !sameWorktree(context)) return
     followHumanEvidence(model)
     if (!agentEvidence || agentEvidence.key !== key || Date.now() - agentEvidence.at > 15_000) {
       const read =
         sessions.length === 0
           ? { evidence: [], partial: false }
           : await loader.loadAgentEvidence({ service: props.runtime, scope: activeScope, sessions })
+      // A superseded read must not overwrite the current worktree’s cached evidence.
+      if (!isLatest() || !sameWorktree(context)) return
       agentEvidence = { key, at: Date.now(), ...read }
     }
+    const evidence = agentEvidence
     const human = model.loadHumanEvidence(
       browserStorage(),
       model.humanLedgerKey(activeScope, context.worktreeId),
@@ -473,6 +477,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const marks = new Map<string, LineAttribution>()
     for (const [index, hunk] of hunks.entries()) {
       const paths = [hunk.path.relativePath, ...(hunk.oldPath ? [hunk.oldPath.relativePath] : [])]
+      const scoped = model.attributionEvidenceForPaths(paths, evidence.evidence, human)
       for (const [at, line] of hunk.lines.entries()) {
         if (line.kind !== 'add') continue
         marks.set(
@@ -481,15 +486,14 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             text: line.text,
             digest: await model.lineDigest(line.text),
             paths,
-            agent: agentEvidence.evidence,
-            human,
+            ...scoped,
           })
         )
       }
     }
     if (!isLatest() || !sameWorktree(context)) return
     setAttribution(marks)
-    setAttributionPartial(agentEvidence.partial)
+    setAttributionPartial(evidence.partial)
   }
 
   /** Whether a hunk has a line the provenance filter keeps. */
