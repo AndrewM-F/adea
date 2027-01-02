@@ -26,7 +26,7 @@ import {
 
 import type { AgentHqDatabase, AgentHqTransaction } from '../connection'
 import { attachMessageContentRef } from '../content-refs'
-import { decideGroupHistoryRead } from '../group-participation-policy'
+import { decideGroupHistoryRead, decideGroupTurn } from '../group-participation-policy'
 import {
   admissionForParticipant,
   loadGroupRoster,
@@ -34,7 +34,7 @@ import {
 } from '../group-participation-store'
 import { canReferenceMessage, filterVisibleMessageRows } from '../message-visibility'
 import { requireProjectAccessScope } from '../project-access'
-import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
+import { hashPayload, stableKey } from '../stable-hash'
 import { reopenTasksForChannelMessage } from '../tasks'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
@@ -44,17 +44,15 @@ import {
   messageArtifactReferences,
   messageMentions,
   messages,
+  workspaceMemberships,
 } from '../schema'
 import { leadTurnIntents } from '../schema/lead-turns'
 import { requireChannelAccess, requireVisibleTask } from './channels'
 import {
   holdMessageAuthor,
-  assertGroupAuthorizationBound,
   requireGroupAgentSender,
-  requireGroupMutationStanding,
   requireGroupSender,
   requireGroupUserAdmission,
-  requireMembership,
   validateParticipants,
   validateSender,
 } from './shared'
@@ -70,19 +68,70 @@ import type {
 /** The keys the board's runner sends its prompts under (workspace-ui `task-agent-runner.ts`). */
 const TASK_RUNNER_MESSAGE_KEY = /^task-(?:run|follow-up):/
 
-/** Single-message convenience wrapper; page reads use the batched read instead. */
-export async function messageSummary(database: Database, row: MessageRow): Promise<MessageSummary> {
-  const reads = await readMessageChildReads(database, row.workspaceId, [row.id])
-  return messageSummaryFrom(row, reads.get(row.id) ?? { mentions: [], artifactIds: [] })
-}
-
 type MessageChildReads = Readonly<{
-  mentions: readonly (typeof messageMentions.$inferSelect)[]
+  mentions: readonly ConversationParticipantRef[]
   artifactIds: readonly string[]
 }>
 
+type MessageHistoryRow = Pick<
+  MessageRow,
+  | 'channelId'
+  | 'createdAt'
+  | 'id'
+  | 'replyToMessageId'
+  | 'sequence'
+  | 'threadRootMessageId'
+  | 'workspaceId'
+>
+
+const EMPTY_ARTIFACT_IDS: readonly string[] = Object.freeze([])
+const EMPTY_PARTICIPANTS: readonly ConversationParticipantRef[] = Object.freeze([])
+const EMPTY_CHILD_READS: MessageChildReads = Object.freeze({
+  artifactIds: EMPTY_ARTIFACT_IDS,
+  mentions: EMPTY_PARTICIPANTS,
+})
+
+/** Sort participant refs by the same canonical key as `compareByStableKey`, encoding each once. */
+function sortParticipantRefs(
+  participants: readonly ConversationParticipantRef[]
+): readonly ConversationParticipantRef[] {
+  if (participants.length === 0) return EMPTY_PARTICIPANTS
+  if (participants.length === 1) return Object.freeze([participants[0]!])
+  const keyed = participants.map((participant) => ({
+    key: stableKey(participant),
+    participant,
+  }))
+  keyed.sort((left, right) => left.key.localeCompare(right.key))
+  return Object.freeze(keyed.map(({ participant }) => participant))
+}
+
+/** De-duplicate mentions by canonical key and sort them, encoding each distinct mention once. */
+function normalizeMentions(
+  input: readonly ConversationParticipantRef[] | undefined
+): ConversationParticipantRef[] {
+  if (!input?.length) return []
+  const byKey = new Map<string, ConversationParticipantRef>()
+  for (const mention of input) byKey.set(stableKey(mention), mention)
+  const keyed = [...byKey].map(([key, participant]) => ({ key, participant }))
+  if (keyed.length === 1) return [keyed[0]!.participant]
+  keyed.sort((left, right) => left.key.localeCompare(right.key))
+  return keyed.map(({ participant }) => participant)
+}
+
+function sortedArtifactIds(ids: readonly string[]): readonly string[] {
+  if (ids.length === 0) return EMPTY_ARTIFACT_IDS
+  if (ids.length === 1) return Object.freeze([ids[0]!])
+  return Object.freeze(ids.toSorted())
+}
+
+/** Single-message convenience wrapper; page reads use the batched read instead. */
+export async function messageSummary(database: Database, row: MessageRow): Promise<MessageSummary> {
+  const reads = await readMessageChildReads(database, row.workspaceId, [row.id])
+  return messageSummaryFrom(row, reads.get(row.id) ?? EMPTY_CHILD_READS)
+}
+
 /**
- * Mention and artifact-reference reads for a whole page, in two queries.
+ * Mention and artifact-reference reads for a whole page, in one statement.
  * `listMessagesForUser` was 2 queries per message; the page is capped at 100,
  * so a full page cost ~204 round trips.
  */
@@ -93,54 +142,75 @@ async function readMessageChildReads(
 ): Promise<Map<string, MessageChildReads>> {
   const byMessage = new Map<
     string,
-    { mentions: (typeof messageMentions.$inferSelect)[]; artifactIds: string[] }
+    { mentions: ConversationParticipantRef[]; artifactIds: string[] }
   >()
-  if (messageIds.length === 0) return byMessage
-  for (const id of messageIds) byMessage.set(id, { mentions: [], artifactIds: [] })
-  const [mentionRows, artifactRows] = await Promise.all([
-    database
-      .select()
-      .from(messageMentions)
-      .where(
-        and(
-          eq(messageMentions.workspaceId, workspaceId),
-          inArray(messageMentions.messageId, [...messageIds])
-        )
-      ),
-    database
-      .select({
-        artifactId: messageArtifactReferences.artifactId,
-        messageId: messageArtifactReferences.messageId,
-      })
-      .from(messageArtifactReferences)
-      .where(
-        and(
-          eq(messageArtifactReferences.workspaceId, workspaceId),
-          inArray(messageArtifactReferences.messageId, [...messageIds])
-        )
+  if (messageIds.length === 0) return new Map()
+  const ids = [...messageIds]
+  const mentionQuery = database
+    .select({
+      agentId: messageMentions.agentId,
+      artifactId: sql<string | null>`null::uuid`,
+      kind: sql<'mention' | 'artifact'>`'mention'::text`,
+      messageId: messageMentions.messageId,
+      principalKind: sql<string | null>`${messageMentions.principalKind}::text`,
+      userId: messageMentions.userId,
+    })
+    .from(messageMentions)
+    .where(
+      and(eq(messageMentions.workspaceId, workspaceId), inArray(messageMentions.messageId, ids))
+    )
+  const artifactQuery = database
+    .select({
+      agentId: sql<string | null>`null::uuid`,
+      artifactId: messageArtifactReferences.artifactId,
+      kind: sql<'mention' | 'artifact'>`'artifact'::text`,
+      messageId: messageArtifactReferences.messageId,
+      principalKind: sql<string | null>`null::text`,
+      userId: sql<string | null>`null::uuid`,
+    })
+    .from(messageArtifactReferences)
+    .where(
+      and(
+        eq(messageArtifactReferences.workspaceId, workspaceId),
+        inArray(messageArtifactReferences.messageId, ids)
       )
-      .orderBy(asc(messageArtifactReferences.artifactId)),
-  ])
-  for (const row of mentionRows) byMessage.get(row.messageId)?.mentions.push(row)
-  for (const row of artifactRows) byMessage.get(row.messageId)?.artifactIds.push(row.artifactId)
-  return byMessage
+    )
+  const rows = await mentionQuery.unionAll(artifactQuery)
+  for (const row of rows) {
+    let bucket = byMessage.get(row.messageId)
+    if (!bucket) {
+      bucket = { artifactIds: [], mentions: [] }
+      byMessage.set(row.messageId, bucket)
+    }
+    if (row.kind === 'mention') {
+      bucket.mentions.push(
+        row.principalKind === 'user'
+          ? { kind: 'user', userId: row.userId! }
+          : { agentId: row.agentId!, kind: 'agent' }
+      )
+    } else if (row.artifactId) bucket.artifactIds.push(row.artifactId)
+  }
+  const reads = new Map<string, MessageChildReads>()
+  for (const [messageId, bucket] of byMessage) {
+    reads.set(
+      messageId,
+      Object.freeze({
+        artifactIds: sortedArtifactIds(bucket.artifactIds),
+        mentions: sortParticipantRefs(bucket.mentions),
+      })
+    )
+  }
+  return reads
 }
 
 function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageSummary {
-  const { mentions: mentionRows, artifactIds } = reads
-  const mentions = mentionRows
-    .map((mention): ConversationParticipantRef =>
-      mention.principalKind === 'user'
-        ? { kind: 'user', userId: mention.userId! }
-        : { agentId: mention.agentId!, kind: 'agent' }
-    )
-    .toSorted(compareByStableKey)
+  const { mentions, artifactIds } = reads
   let sender: MessageSenderRef
   if (row.senderKind === 'user') sender = { kind: 'user', userId: row.senderUserId! }
   else if (row.senderKind === 'agent') sender = { agentId: row.senderAgentId!, kind: 'agent' }
   else sender = { kind: 'system', systemId: row.senderSystemId! }
   return Object.freeze({
-    artifactIds: Object.freeze([...artifactIds]),
+    artifactIds,
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
     ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
     ...(!row.deletedAt && row.bodyStatus ? { bodyStatus: row.bodyStatus } : {}),
@@ -152,7 +222,7 @@ function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageS
     ...(row.executionRef ? { executionRef: row.executionRef } : {}),
     ...(row.externalSessionRef ? { externalSessionRef: row.externalSessionRef } : {}),
     id: row.id,
-    mentions: Object.freeze(mentions),
+    mentions,
     ...(row.replyToMessageId ? { replyToMessageId: row.replyToMessageId } : {}),
     sender: Object.freeze(sender),
     sequence: row.sequence,
@@ -164,14 +234,27 @@ function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageS
   })
 }
 
-async function requireMessage(database: Database, workspaceId: string, messageId: string) {
-  const [message] = await database
-    .select()
-    .from(messages)
-    .where(and(eq(messages.id, messageId), eq(messages.workspaceId, workspaceId)))
+/** Membership and message in one statement, preserving membership-first refusals. */
+async function requireMessageForPrincipal(
+  database: Database,
+  workspaceId: string,
+  messageId: string,
+  principal: UserPrincipalRef
+) {
+  const [row] = await database
+    .select({ membershipId: workspaceMemberships.id, message: messages })
+    .from(workspaceMemberships)
+    .leftJoin(messages, and(eq(messages.id, messageId), eq(messages.workspaceId, workspaceId)))
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
     .limit(1)
-  if (!message) throw new Error('Message unavailable')
-  return message
+  if (!row) throw new Error('Channel unavailable')
+  if (!row.message) throw new Error('Message unavailable')
+  return row.message
 }
 
 /**
@@ -366,12 +449,12 @@ async function createMessageWithBodyPolicy(
       if (input.sender.kind === 'agent')
         await requireGroupAgentSender(transaction, workspaceId, channelId, input.sender.agentId)
     }
+    const bodyModes =
+      Number(Boolean(input.bodyContentRefId)) +
+      Number(Boolean(input.bodySealed)) +
+      Number(Boolean(input.bodyStatus))
     if (
-      [
-        Boolean(input.bodyContentRefId),
-        Boolean(input.bodySealed),
-        Boolean(input.bodyStatus),
-      ].filter(Boolean).length !== 1 ||
+      bodyModes !== 1 ||
       (input.bodyStatus !== undefined &&
         (!runtimeResult || !isMessageBodyStatus(input.bodyStatus))) ||
       (input.bodySealed !== undefined &&
@@ -387,7 +470,7 @@ async function createMessageWithBodyPolicy(
       (input.id !== undefined && input.bodySealed === undefined)
     )
       throw new Error('Message body invalid')
-    const artifactIds = [...new Set(input.artifactIds ?? [])].toSorted()
+    const artifactIds = input.artifactIds?.length ? [...new Set(input.artifactIds)].toSorted() : []
     if (artifactIds.length) {
       const availableArtifacts = await transaction
         .select({ id: artifacts.id })
@@ -401,9 +484,7 @@ async function createMessageWithBodyPolicy(
         )
       if (availableArtifacts.length !== artifactIds.length) throw new Error('Artifact unavailable')
     }
-    const mentions = [
-      ...new Map((input.mentions ?? []).map((entry) => [stableKey(entry), entry])).values(),
-    ].toSorted(compareByStableKey)
+    const mentions = normalizeMentions(input.mentions)
     await validateParticipants(transaction, workspaceId, mentions)
     // A runtime result closes a turn already under way, so only a sender's own message is refused
     // for reaching the reference limit.
@@ -411,9 +492,20 @@ async function createMessageWithBodyPolicy(
       runtimeResult
         ? (await filterVisibleMessageRows(transaction, [row])).length > 0
         : canReferenceMessage(transaction, row)
+    const relatedIds = new Set<string>()
+    if (input.replyToMessageId) relatedIds.add(input.replyToMessageId)
+    if (input.threadRootMessageId) relatedIds.add(input.threadRootMessageId)
+    const relatedRows = relatedIds.size
+      ? await transaction
+          .select()
+          .from(messages)
+          .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, [...relatedIds])))
+      : []
+    const relatedById = new Map(relatedRows.map((row) => [row.id, row]))
     let reply: MessageRow | undefined
     if (input.replyToMessageId) {
-      reply = await requireMessage(transaction, workspaceId, input.replyToMessageId)
+      reply = relatedById.get(input.replyToMessageId)
+      if (!reply) throw new Error('Message unavailable')
       if (reply.channelId !== channelId || reply.deletedAt)
         throw new Error('Message reply conflict')
       // `replyToMessageId` may be supplied without a thread root. It still names a message, so
@@ -421,7 +513,8 @@ async function createMessageWithBodyPolicy(
       if (!(await mayReference(reply))) throw new Error('Message unavailable')
     }
     if (input.threadRootMessageId) {
-      const root = await requireMessage(transaction, workspaceId, input.threadRootMessageId)
+      const root = relatedById.get(input.threadRootMessageId)
+      if (!root) throw new Error('Message unavailable')
       if (root.channelId !== channelId || root.threadRootMessageId)
         throw new Error('Message thread conflict')
       // A writer cannot join a thread they cannot see; it is refused as a missing message.
@@ -484,22 +577,42 @@ async function createMessageWithBodyPolicy(
       await advanceChannelLatestSequence(transaction, channelId, created.sequence)
     if (input.bodyContentRefId)
       await attachMessageContentRef(transaction, workspaceId, input.bodyContentRefId, created.id)
-    if (mentions.length)
-      await transaction.insert(messageMentions).values(
-        mentions.map((mention) => ({
-          agentId: mention.kind === 'agent' ? mention.agentId : null,
-          messageId: created.id,
-          principalKind: mention.kind,
-          userId: mention.kind === 'user' ? mention.userId : null,
-          workspaceId,
-        }))
+    let insertedMentions: readonly ConversationParticipantRef[] = EMPTY_PARTICIPANTS
+    if (mentions.length) {
+      const inserted = await transaction
+        .insert(messageMentions)
+        .values(
+          mentions.map((mention) => ({
+            agentId: mention.kind === 'agent' ? mention.agentId : null,
+            messageId: created.id,
+            principalKind: mention.kind,
+            userId: mention.kind === 'user' ? mention.userId : null,
+            workspaceId,
+          }))
+        )
+        .returning({
+          agentId: messageMentions.agentId,
+          principalKind: messageMentions.principalKind,
+          userId: messageMentions.userId,
+        })
+      insertedMentions = sortParticipantRefs(
+        inserted.map((row) =>
+          row.principalKind === 'user'
+            ? { kind: 'user', userId: row.userId! }
+            : { agentId: row.agentId!, kind: 'agent' }
+        )
       )
-    if (artifactIds.length)
-      await transaction
+    }
+    let insertedArtifactIds: readonly string[] = EMPTY_ARTIFACT_IDS
+    if (artifactIds.length) {
+      const inserted = await transaction
         .insert(messageArtifactReferences)
         .values(
           artifactIds.map((artifactId) => ({ artifactId, messageId: created.id, workspaceId }))
         )
+        .returning({ artifactId: messageArtifactReferences.artifactId })
+      insertedArtifactIds = sortedArtifactIds(inserted.map((row) => row.artifactId))
+    }
     // Only what a person says reopens a task: not the agent's answer, nor the runner's own prompt.
     // Before the event below: a task write locks its row, then the event sequence, and so must this.
     if (input.sender.kind === 'user' && !TASK_RUNNER_MESSAGE_KEY.test(input.idempotencyKey.trim()))
@@ -514,10 +627,10 @@ async function createMessageWithBodyPolicy(
       },
       workspaceId,
     })
-    const summary =
-      mentions.length || artifactIds.length
-        ? await messageSummary(transaction, created)
-        : messageSummaryFrom(created, { mentions: [], artifactIds: [] })
+    const summary = messageSummaryFrom(created, {
+      artifactIds: insertedArtifactIds,
+      mentions: insertedMentions,
+    })
     await reproveGroupSender()
     return summary
   })
@@ -565,23 +678,17 @@ export function listMessagesForUserForPortableExport(
 }
 
 /** Keep visible group history, require visible roots for thread replies, and redact hidden refs. */
-async function projectGroupHistoryVisibleRows(
+async function projectGroupHistoryVisibleRows<T extends MessageHistoryRow>(
   database: Database,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
-  rows: readonly MessageRow[],
+  rows: readonly T[],
   now: string,
-  authorizationRecordLimit?: number,
   archivedGroupRead = false
-): Promise<MessageRow[]> {
+): Promise<T[]> {
   if (!rows.length) return []
-  if (authorizationRecordLimit !== undefined)
-    await assertGroupAuthorizationBound(database, workspaceId, channelId, authorizationRecordLimit)
-  const [roster, sharingGrants] = await Promise.all([
-    loadGroupRoster(database, workspaceId, channelId),
-    loadGroupSharingGrants(database, workspaceId, channelId),
-  ])
+  const roster = await loadGroupRoster(database, workspaceId, channelId)
   // An archived legacy group has no canonical admission to gate on, so the caller's archived read
   // authorization is the whole audience and the frozen history is readable in full (#1222). An
   // archived group that reached the grant model keeps its normal join-point history policy.
@@ -589,24 +696,46 @@ async function projectGroupHistoryVisibleRows(
   const admission = legacyArchivedRead
     ? null
     : admissionForParticipant(roster, { kind: 'user', userId: principal.userId })
-  const historyAllowed = (row: Pick<MessageRow, 'createdAt' | 'sequence'>) =>
-    legacyArchivedRead ||
-    decideGroupHistoryRead({
-      admission,
-      entry: { occurredAt: row.createdAt.toISOString(), sequence: row.sequence },
-      groupId: channelId,
-      now,
-      sharingGrants,
-    }).action === 'allow'
+  if (!legacyArchivedRead && !admission) return []
+  const joinedSequence = admission?.joinPoint.joinedSequence ?? 0
+  // Sharing grants only enter a decision for an entry before the join point. Skip their read for
+  // a page entirely at or after the join point with no references (or a founder at sequence 0).
+  const needsSharingGrants =
+    !legacyArchivedRead &&
+    admission !== null &&
+    joinedSequence > 0 &&
+    rows.some(
+      (row) =>
+        row.sequence < joinedSequence ||
+        row.threadRootMessageId !== null ||
+        row.replyToMessageId !== null
+    )
+  const sharingGrants = needsSharingGrants
+    ? await loadGroupSharingGrants(database, workspaceId, channelId)
+    : []
+  const historyCache = new Map<string, boolean>()
+  const historyAllowed = (row: Pick<T, 'createdAt' | 'id' | 'sequence'>): boolean => {
+    if (legacyArchivedRead) return true
+    const cached = historyCache.get(row.id)
+    if (cached !== undefined) return cached
+    const allowed =
+      decideGroupHistoryRead({
+        admission,
+        entry: { occurredAt: row.createdAt.toISOString(), sequence: row.sequence },
+        groupId: channelId,
+        now,
+        sharingGrants,
+      }).action === 'allow'
+    historyCache.set(row.id, allowed)
+    return allowed
+  }
   const visibleRows = rows.filter((row) => row.channelId === channelId && historyAllowed(row))
-  const referenceIds = [
-    ...new Set(
-      visibleRows
-        .flatMap((row) => [row.threadRootMessageId, row.replyToMessageId])
-        .filter((id): id is string => id !== null)
-    ),
-  ]
-  const referenceRows = referenceIds.length
+  const referenceIds = new Set<string>()
+  for (const row of visibleRows) {
+    if (row.threadRootMessageId) referenceIds.add(row.threadRootMessageId)
+    if (row.replyToMessageId) referenceIds.add(row.replyToMessageId)
+  }
+  const referenceRows = referenceIds.size
     ? await database
         .select({
           channelId: messages.channelId,
@@ -616,7 +745,7 @@ async function projectGroupHistoryVisibleRows(
           threadRootMessageId: messages.threadRootMessageId,
         })
         .from(messages)
-        .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, referenceIds)))
+        .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, [...referenceIds])))
     : []
   const references = new Map(referenceRows.map((row) => [row.id, row]))
 
@@ -638,23 +767,29 @@ async function projectGroupHistoryVisibleRows(
   // Thread replies are visible only with their root. Redacting a hidden root id
   // while retaining the reply body would disagree with search and read-state,
   // which omit the whole thread when its root is outside the reader's history.
-  const visibleThreadRows = visibleRows.filter((row) => {
-    if (!row.threadRootMessageId) return true
-    const root = references.get(row.threadRootMessageId)
-    return Boolean(
-      root &&
-      root.channelId === channelId &&
-      root.sequence < row.sequence &&
-      root.threadRootMessageId === null &&
-      historyAllowed(root)
+  const projected: T[] = []
+  for (const row of visibleRows) {
+    if (row.threadRootMessageId) {
+      const root = references.get(row.threadRootMessageId)
+      if (
+        !root ||
+        root.channelId !== channelId ||
+        root.sequence >= row.sequence ||
+        root.threadRootMessageId !== null ||
+        !historyAllowed(root)
+      )
+        continue
+    }
+    const replyToMessageId = visibleReferenceId(row.replyToMessageId, row.sequence)
+    const threadRootMessageId = visibleReferenceId(row.threadRootMessageId, row.sequence)
+    if (
+      replyToMessageId === row.replyToMessageId &&
+      threadRootMessageId === row.threadRootMessageId
     )
-  })
-
-  return visibleThreadRows.map((row) => ({
-    ...row,
-    replyToMessageId: visibleReferenceId(row.replyToMessageId, row.sequence),
-    threadRootMessageId: visibleReferenceId(row.threadRootMessageId, row.sequence),
-  }))
+      projected.push(row)
+    else projected.push({ ...row, replyToMessageId, threadRootMessageId })
+  }
+  return projected
 }
 
 async function listMessagesForUserInSnapshot(
@@ -669,13 +804,11 @@ async function listMessagesForUserInSnapshot(
     (!Number.isSafeInteger(options.beforeSequence) || options.beforeSequence < 1)
   )
     throw new RangeError('message page beforeSequence must be a positive safe integer')
-  if (
-    [
-      options.afterSequence !== undefined,
-      options.beforeSequence !== undefined,
-      options.tail,
-    ].filter(Boolean).length > 1
-  )
+  const directions =
+    Number(options.afterSequence !== undefined) +
+    Number(options.beforeSequence !== undefined) +
+    Number(Boolean(options.tail))
+  if (directions > 1)
     throw new RangeError('message page reads one direction: afterSequence, beforeSequence or tail')
   // The channel access check resolves the caller's workspace membership itself.
   const channel = await requireChannelAccess(
@@ -722,7 +855,9 @@ async function listMessagesForUserInSnapshot(
           .orderBy(order)
           .limit(limit + 1)
   const hasMore = rows.length > limit
-  const page = backward ? rows.slice(0, limit).toReversed() : rows.slice(0, limit)
+  if (hasMore) rows.pop()
+  if (backward) rows.reverse()
+  const page = rows
   const projection = await projectMessageRowsForUser(
     database,
     workspaceId,
@@ -730,19 +865,18 @@ async function listMessagesForUserInSnapshot(
     principal,
     page,
     options.now,
-    options.authorizationRecordLimit,
     options.bodyByteBudget
   )
   let visibleMessages = projection.messages
   if (channel.kind === 'group' && options.bodyByteBudget === undefined) {
-    const ownIds = visibleMessages
-      .filter(
-        (message) =>
-          message.sender.kind === 'user' &&
-          message.sender.userId === principal.userId &&
-          !message.deleted
+    const ownIds: string[] = []
+    for (const message of visibleMessages)
+      if (
+        message.sender.kind === 'user' &&
+        message.sender.userId === principal.userId &&
+        !message.deleted
       )
-      .map((message) => message.id)
+        ownIds.push(message.id)
     if (ownIds.length) {
       const requests = await database
         .select({ messageId: groupAddressRequests.messageId })
@@ -755,10 +889,14 @@ async function listMessagesForUserInSnapshot(
             inArray(groupAddressRequests.messageId, ownIds)
           )
         )
-      const requested = new Set(requests.map((entry) => entry.messageId))
-      visibleMessages = visibleMessages.map((message) =>
-        requested.has(message.id) ? { ...message, hasGroupAddressRequest: true as const } : message
-      )
+      if (requests.length) {
+        const requested = new Set(requests.map((entry) => entry.messageId))
+        visibleMessages = visibleMessages.map((message) =>
+          requested.has(message.id)
+            ? { ...message, hasGroupAddressRequest: true as const }
+            : message
+        )
+      }
     }
   }
   return Object.freeze({
@@ -795,7 +933,6 @@ async function projectMessageRowsForUser(
   principal: UserPrincipalRef,
   page: readonly MessageRow[],
   now?: string,
-  authorizationRecordLimit?: number,
   bodyByteBudget?: number,
   includeMentionsInBodyBudget = true
 ): Promise<ProjectedMessagePage> {
@@ -809,7 +946,6 @@ async function projectMessageRowsForUser(
           principal,
           ancestryVisibleRows,
           now ?? new Date().toISOString(),
-          authorizationRecordLimit,
           channel.lifecycleState !== 'active'
         )
       : ancestryVisibleRows
@@ -818,21 +954,15 @@ async function projectMessageRowsForUser(
     workspaceId,
     visibleRows.map((row) => row.id)
   )
-  const summaries = visibleRows.map((row) =>
-    messageSummaryFrom(row, reads.get(row.id) ?? { mentions: [], artifactIds: [] })
-  )
-  if (bodyByteBudget === undefined) return { messages: summaries }
+  const readsFor = (messageId: string) => reads.get(messageId) ?? EMPTY_CHILD_READS
+  if (bodyByteBudget === undefined)
+    return { messages: visibleRows.map((row) => messageSummaryFrom(row, readsFor(row.id))) }
 
-  const rowsWithAccountedMentions = new Set(
-    visibleRows
-      .filter((row) => row.deletedAt !== null || !row.bodyContentRefId)
-      .map((row) => row.id)
-  )
   const mentionJsonBytes = includeMentionsInBodyBudget
-    ? summaries.reduce(
-        (total, message) =>
-          rowsWithAccountedMentions.has(message.id)
-            ? total + portableJsonUtf8ByteLength(message.mentions)
+    ? visibleRows.reduce(
+        (total, row) =>
+          row.deletedAt !== null || !row.bodyContentRefId
+            ? total + portableJsonUtf8ByteLength(readsFor(row.id).mentions)
             : total,
         0
       )
@@ -872,28 +1002,23 @@ async function projectMessageRowsForUser(
         )
         .orderBy(asc(messages.sequence))
     : []
-  const bodyWithheldRows = projectedSealedRows.filter((row) => !row.withinByteBudget).length
-  const bodyJsonBytes = projectedSealedRows.reduce(
-    (total, row) =>
-      row.withinByteBudget && row.bodySealed
-        ? total + portableJsonUtf8ByteLength(row.bodySealed)
-        : total,
-    0
-  )
-  const sealedByMessageId = new Map(projectedSealedRows.map((row) => [row.id, row.bodySealed]))
-  const messagesWithBoundedBodies = visibleRows.map((row) => {
-    const bodySealed = sealedByMessageId.get(row.id)
-    return messageSummaryFrom(
-      bodySealed ? { ...row, bodySealed } : row,
-      reads.get(row.id) ?? { mentions: [], artifactIds: [] }
-    )
-  })
+  let bodyWithheldRows = 0
+  let bodyJsonBytes = 0
+  const sealedByMessageId = new Map<string, SealedMessageBody | null>()
+  for (const row of projectedSealedRows) {
+    sealedByMessageId.set(row.id, row.bodySealed)
+    if (!row.withinByteBudget) bodyWithheldRows += 1
+    else if (row.bodySealed) bodyJsonBytes += portableJsonUtf8ByteLength(row.bodySealed)
+  }
   return {
     bodyByteBudget: remainingBodyBytes,
     bodyJsonBytes,
     bodyWithheldRows,
     bodyWithinByteBudget: bodyWithheldRows === 0,
-    messages: messagesWithBoundedBodies,
+    messages: visibleRows.map((row) => {
+      const bodySealed = sealedByMessageId.get(row.id)
+      return messageSummaryFrom(bodySealed ? { ...row, bodySealed } : row, readsFor(row.id))
+    }),
   }
 }
 
@@ -1029,7 +1154,6 @@ async function readMessageIdsForUserInSnapshot(
     principal,
     rows,
     undefined,
-    options.authorizationRecordLimit,
     options.bodyByteBudget,
     options.includeMentionsInBodyBudget
   )
@@ -1054,8 +1178,7 @@ async function getMessageForUserInSnapshot(
   principal: UserPrincipalRef,
   options: Readonly<{ now?: string }>
 ) {
-  await requireMembership(database, workspaceId, principal)
-  const message = await requireMessage(database, workspaceId, messageId)
+  const message = await requireMessageForPrincipal(database, workspaceId, messageId, principal)
   const channel = await requireChannelAccess(database, workspaceId, message.channelId, principal)
   // A message whose reply or thread ancestry the reader cannot see is indistinguishable from a
   // missing message.
@@ -1072,7 +1195,6 @@ async function getMessageForUserInSnapshot(
     principal,
     [message],
     now,
-    undefined,
     channel.lifecycleState !== 'active'
   )
   if (!visible.length) throw new Error('Message unavailable')
@@ -1102,7 +1224,15 @@ export function readableChannelMessageIdsForUser(
     // The channel check proves membership too, with the same refusal.
     const channel = await requireChannelAccess(snapshot, workspaceId, channelId, principal)
     const rows = await snapshot
-      .select()
+      .select({
+        channelId: messages.channelId,
+        createdAt: messages.createdAt,
+        id: messages.id,
+        replyToMessageId: messages.replyToMessageId,
+        sequence: messages.sequence,
+        threadRootMessageId: messages.threadRootMessageId,
+        workspaceId: messages.workspaceId,
+      })
       .from(messages)
       .where(
         and(
@@ -1122,37 +1252,58 @@ export function readableChannelMessageIdsForUser(
             principal,
             ancestryVisibleRows,
             options.now ?? new Date().toISOString(),
-            undefined,
             channel.lifecycleState !== 'active'
           )
         : ancestryVisibleRows
-    return new Set(visibleRows.map((row) => row.id))
+    const visible = new Set<string>()
+    for (const row of visibleRows) visible.add(row.id)
+    return visible
   })
 }
 
 /** Check target and thread-parent history before a mutation can reveal version state. */
-async function requireGroupMessageHistory(
+async function requireGroupMutationHistory(
   transaction: AgentHqTransaction,
   workspaceId: string,
   channelId: string,
   message: MessageRow,
   principal: UserPrincipalRef
 ) {
-  const [roster, sharingGrants] = await Promise.all([
-    loadGroupRoster(transaction, workspaceId, channelId, { forUpdate: true }),
-    loadGroupSharingGrants(transaction, workspaceId, channelId, { forUpdate: true }),
-  ])
+  await transaction
+    .select({ id: channels.id })
+    .from(channels)
+    .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
+    .limit(1)
+    .for('update')
+  // The roster is locked once and shared by the turn gate and the history check; the write fence
+  // order stays channel, admissions and grants, then sharing grants.
+  const roster = await loadGroupRoster(transaction, workspaceId, channelId, { forUpdate: true })
   const admission = admissionForParticipant(roster, { kind: 'user', userId: principal.userId })
+  if (
+    decideGroupTurn({ admission, groupId: channelId, now: new Date().toISOString() }).action !==
+    'allow'
+  )
+    throw new Error('Channel unavailable')
+  const sharingGrants = await loadGroupSharingGrants(transaction, workspaceId, channelId, {
+    forUpdate: true,
+  })
   const now = new Date().toISOString()
   const relatedIds = new Set([
     message.id,
     ...(message.threadRootMessageId ? [message.threadRootMessageId] : []),
     ...(message.replyToMessageId ? [message.replyToMessageId] : []),
   ])
+  const missingIds = [...relatedIds].filter((id) => id !== message.id)
+  const relatedRows = missingIds.length
+    ? await transaction
+        .select()
+        .from(messages)
+        .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, missingIds)))
+    : []
+  const relatedById = new Map(relatedRows.map((row) => [row.id, row]))
   for (const relatedId of relatedIds) {
-    const related =
-      relatedId === message.id ? message : await requireMessage(transaction, workspaceId, relatedId)
-    if (related.channelId !== channelId) throw new Error('Message unavailable')
+    const related = relatedId === message.id ? message : relatedById.get(relatedId)
+    if (!related || related.channelId !== channelId) throw new Error('Message unavailable')
     const decision = decideGroupHistoryRead({
       admission,
       entry: { occurredAt: related.createdAt.toISOString(), sequence: related.sequence },
@@ -1176,8 +1327,7 @@ export async function editMessage(
   expectedVersion: number
 ) {
   return database.transaction(async (transaction) => {
-    await requireMembership(transaction, workspaceId, principal)
-    const message = await requireMessage(transaction, workspaceId, messageId)
+    const message = await requireMessageForPrincipal(transaction, workspaceId, messageId, principal)
     const channel = await requireChannelAccess(
       transaction,
       workspaceId,
@@ -1185,10 +1335,8 @@ export async function editMessage(
       principal,
       'write'
     )
-    if (channel.kind === 'group') {
-      await requireGroupMutationStanding(transaction, workspaceId, channel.id, principal)
-      await requireGroupMessageHistory(transaction, workspaceId, channel.id, message, principal)
-    }
+    if (channel.kind === 'group')
+      await requireGroupMutationHistory(transaction, workspaceId, channel.id, message, principal)
     // A message the writer cannot see is unavailable to change, before any version check can tell.
     if ((await filterVisibleMessageRows(transaction, [message])).length === 0)
       throw new Error('Message unavailable')
@@ -1206,13 +1354,14 @@ export async function editMessage(
           input.bodySealed.messageId !== messageId))
     )
       throw new Error('Message body invalid')
+    const now = new Date()
     const [updated] = await transaction
       .update(messages)
       .set({
         bodyContentRefId: input.bodyContentRefId ?? null,
         bodySealed: input.bodySealed ?? null,
-        editedAt: new Date(),
-        updatedAt: new Date(),
+        editedAt: now,
+        updatedAt: now,
         version: message.version + 1,
       })
       .where(
@@ -1244,8 +1393,7 @@ export async function deleteMessage(
   expectedVersion: number
 ) {
   return database.transaction(async (transaction) => {
-    await requireMembership(transaction, workspaceId, principal)
-    const message = await requireMessage(transaction, workspaceId, messageId)
+    const message = await requireMessageForPrincipal(transaction, workspaceId, messageId, principal)
     const channel = await requireChannelAccess(
       transaction,
       workspaceId,
@@ -1253,10 +1401,8 @@ export async function deleteMessage(
       principal,
       'write'
     )
-    if (channel.kind === 'group') {
-      await requireGroupMutationStanding(transaction, workspaceId, channel.id, principal)
-      await requireGroupMessageHistory(transaction, workspaceId, channel.id, message, principal)
-    }
+    if (channel.kind === 'group')
+      await requireGroupMutationHistory(transaction, workspaceId, channel.id, message, principal)
     // A message the writer cannot see is unavailable to change, before any version check can tell.
     if ((await filterVisibleMessageRows(transaction, [message])).length === 0)
       throw new Error('Message unavailable')
