@@ -57,6 +57,20 @@ export function listen<T>(
 const USER_ACTIVATION_MS = 5_000
 let lastMailLink = Number.NEGATIVE_INFINITY
 
+/** `^mailto:` case-insensitively, without allocating a regular expression per link. */
+function isMailLink(url: string): boolean {
+  return (
+    url.length >= 7 &&
+    (url.charCodeAt(0) | 32) === 109 &&
+    (url.charCodeAt(1) | 32) === 97 &&
+    (url.charCodeAt(2) | 32) === 105 &&
+    (url.charCodeAt(3) | 32) === 108 &&
+    (url.charCodeAt(4) | 32) === 116 &&
+    (url.charCodeAt(5) | 32) === 111 &&
+    url.charCodeAt(6) === 58
+  )
+}
+
 /**
  * Open a web link in the system browser, or a mail link in the mail program. The app webview's
  * window.open cannot leave the app, so feedback, help, and source links hand off through the
@@ -65,7 +79,7 @@ let lastMailLink = Number.NEGATIVE_INFINITY
  * drafts.
  */
 export async function openExternalUrl(url: string): Promise<void> {
-  if (/^mailto:/i.test(url)) {
+  if (isMailLink(url)) {
     const now = performance.now()
     if (!navigator.userActivation?.isActive || now - lastMailLink < USER_ACTIVATION_MS)
       throw new Error('a mail link opens once for each click')
@@ -193,11 +207,14 @@ export async function pickDesktopFiles(
     .catch(() => null)
   if (result?.chooserMissing === true) throw new Error(FILE_CHOOSER_MISSING)
   if (result?.chooserBusy === true) throw new Error(FILE_CHOOSER_BUSY)
-  return Array.isArray(result?.paths)
-    ? result.paths.filter(
-        (path): path is string => typeof path === 'string' && path.startsWith('/')
-      )
-    : []
+  const paths = result?.paths
+  if (!Array.isArray(paths)) return []
+  const picked: string[] = []
+  for (let index = 0; index < paths.length; index += 1) {
+    const path: unknown = paths[index]
+    if (typeof path === 'string' && path.startsWith('/')) picked.push(path)
+  }
+  return picked
 }
 
 type RendererStorageAnswer = {
@@ -212,15 +229,131 @@ type RendererStorageAnswer = {
 /** The delta message version this renderer sends (apps/desktop/shell/src/renderer-storage-carryover.ts). */
 const RENDERER_STORAGE_DELTA_VERSION = 1
 
-/** The keys set or removed going from `before` to `after`, or null when nothing changed. */
-function rendererStorageDelta(
-  before: Readonly<Record<string, string>>,
-  after: Readonly<Record<string, string>>
-): { set: Record<string, string>; remove: string[] } | null {
-  const set: Record<string, string> = {}
-  const remove = Object.keys(before).filter((key) => !Object.hasOwn(after, key))
-  for (const [key, value] of Object.entries(after)) if (before[key] !== value) set[key] = value
-  return remove.length === 0 && Object.keys(set).length === 0 ? null : { set, remove }
+type RendererStorageSnapshot = {
+  entries: Record<string, string>
+  /** Keys in storage order, including integer-like keys a record would reorder. */
+  keys: readonly string[]
+  count: number
+}
+
+type RendererStorageDelta = { set: Record<string, string>; remove: string[] }
+
+type RendererStorageDiff =
+  | { unchanged: true }
+  | (RendererStorageSnapshot & { unchanged: false; changed: RendererStorageDelta | undefined })
+
+const RENDERER_STORAGE_SKIP_PREFIX = 'adea:plugin-catalog-'
+// A plain record's `__proto__` setter ignores a string assignment, so the key never enters a
+// snapshot; skipping it keeps that behavior without touching a prototype.
+const RENDERER_STORAGE_IGNORED_KEY = '__proto__'
+
+/** Reads the carried keys once, in storage order. */
+function readRendererStorage(storage: Storage): RendererStorageSnapshot {
+  const entries: Record<string, string> = {}
+  const keys: string[] = []
+  let count = 0
+  const length = storage.length
+  for (let index = 0; index < length; index += 1) {
+    const key = storage.key(index)
+    // Saved plugin catalogs are read again, and at over 1 MB they pass the shell's request limit,
+    // which would lose the preferences beside them.
+    if (key === null || key.startsWith(RENDERER_STORAGE_SKIP_PREFIX)) continue
+    const value = storage.getItem(key)
+    if (value === null || key === RENDERER_STORAGE_IGNORED_KEY) continue
+    entries[key] = value
+    keys[count] = key
+    count += 1
+  }
+  return { entries, keys, count }
+}
+
+/**
+ * Diffs storage against the shell's last acknowledged snapshot without allocating on an unchanged
+ * refresh. The scan fills reusable arrays, so a value-only update or a reordered, added or removed
+ * key builds the next snapshot from the same pass instead of reading storage twice.
+ */
+function diffRendererStorage(
+  storage: Storage,
+  held: Readonly<Record<string, string>>,
+  heldKeys: readonly string[],
+  heldCount: number,
+  scanKeys: string[],
+  scanValues: string[]
+): RendererStorageDiff {
+  const length = storage.length
+  let set: Record<string, string> | undefined
+  let present = 0
+  let sameOrder = true
+  let count = 0
+  for (let index = 0; index < length; index += 1) {
+    const key = storage.key(index)
+    if (key === null || key.startsWith(RENDERER_STORAGE_SKIP_PREFIX)) continue
+    const value = storage.getItem(key)
+    if (value === null || key === RENDERER_STORAGE_IGNORED_KEY) continue
+    scanKeys[count] = key
+    scanValues[count] = value
+    count += 1
+    if (sameOrder) {
+      if (present >= heldCount || heldKeys[present] !== key) {
+        sameOrder = false
+        if (Object.hasOwn(held, key)) present += 1
+        continue
+      }
+      if (held[key] !== value) {
+        if (set === undefined) set = {}
+        set[key] = value
+      }
+      present += 1
+    } else if (Object.hasOwn(held, key)) present += 1
+  }
+  if (scanKeys.length !== count) {
+    scanKeys.length = count
+    scanValues.length = count
+  }
+  if (sameOrder && present === heldCount) {
+    if (set === undefined) return { unchanged: true }
+    const entries: Record<string, string> = {}
+    for (let index = 0; index < count; index += 1) entries[scanKeys[index]!] = scanValues[index]!
+    return {
+      unchanged: false,
+      entries,
+      keys: heldKeys,
+      count,
+      changed: { set, remove: [] },
+    }
+  }
+  // Reordered, added or removed keys: build the next snapshot and delta from this same scan.
+  const entries: Record<string, string> = {}
+  const keys: string[] = []
+  let fallbackSet: Record<string, string> | undefined
+  for (let index = 0; index < count; index += 1) {
+    const key = scanKeys[index]!
+    const value = scanValues[index]!
+    entries[key] = value
+    keys[index] = key
+    if (held[key] !== value) {
+      if (fallbackSet === undefined) fallbackSet = {}
+      fallbackSet[key] = value
+    }
+  }
+  let remove: string[] | undefined
+  if (present !== heldCount) {
+    for (const key in held) {
+      if (!Object.hasOwn(held, key)) continue
+      if (!Object.hasOwn(entries, key)) {
+        if (remove === undefined) remove = []
+        remove.push(key)
+      }
+    }
+  }
+  if (fallbackSet === undefined && remove === undefined) return { unchanged: true }
+  return {
+    unchanged: false,
+    entries,
+    keys,
+    count,
+    changed: { set: fallbackSet ?? {}, remove: remove ?? [] },
+  }
 }
 
 /**
@@ -235,23 +368,21 @@ function rendererStorageDelta(
 export function startRendererStorageCarryOver(target: Window = window): void {
   /** What the shell holds, as it last acknowledged, and the revision deltas build on. */
   let held: Readonly<Record<string, string>> | undefined
+  let heldKeys: readonly string[] = []
+  let heldCount = 0
   let revision: string | undefined
-  const read = () => {
-    const storage = target.localStorage
-    const entries: Record<string, string> = {}
-    for (let index = 0; index < storage.length; index += 1) {
-      const key = storage.key(index)
-      // Saved plugin catalogs are read again, and at over 1 MB they pass the shell's request limit,
-      // which would lose the preferences beside them.
-      if (key === null || key.startsWith('adea:plugin-catalog-')) continue
-      const value = storage.getItem(key)
-      if (value !== null) entries[key] = value
-    }
-    return entries
-  }
-  const acknowledge = (answer: RendererStorageAnswer, entries: Record<string, string>) => {
+  const scanKeys: string[] = []
+  const scanValues: string[] = []
+  const acknowledge = (
+    answer: RendererStorageAnswer,
+    entries: Record<string, string>,
+    keys: readonly string[],
+    count: number
+  ) => {
     if (!answer?.wanted) return answer
     held = entries
+    heldKeys = keys
+    heldCount = count
     revision =
       answer.delta === RENDERER_STORAGE_DELTA_VERSION && typeof answer.revision === 'string'
         ? answer.revision
@@ -260,21 +391,37 @@ export function startRendererStorageCarryOver(target: Window = window): void {
   }
   const sendNow = async (): Promise<RendererStorageAnswer> => {
     const origin = target.location.origin
-    const entries = read()
-    const changed = held === undefined ? undefined : rendererStorageDelta(held, entries)
-    if (changed === null) return { wanted: true }
+    const storage = target.localStorage
+    let entries: Record<string, string>
+    let keys: readonly string[]
+    let count: number
+    let changed: RendererStorageDelta | undefined
+    if (held === undefined) {
+      const snapshot = readRendererStorage(storage)
+      entries = snapshot.entries
+      keys = snapshot.keys
+      count = snapshot.count
+    } else {
+      const diff = diffRendererStorage(storage, held, heldKeys, heldCount, scanKeys, scanValues)
+      if (diff.unchanged) return { wanted: true }
+      entries = diff.entries
+      keys = diff.keys
+      count = diff.count
+      changed = diff.changed
+    }
     if (changed && revision !== undefined) {
       const answer = await invoke<RendererStorageAnswer>('renderer_storage_snapshot', {
         origin,
         delta: { version: RENDERER_STORAGE_DELTA_VERSION, baseRevision: revision, ...changed },
       })
-      if (!answer?.wanted || answer.resync !== true) return acknowledge(answer, entries)
+      if (!answer?.wanted || answer.resync !== true)
+        return acknowledge(answer, entries, keys, count)
     }
     const answer = await invoke<RendererStorageAnswer>('renderer_storage_snapshot', {
       origin,
       entries,
     })
-    return acknowledge(answer, entries)
+    return acknowledge(answer, entries, keys, count)
   }
   // One send at a time, so each delta builds on the revision the one before it was answered with.
   let last: Promise<unknown> = Promise.resolve()
