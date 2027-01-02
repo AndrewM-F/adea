@@ -3,6 +3,7 @@
 // on executed operations so a return to repeated scans, envelope copies, re-parsing or
 // re-verification fails without timing flakiness.
 import { describe, expect, spyOn, test } from 'bun:test'
+import { runEffectPromise } from '../src/server/effect/promise-boundary'
 import {
   PI_DEVICE_RELAY_QUEUE_BYTES,
   PI_RELAY_SESSION_APPROVAL_PERSON_LIMIT,
@@ -12,6 +13,7 @@ import {
 } from '@adea-ai/types/pi-device-relay'
 import {
   handleRelayObjectRequest,
+  handleRelayObjectRequestEffect,
   PiDeviceRelayHub,
   PRESENCE_MACHINES,
   RELAY_KEYRING_STALE,
@@ -764,5 +766,283 @@ describe('pi device relay hot paths', () => {
     expect(stale.status).toBe(409)
     expect(await stale.json()).toEqual({ code: RELAY_KEYRING_STALE })
     expect(socket.sent).toHaveLength(0)
+  })
+})
+
+const auditQueueFrame = (id: string, frameId: string) => ({
+  type: 'envelope' as const,
+  id: frameId.repeat(32),
+  envelope: queuedEnvelope(id, AT + 600_000, 20),
+})
+const enqueueAuditRequest = (
+  hub: PiDeviceRelayHub<TestSocket>,
+  id: string,
+  frameId: string,
+  signal?: AbortSignal
+) => {
+  const request = new Request('https://pi-device-relay.invalid/envelope', {
+    method: 'POST',
+    signal,
+    headers: {
+      'x-pi-relay-device': DEVICE,
+      'x-pi-relay-principal': 'user:alice',
+      'x-pi-relay-queue': '1',
+    },
+    body: JSON.stringify(auditQueueFrame(id, frameId)),
+  })
+  return runEffectPromise(handleRelayObjectRequestEffect(hub, request, accept), request.signal)
+}
+
+async function cancelledAfterCommit() {
+  const ctx = relayState()
+  expect((await enqueueAuditRequest(ctx.hub, 'cmd_before00', 'a')).status).toBe(202)
+  let entered!: () => void
+  let release!: () => void
+  const committed = new Promise<void>((resolve) => (entered = resolve))
+  const blocked = new Promise<void>((resolve) => (release = resolve))
+  const original = ctx.storage.api.put
+  ctx.storage.api.put = async (key, value) => {
+    await original(key, value)
+    if (
+      key.startsWith('queue:') &&
+      (value as { commandId?: string }).commandId === 'cmd_aborted0'
+    ) {
+      entered()
+      await blocked
+    }
+  }
+  const abort = new AbortController()
+  const pending = enqueueAuditRequest(ctx.hub, 'cmd_aborted0', 'f', abort.signal)
+  const caught = pending.then(
+    () => 'fulfilled',
+    () => 'cancelled'
+  )
+  try {
+    await committed
+    expect(
+      [...ctx.storage.stored.values()].some(
+        (value) => (value as { commandId?: string })?.commandId === 'cmd_aborted0'
+      )
+    ).toBe(true)
+    abort.abort()
+    release()
+    expect(await caught).toBe('cancelled')
+    expect(
+      [...ctx.storage.stored.values()].some(
+        (value) => (value as { commandId?: string })?.commandId === 'cmd_aborted0'
+      )
+    ).toBe(true)
+  } finally {
+    release()
+    ctx.storage.api.put = original
+  }
+  return ctx
+}
+
+describe('relay durable queue cancellation', () => {
+  test('an aborted HTTP request after a durable queue put leaves the command visible and withdrawable', async () => {
+    const ctx = await cancelledAfterCommit()
+    expect(await ctx.hub.queuedResult('user:alice', 'cmd_aborted0')).toMatchObject({
+      state: 'queued',
+      deviceId: DEVICE,
+    })
+    expect(await ctx.hub.queuedResult('user:someone-else', 'cmd_aborted0')).toBeUndefined()
+    expect(await ctx.hub.withdraw('user:alice', 'cmd_aborted0')).toBe(true)
+    expect(await ctx.hub.queuedResult('user:alice', 'cmd_aborted0')).toBeUndefined()
+    expect(
+      [...ctx.storage.stored.values()].some(
+        (value) => (value as { commandId?: string })?.commandId === 'cmd_aborted0'
+      )
+    ).toBe(false)
+  })
+
+  test('the next ordinary enqueue and reconnect preserve durable order after a cancelled put', async () => {
+    const ctx = await cancelledAfterCommit()
+    expect((await enqueueAuditRequest(ctx.hub, 'cmd_after000', '0')).status).toBe(202)
+    const queue = [...ctx.storage.stored.entries()]
+      .filter(([key]) => key.startsWith('queue:'))
+      .toSorted(([a], [b]) => a.localeCompare(b))
+    expect(queue.map(([, value]) => (value as { commandId: string }).commandId)).toEqual([
+      'cmd_before00',
+      'cmd_aborted0',
+      'cmd_after000',
+    ])
+    const socket = new TestSocket()
+    autoAnswer(socket, ctx.hub)
+    ctx.hub.connect(socket, DEVICE, AT + 3_600_000)
+    await settle(ctx.waiting)
+    expect(await ctx.hub.deliverQueued(DEVICE)).toBe(3)
+    expect(socket.sent.map((text) => JSON.parse(JSON.parse(text).envelope).commandId)).toEqual([
+      'cmd_before00',
+      'cmd_aborted0',
+      'cmd_after000',
+    ])
+    expect(await ctx.hub.deliverQueued(DEVICE)).toBe(0)
+  })
+
+  test.each(['cancelled', 'failed-before', 'failed-after'] as const)(
+    'a %s withdrawal follows durable truth when the paused drain resumes',
+    async (mode) => {
+      const ctx = relayState()
+      for (const [id, frame] of [
+        ['cmd_before00', 'a'],
+        ['cmd_withdraw', 'b'],
+        ['cmd_after000', 'c'],
+      ] as const)
+        expect((await enqueueAuditRequest(ctx.hub, id, frame)).status).toBe(202)
+      const socket = new TestSocket()
+      let firstSent!: () => void
+      const sent = new Promise<void>((resolve) => (firstSent = resolve))
+      socket.onSend = () => firstSent()
+      ctx.hub.connect(socket, DEVICE, AT + 3_600_000)
+      await settle(ctx.waiting)
+      const drain = ctx.hub.deliverQueued(DEVICE)
+      await sent
+      const original = ctx.storage.api.delete
+      let entered!: () => void
+      let release!: () => void
+      const committed = new Promise<void>((resolve) => (entered = resolve))
+      const blocked = new Promise<void>((resolve) => (release = resolve))
+      ctx.storage.api.delete = async (key) => {
+        const target = key.startsWith('queue:') && key.endsWith('b'.repeat(32))
+        if (target && mode === 'failed-before') throw new Error('fixture delete failure')
+        const deleted = await original(key)
+        if (target) {
+          if (mode === 'failed-after') throw new Error('fixture delete failure')
+          entered()
+          await blocked
+        }
+        return deleted
+      }
+      const abort = new AbortController()
+      const request = new Request(
+        'https://pi-device-relay.invalid/queued?principal=user:alice&command=cmd_withdraw',
+        {
+          method: 'DELETE',
+          signal: abort.signal,
+        }
+      )
+      const pending = runEffectPromise(
+        handleRelayObjectRequestEffect(ctx.hub, request, accept),
+        request.signal
+      )
+      const caught = pending.then(
+        () => 'fulfilled',
+        (error: unknown) => error
+      )
+      try {
+        if (mode === 'cancelled') {
+          await committed
+          abort.abort()
+          release()
+          expect(await caught).not.toBe('fulfilled')
+        } else {
+          expect(await caught).toMatchObject({ message: 'fixture delete failure' })
+        }
+        expect(
+          [...ctx.storage.stored.values()].some(
+            (value) => (value as { commandId?: string })?.commandId === 'cmd_withdraw'
+          )
+        ).toBe(mode === 'failed-before')
+        ctx.storage.api.delete = original
+        autoAnswer(socket, ctx.hub)
+        const frame = JSON.parse(socket.sent[0]!)
+        ctx.hub.message(
+          socket,
+          JSON.stringify({ type: 'response', id: frame.id, status: 200, body: '{}' })
+        )
+        expect(await drain).toBe(mode === 'failed-before' ? 3 : 2)
+        expect(socket.sent.map((text) => JSON.parse(JSON.parse(text).envelope).commandId)).toEqual(
+          mode === 'failed-before'
+            ? ['cmd_before00', 'cmd_withdraw', 'cmd_after000']
+            : ['cmd_before00', 'cmd_after000']
+        )
+        const result = await ctx.hub.queuedResult('user:alice', 'cmd_withdraw')
+        if (mode === 'failed-before') expect(result).toMatchObject({ state: 'answered' })
+        else expect(result).toBeUndefined()
+        expect(await ctx.hub.deliverQueued(DEVICE)).toBe(0)
+      } finally {
+        release()
+        ctx.storage.api.delete = original
+        autoAnswer(socket, ctx.hub)
+        if (socket.sent.length > 0) {
+          const frame = JSON.parse(socket.sent[0]!)
+          ctx.hub.message(
+            socket,
+            JSON.stringify({ type: 'response', id: frame.id, status: 200, body: '{}' })
+          )
+        }
+        await drain
+      }
+    }
+  )
+
+  test.each([false, true])(
+    'a storage put failure (after commit: %s) is propagated and later reads use durable truth',
+    async (committed) => {
+      const ctx = relayState()
+      expect((await enqueueAuditRequest(ctx.hub, 'cmd_before00', 'a')).status).toBe(202)
+      const original = ctx.storage.api.put
+      ctx.storage.api.put = async (key, value) => {
+        if (
+          key.startsWith('queue:') &&
+          (value as { commandId?: string }).commandId === 'cmd_failed00'
+        ) {
+          if (committed) await original(key, value)
+          throw new Error('fixture storage failure')
+        }
+        await original(key, value)
+      }
+      try {
+        await expect(enqueueAuditRequest(ctx.hub, 'cmd_failed00', 'f')).rejects.toThrow(
+          'fixture storage failure'
+        )
+      } finally {
+        ctx.storage.api.put = original
+      }
+      const visible = await ctx.hub.queuedResult('user:alice', 'cmd_failed00')
+      if (committed) expect(visible).toMatchObject({ state: 'queued', deviceId: DEVICE })
+      else expect(visible).toBeUndefined()
+      expect((await enqueueAuditRequest(ctx.hub, 'cmd_after000', '0')).status).toBe(202)
+      const queue = [...ctx.storage.stored.entries()]
+        .filter(([key]) => key.startsWith('queue:'))
+        .toSorted(([a], [b]) => a.localeCompare(b))
+      expect(queue.map(([, value]) => (value as { commandId: string }).commandId)).toEqual(
+        committed
+          ? ['cmd_before00', 'cmd_failed00', 'cmd_after000']
+          : ['cmd_before00', 'cmd_after000']
+      )
+    }
+  )
+  test('aborting a live request releases its old socket before handover and does not send again', async () => {
+    const ctx = relayState()
+    const oldSocket = new TestSocket()
+    let firstSent!: () => void
+    const sent = new Promise<void>((resolve) => (firstSent = resolve))
+    oldSocket.onSend = () => firstSent()
+    ctx.hub.connect(oldSocket, DEVICE, AT + 3_600_000)
+    await settle(ctx.waiting)
+    const abort = new AbortController()
+    const pending = enqueueAuditRequest(ctx.hub, 'cmd_live0000', 'a', abort.signal)
+    const caught = pending.then(
+      () => 'fulfilled',
+      () => 'cancelled'
+    )
+    await sent
+    abort.abort()
+    expect(await caught).toBe('cancelled')
+    expect(oldSocket.sent).toHaveLength(1)
+    expect(await ctx.hub.queuedResult('user:alice', 'cmd_live0000')).toBeUndefined()
+    const newSocket = new TestSocket()
+    autoAnswer(newSocket, ctx.hub)
+    ctx.hub.connect(newSocket, DEVICE, AT + 3_600_000, true)
+    await settle(ctx.waiting)
+    expect(oldSocket.closed?.reason).toBe('replaced')
+    const reply = await enqueueAuditRequest(ctx.hub, 'cmd_live0001', 'b')
+    expect(reply.status).toBe(200)
+    expect(newSocket.sent.map((text) => JSON.parse(JSON.parse(text).envelope).commandId)).toEqual([
+      'cmd_live0001',
+    ])
+    expect(oldSocket.sent).toHaveLength(1)
   })
 })

@@ -1071,16 +1071,41 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const last = queued.at(-1)?.key.split(':')[2]
       const position = Math.max(at, last === undefined ? 0 : Number(last) + 1)
       const queueKey = `${QUEUE_PREFIX}${input.deviceId}:${String(position).padStart(15, '0')}:${input.frame.id}`
-      yield* settledStep(async () => storage.put(queueKey, entry))
-      this.#markQueueChanged(input.deviceId)
-      const meta = { key: queueKey, commandId, expiresAt, bytes: input.frame.envelope.length }
-      const cached = this.#queueMeta.get(input.deviceId)
-      if (cached === queued) cached.push(meta)
-      else this.#queueMeta.set(input.deviceId, [...queued, meta])
-      if (this.#queueIndex !== undefined && !this.#queueIndex.has(commandId))
-        this.#queueIndex.set(commandId, queueKey)
+      yield* this.#commitQueueWriteEffect(
+        input.deviceId,
+        () => storage.put(queueKey, entry),
+        () => {
+          const meta = { key: queueKey, commandId, expiresAt, bytes: input.frame.envelope.length }
+          const cached = this.#queueMeta.get(input.deviceId)
+          if (cached === queued) cached.push(meta)
+          else this.#queueMeta.set(input.deviceId, [...queued, meta])
+          if (this.#queueIndex !== undefined && !this.#queueIndex.has(commandId))
+            this.#queueIndex.set(commandId, queueKey)
+        }
+      )
       return { expiresAt }
     })
+  }
+  /** A storage mutation and its in-memory bookkeeping settle together even if its HTTP waiter
+   * is cancelled. A failed write has uncertain disposition; reload durable truth before reuse. */
+  #commitQueueWriteEffect<A>(
+    deviceId: string,
+    write: () => PromiseLike<A>,
+    applied: () => void
+  ): Effect.Effect<A> {
+    return Effect.uninterruptible(
+      Effect.gen({ self: this }, function* () {
+        const outcome = yield* Effect.exit(settledStep(write))
+        this.#markQueueChanged(deviceId)
+        if (Exit.isFailure(outcome)) {
+          this.#queueMeta.delete(deviceId)
+          this.#queueIndex = undefined
+          return yield* Effect.failCause(outcome.cause)
+        }
+        applied()
+        return outcome.value
+      })
+    )
   }
   #markQueueChanged(deviceId: string): void {
     this.#queueVersions.set(deviceId, (this.#queueVersions.get(deviceId) ?? 0) + 1)
@@ -1379,10 +1404,14 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       if (!waiting || waiting.entry.principalId !== principalId || !storage) return false
       // Out to its machine, it keeps its place in the queue but may already be running.
       if (yield* this.#flightEffect(commandId)) return false
-      yield* settledStep(async () => storage.delete(waiting.key))
-      this.#markQueueChanged(waiting.deviceId)
-      this.#removeQueueMeta(waiting.deviceId, waiting.key)
-      if (this.#queueIndex?.get(commandId) === waiting.key) this.#queueIndex.delete(commandId)
+      yield* this.#commitQueueWriteEffect(
+        waiting.deviceId,
+        () => storage.delete(waiting.key),
+        () => {
+          this.#removeQueueMeta(waiting.deviceId, waiting.key)
+          if (this.#queueIndex?.get(commandId) === waiting.key) this.#queueIndex.delete(commandId)
+        }
+      )
       return true
     })
   }
