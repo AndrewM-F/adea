@@ -8,6 +8,7 @@ import {
   TASK_LEAD_JOB_DELEGATION,
   TASK_LEAD_JOB_STATES,
   applyTaskFollowUp,
+  isRetainedChildTerminalState,
   leadJobLifecycle,
   leadJobTitle,
   readTaskFollowUpCommand,
@@ -417,6 +418,12 @@ export function recordLocalLeadJobTasks(
       changed++
       continue
     }
+    // A delayed observation cannot restart a finished delegation.
+    if (
+      isRetainedChildTerminalState(existing.job?.state) &&
+      !isRetainedChildTerminalState(job.state)
+    )
+      continue
     // A job is observed again long after it ends: only a new state moves its task, so one the person
     // reopened, or a follow-up put back to work, stays there.
     const advanced = existing.job?.state !== job.state

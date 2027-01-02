@@ -1290,6 +1290,74 @@ const child = (overrides: Record<string, unknown> = {}) => ({
 })
 
 describe('child agents on this machine', () => {
+  test.each(['completed', 'failed', 'cancelled'] as const)(
+    'replaying a %s delegation after reopen preserves the person’s task update',
+    async (state) => {
+      const dir = tempDir()
+      const keys = createInMemoryVaultKeyStore()
+      const open = () =>
+        createDeviceLocalAgent({
+          dataDir: dir,
+          credentialStore: keys,
+          host: () => undefined,
+          roamTurns: standInEngine(),
+          trustedTaskWorkspaceId: () => WORKSPACE,
+        })
+      let local = open()
+      const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+      const channel = (
+        await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+      ).body.channel
+      await call(local, 'POST', `/channels/${channel.id}/messages`, {
+        messageId: 'turn-1',
+        bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
+        leadTurn: true,
+      })
+      const observe = async (observation: ReturnType<typeof child>) => {
+        const result = await call(local, 'POST', '/lead-turns/turn-1/relay/children', {
+          answers: [
+            answerOf('pi-durable.lead.children', 200, {
+              data: { children: [observation], totalChildren: 1, complete: true },
+            }),
+          ],
+        })
+        expect(result.body.childObservations.availability).toBe('available')
+      }
+      await observe(child({ state: 'manual_intervention' }))
+      const tasks = async () => (await call(local, 'GET', '/tasks')).body
+      expect(await tasks()).toMatchObject([{ job: { state: 'manual_intervention' }, version: 1 }])
+      const running = child({ revision: 2, updatedAt: '2026-11-03T00:00:02.000Z' })
+      await observe(running)
+      expect(await tasks()).toMatchObject([{ job: { state: 'running' }, version: 2 }])
+
+      const ended = child({
+        state,
+        revision: 3,
+        updatedAt: '2026-11-03T00:00:03.000Z',
+        outcome: { state, publication: { status: 'pending' } },
+      })
+      await observe(ended)
+      const [task] = await tasks()
+      const action = state === 'completed' ? 'start' : 'review'
+      const moved = await call(
+        local,
+        'POST',
+        `/tasks/${task.id}/${action}`,
+        {},
+        { 'if-match': '3' }
+      )
+      expect(moved.status).toBe(200)
+      expect(moved.body.task.version).toBe(4)
+
+      local = open()
+      for (const childExecutionId of [EXE, `exe_${'5'.repeat(26)}`]) {
+        await observe({ ...running, childExecutionId })
+        await observe(ended)
+        expect(await tasks()).toEqual([moved.body.task])
+      }
+    }
+  )
+
   test('lists children with allowlisted fields and refuses an unsound page', () => {
     const page = childrenOf([
       answerOf('pi-durable.lead.children', 200, {
