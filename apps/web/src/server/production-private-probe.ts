@@ -123,6 +123,8 @@ async function authorize(
       currentDate: new Date(now),
     }
   )
+  // `environment_protected` is not read: GitLab reports it as 'false' for every environment on the
+  // free plan. The protected main branch (`ref_protected`) is what limits who can hold this token.
   requireProbe(
     payload.aud === PROBE_AUDIENCE &&
       payload.project_id === PROJECT &&
@@ -132,7 +134,6 @@ async function authorize(
       payload.ref_type === 'branch' &&
       payload.ref_protected === 'true' &&
       payload.environment === ENVIRONMENT &&
-      payload.environment_protected === 'true' &&
       payload.environment_action === 'prepare' &&
       typeof payload.exp === 'number' &&
       typeof payload.nbf === 'number' &&
