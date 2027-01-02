@@ -317,6 +317,107 @@ describe('desktop peer router hot path bounds', () => {
     socket.close(1000, 'done')
   })
 
+  test.each([false, true])(
+    'peer terminal grants expire at attach without another mint (local fallback: %s)',
+    async (hasBase) => {
+      const peerScope = scopeAt(0x4100)
+      const host = shellFixture(() => [liveMachine(1, peerScope)])
+      let now = 1_000_000
+      const router = createPeerRouter({ execute: host.execute, self: () => SELF, now: () => now })
+      await router.execute(listCommand())
+
+      const mint = async () => {
+        const reply = await router.execute(
+          buildDevCommand({
+            operation: 'dev.terminal.attach',
+            scope: peerScope,
+            resource: { kind: 'terminal', id: 't1', generation: 2 },
+            body: { terminalId: 't1', expectedGeneration: 2, direction: 'read', fromSequence: '0' },
+          })
+        )
+        if (!reply.ok) throw new Error('grant refused')
+        return reply.value as DevStreamGrant
+      }
+      const beforeDeadline = await mint()
+      const atDeadline = await mint()
+      const expired = await mint()
+      const expiresAt = Date.parse(expired.expiresAt)
+      const fallbackGrants: DevStreamGrant[] = []
+      const fallbackSocket = { open: true, send() {}, close() {} }
+      const base = {
+        connect(grant: DevStreamGrant) {
+          fallbackGrants.push(grant)
+          return fallbackSocket
+        },
+      }
+      const transport = router.streams(hasBase ? base : undefined)
+      const handlers = { onFrame() {}, onClose() {} }
+
+      // Match the shell's attach authority: the expiry timestamp itself is still valid.
+      for (const [at, grant] of [
+        [expiresAt - 1, beforeDeadline],
+        [expiresAt, atDeadline],
+      ] as const) {
+        now = at
+        const frames: string[] = []
+        const closed = new Promise<string>((resolve) => {
+          transport.connect(grant, {
+            onFrame(frame) {
+              frames.push(frame.type)
+            },
+            onClose(_code, reason) {
+              resolve(reason)
+            },
+          })
+        })
+        expect(await closed).toBe('exited')
+        expect(frames).toEqual(['opened', 'close'])
+      }
+
+      // No additional mint has run to prune the cached grant.
+      now = expiresAt + 1
+      const expiredFrames: string[] = []
+      const expiredClosed = Promise.withResolvers<string>()
+      let result: ReturnType<typeof transport.connect> | undefined
+      let caught: unknown
+      try {
+        result = transport.connect(expired, {
+          onFrame(frame) {
+            expiredFrames.push(frame.type)
+          },
+          onClose(_code, reason) {
+            expiredClosed.resolve(reason)
+          },
+        })
+      } catch (error) {
+        caught = error
+      }
+      // If an expired grant incorrectly opens the peer socket, wait for the fake read to finish.
+      if (result && result !== fallbackSocket) await expiredClosed.promise
+      expect(host.peerCalls.map((call) => call.peerOperation)).toEqual([
+        'peer.terminal.read',
+        'peer.terminal.read',
+      ])
+      expect(expiredFrames).toEqual([])
+
+      if (hasBase) {
+        expect(caught).toBeUndefined()
+        expect(result).toBe(fallbackSocket)
+        expect(fallbackGrants).toEqual([expired])
+        // Already-consumed and genuinely local grants keep their existing fallback behavior.
+        expect(transport.connect(beforeDeadline, handlers)).toBe(fallbackSocket)
+        const local = { ...beforeDeadline, grantId: uuid(0x4101), scope: SELF }
+        expect(transport.connect(local, handlers)).toBe(fallbackSocket)
+        expect(fallbackGrants).toEqual([expired, beforeDeadline, local])
+      } else {
+        expect(result).toBeUndefined()
+        expect(caught).toBeInstanceOf(Error)
+        expect((caught as Error).message).toBe('streams are unavailable')
+        expect(() => transport.connect(beforeDeadline, handlers)).toThrow('streams are unavailable')
+      }
+    }
+  )
+
   test('names sessions without copying an already named page or untouched items', async () => {
     const accountScope = scopeAt(0x5000)
     const host = shellFixture(() => [])
@@ -644,4 +745,63 @@ describe('desktop peer router terminal write queue bounds', () => {
     expect(shiftSpy).not.toHaveBeenCalled()
     expect(spliceSpy).not.toHaveBeenCalled()
   })
+})
+
+test('the terminal queue releases confirmed input while the next write is outstanding', async () => {
+  const scope = scopeAt(0x7000)
+  const shell = shellFixture(() => [liveMachine(1, scope)])
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let reached!: () => void
+  const lastWrite = new Promise<void>((resolve) => (reached = resolve))
+  const router = createPeerRouter({
+    self: () => SELF,
+    execute: async (command) => {
+      if (command.operation === 'dev.peer.exec' && (command.body as any).body.data === btoa('\r')) {
+        reached()
+        await held
+      }
+      return shell.execute(command)
+    },
+  })
+  await router.execute(listCommand())
+  const grant = await router.execute(
+    buildDevCommand({
+      operation: 'dev.terminal.input',
+      scope,
+      resource: { kind: 'terminal', id: 't1', generation: 2 },
+      body: { terminalId: 't1', expectedGeneration: 2, direction: 'write', fromSequence: '0' },
+    })
+  )
+  if (!grant.ok) throw new Error('grant refused')
+  const socket = router.streams(undefined).connect(grant.value as DevStreamGrant, {
+    onFrame: () => {},
+    onClose: () => {},
+  })
+  // Observe the actual queue synchronously during enqueue, without relying on GC timing.
+  let queue: Array<{ bytes: Uint8Array } | undefined> | undefined
+  const pushes = spyOn(Array.prototype, 'push')
+  try {
+    for (const [i, value] of ['a', 'b', 'c', '\r'].entries()) {
+      socket.send({
+        type: 'input',
+        bytes: Uint8Array.of(value.charCodeAt(0)),
+        sequence: String(i),
+        generation: 2,
+      })
+    }
+  } finally {
+    const enqueue = pushes.mock.calls.findIndex(([frame]) => frame?.type === 'input')
+    queue = pushes.mock.contexts[enqueue]
+    pushes.mockRestore()
+  }
+  try {
+    await lastWrite
+    expect(socket.bufferedAmount).toBe(1)
+    expect(queue).toBeDefined()
+    expect(queue!.filter((frame) => frame && frame.bytes[0] !== 13)).toHaveLength(0)
+  } finally {
+    release()
+    socket.close(1000, 'done')
+  }
 })
