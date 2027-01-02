@@ -1005,6 +1005,98 @@ describe('local git provider', () => {
     expect(worktree).toContain('+ELEVEN')
   })
 
+  test('an unstage plan cannot stage a reversal after another writer commits its hunk', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-unstage-head-'))
+    scratch.push(base)
+    const checkout = initRepo(join(base, 'checkout'))
+    const { authority } = runtime(checkout, directoryIdentity(checkout).identity as FileIdentity)
+    const channel = handshakeChannel(authority)
+    const request = (operation: DevOperation, body: Record<string, unknown>) =>
+      execute(channel, authority, makeCommand(operation, body))
+
+    writeFileSync(join(checkout, 'queued.txt'), 'ready to commit\n')
+    expect(git(checkout, ['add', 'queued.txt']).code).toBe(0)
+    const diff = await request('dev.git.diff', { worktreeId: WORKTREE_ID, mode: 'staged' })
+    if (!diff.ok) throw new Error(diff.error.message)
+    const plan = await request('dev.git.hunkStagingPlan', {
+      worktreeId: WORKTREE_ID,
+      direction: 'unstage',
+      hunks: diff.value.items,
+    })
+    if (!plan.ok) throw new Error(plan.error.message)
+    expect(git(checkout, ['commit', '-qm', 'accept queued file']).code).toBe(0)
+    const apply = await request('dev.git.hunkStagingCommit', {
+      planId: plan.value.id,
+      planDigest: plan.value.digest,
+    })
+    expect(apply).toMatchObject({ ok: false, error: { code: 'stale_version' } })
+    expect(git(checkout, ['status', '--porcelain']).stdout).toBe('')
+  })
+
+  for (const commitBeforeApply of [false, true]) {
+    test(`an unborn unstage plan ${commitBeforeApply ? 'rejects a new HEAD' : 'works before the first commit'}`, async () => {
+      const checkout = mkdtempSync(join(tmpdir(), 'adea-unstage-unborn-'))
+      scratch.push(checkout)
+      expect(git(checkout, ['init', '-q']).code).toBe(0)
+      expect(git(checkout, ['symbolic-ref', 'HEAD', 'refs/heads/main']).code).toBe(0)
+      expect(git(checkout, ['config', 'core.hooksPath', '/dev/null']).code).toBe(0)
+      const { authority } = runtime(checkout, directoryIdentity(checkout).identity as FileIdentity)
+      const channel = handshakeChannel(authority)
+      const request = (operation: DevOperation, body: Record<string, unknown>) =>
+        execute(channel, authority, makeCommand(operation, body))
+      writeFileSync(join(checkout, 'first.txt'), 'first file\n')
+      expect(git(checkout, ['add', 'first.txt']).code).toBe(0)
+      const diff = await request('dev.git.diff', { worktreeId: WORKTREE_ID, mode: 'staged' })
+      if (!diff.ok) throw new Error(diff.error.message)
+      const plan = await request('dev.git.hunkStagingPlan', {
+        worktreeId: WORKTREE_ID,
+        direction: 'unstage',
+        hunks: diff.value.items,
+      })
+      if (!plan.ok) throw new Error(plan.error.message)
+      if (commitBeforeApply) expect(git(checkout, ['commit', '-qm', 'initial']).code).toBe(0)
+      const result = await request('dev.git.hunkStagingCommit', {
+        planId: plan.value.id,
+        planDigest: plan.value.digest,
+      })
+      if (commitBeforeApply) {
+        expect(result).toMatchObject({ ok: false, error: { code: 'stale_version' } })
+        expect(git(checkout, ['status', '--porcelain']).stdout).toBe('')
+      } else {
+        expect(result.ok).toBe(true)
+        expect(git(checkout, ['status', '--porcelain']).stdout).toBe('?? first.txt\n')
+      }
+      expect(readFileSync(join(checkout, 'first.txt'), 'utf8')).toBe('first file\n')
+    })
+  }
+
+  test('a stage plan still applies when an empty commit leaves its index pre-image unchanged', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-stage-head-'))
+    scratch.push(base)
+    const checkout = initRepo(join(base, 'checkout'))
+    const { authority } = runtime(checkout, directoryIdentity(checkout).identity as FileIdentity)
+    const channel = handshakeChannel(authority)
+    const request = (operation: DevOperation, body: Record<string, unknown>) =>
+      execute(channel, authority, makeCommand(operation, body))
+    writeFileSync(join(checkout, 'README.md'), 'edited fixture\n')
+    const diff = await request('dev.git.diff', { worktreeId: WORKTREE_ID, mode: 'worktree' })
+    if (!diff.ok) throw new Error(diff.error.message)
+    const plan = await request('dev.git.hunkStagingPlan', {
+      worktreeId: WORKTREE_ID,
+      direction: 'stage',
+      hunks: diff.value.items,
+    })
+    if (!plan.ok) throw new Error(plan.error.message)
+    expect(git(checkout, ['commit', '--allow-empty', '-qm', 'empty']).code).toBe(0)
+    expect(
+      await request('dev.git.hunkStagingCommit', {
+        planId: plan.value.id,
+        planDigest: plan.value.digest,
+      })
+    ).toMatchObject({ ok: true })
+    expect(git(checkout, ['status', '--porcelain']).stdout).toBe('M  README.md\n')
+  })
+
   test('hunk staging fails typed on selection drift and on index movement before commit', async () => {
     writeFileSync(join(repoPath, 'drift.txt'), 'keep\nchange me\nkeep\n')
     git(repoPath, ['add', 'drift.txt'])

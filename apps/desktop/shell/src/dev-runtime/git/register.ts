@@ -851,6 +851,7 @@ type PlanEntry = {
   blocked?: boolean
   boundGeneration: number
   boundIndexSha: string
+  boundHeadSha?: string
   expiresAt: number
 }
 
@@ -1533,13 +1534,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       // pre-image `git apply --cached` will see: forward staging diffs the
       // index against the worktree, unstaging diffs HEAD against the index.
       // Client hunks only name selections; patch text is always git's own.
+      const head = await headOf(canonicalRoot)
       const fresh = await runGit(
         [
           LITERAL_PATHS,
           ...PATHSAFE_CONFIG,
           'diff',
           RELATIVE,
-          ...(direction === 'unstage' ? ['--cached'] : []),
+          ...(direction === 'unstage' ? ['--cached', ...(head.headSha ? [head.headSha] : [])] : []),
           ...DIFF_FORMAT,
           oldPaths.length > 0 ? '-M' : '--no-renames',
           '--',
@@ -1560,7 +1562,6 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       )
       if (patch.length > HUNK_PATCH_BUDGET)
         throw devError('limit_exceeded', 'the constructed hunk patch exceeds its budget')
-      const head = await headOf(canonicalRoot)
       const indexSha = await indexShaOf(canonicalRoot)
       const planId = randomUUID()
       const digest = sha256Text(
@@ -1582,6 +1583,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         reverse: direction === 'unstage',
         boundGeneration: gate.generation,
         boundIndexSha: indexSha,
+        ...(direction === 'unstage' ? { boundHeadSha: head.headSha ?? 'unborn' } : {}),
         expiresAt: now() + PLAN_TTL_MS,
       })
       return {
@@ -1629,6 +1631,11 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const liveIndexSha = await indexShaOf(canonicalRoot)
       if (liveIndexSha !== entry.boundIndexSha)
         throw devError('stale_version', 'the index moved on since the hunk staging plan was made')
+      if (
+        entry.boundHeadSha !== undefined &&
+        ((await headOf(canonicalRoot)).headSha ?? 'unborn') !== entry.boundHeadSha
+      )
+        throw devError('stale_version', 'HEAD moved on since the hunk unstaging plan was made')
       // Offline, fixed-argv application of the plan's exact patch; the patch
       // arrives on stdin. Forward stages the hunks into the index, reverse
       // unstages them back out.
