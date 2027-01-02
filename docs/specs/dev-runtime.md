@@ -6261,6 +6261,16 @@ renderer-only close left the instance running (no `dev.terminal.manage`) it
 says so (`terminal-kept`). New terminal starts a fresh instance for the
 selected session.
 
+Closing a pane that runs something asks first, and so does closing a session's
+tab (its ×, Close in its menu, ⌥⌘W or Alt+Shift+W), because either ends what runs
+there. Both show the same card (`CloseRunningPanes`), at the pane's close button or
+at the tab: one line per running agent or command, with Show pane to go to it,
+then Cancel and Close Pane or Close Session. For a tab the card counts each of
+the session's panes, an agent the host runs outside a terminal, and, for a
+session not shown since the app started, the agent its tab is marked with. A
+session where nothing runs, or that is asleep, closes at once. Archive on a
+session's row does not ask.
+
 A terminal whose process exits on its own (`exit`, Ctrl+D, a harness run as the
 terminal's program quitting) shows no ended screen. With
 `dev.terminal.manage`, the session's last terminal pane gets a fresh default

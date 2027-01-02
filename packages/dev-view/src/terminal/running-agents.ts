@@ -39,6 +39,37 @@ export function runningSessionAgent(runtimeSessionIds: readonly string[]): CliAg
   return undefined
 }
 
+/** Something a session runs: the terminal it is in, when it is in one. */
+export type RunningInSession = Readonly<{
+  runtimeSessionId: string
+  terminalId?: string
+  /** The agent's name, else the command line. */
+  running: string
+  agent?: CliAgent
+}>
+
+/**
+ * What ends if this session is closed: the agent or command in each of its panes' terminals, and
+ * an agent the host runs beside them (a structured lane's terminal is a plain shell). A session
+ * not shown since the app started has reported no panes, so the agent its tab is marked with
+ * stands for it.
+ */
+export function runningInSession(
+  runtimeSessionId: string,
+  terminalIds: readonly string[]
+): readonly RunningInSession[] {
+  const found = terminalIds.flatMap((terminalId): RunningInSession[] => {
+    const agent = runningTerminalAgent(terminalId)
+    const running = agent?.name ?? runningTerminalCommand(terminalId)
+    return running ? [{ runtimeSessionId, terminalId, running, ...(agent ? { agent } : {}) }] : []
+  })
+  if (found.some((entry) => entry.agent)) return found
+  const agent =
+    sessionHarnessAgent(runtimeSessionId) ??
+    (terminalIds.length === 0 ? runningSessionAgent([runtimeSessionId]) : undefined)
+  return agent ? [{ runtimeSessionId, running: agent.name, agent }, ...found] : found
+}
+
 /**
  * Called by the terminal pane whenever its toolbar's agent changes, and with undefined once the
  * agent quits or the terminal ends.

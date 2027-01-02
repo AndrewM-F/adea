@@ -1,6 +1,6 @@
 /*
- * Closing a pane that runs something asks first, in a small card at its close button rather than
- * a dialog over the whole view. Loaded with the Dev dialogs the first time a close asks.
+ * Closing a pane, or a session's tab, that runs something asks first, in a small card at what was
+ * closed rather than a dialog over the whole view. Loaded with the Dev dialogs the first time a close asks.
  */
 import { ArrowRight, TerminalSquare } from '@lucide/solid'
 import { For } from 'solid-js'
@@ -13,14 +13,15 @@ import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui
 import { HarnessMark } from '../harness-mark'
 import type { CliAgent } from '../terminal/agents'
 
-/** A pane whose terminal runs something, and the name of what it runs. */
-export type RunningPane = Readonly<{ leafId: string; running: string; agent?: CliAgent }>
+/** A pane whose terminal runs something: the name of what it runs, and how to go to it. */
+export type RunningPane = Readonly<{ running: string; agent?: CliAgent; show: () => void }>
 
 export function CloseRunningPanes(props: {
   panes: readonly RunningPane[]
-  /** The close button the card points at. */
+  /** The close ends the whole session, whatever the number of panes. */
+  session?: boolean
+  /** What the card points at: the pane's close button, or the session's tab. */
   anchor?: Element
-  onShow: (leafId: string) => void
   onCancel: () => void
   onClose: () => void
 }) {
@@ -36,9 +37,11 @@ export function CloseRunningPanes(props: {
       <PopoverContent data-dev-close-confirm="">
         <div class="flex flex-col gap-3">
           <PopoverTitle>
-            {props.panes.length === 1
-              ? 'Did you mean to close this pane?'
-              : 'Did you mean to close these panes?'}
+            {props.session
+              ? 'Did you mean to close this session?'
+              : props.panes.length === 1
+                ? 'Did you mean to close this pane?'
+                : 'Did you mean to close these panes?'}
           </PopoverTitle>
           <ul class="flex max-h-48 flex-col gap-1 overflow-y-auto">
             <For each={props.panes}>
@@ -66,7 +69,7 @@ export function CloseRunningPanes(props: {
                     size="icon-xs"
                     tooltip="Show pane"
                     aria-label={`Show ${pane.running}`}
-                    onClick={() => props.onShow(pane.leafId)}
+                    onClick={() => pane.show()}
                   >
                     <ArrowRight aria-hidden="true" />
                   </ActionButton>
@@ -79,7 +82,11 @@ export function CloseRunningPanes(props: {
               Cancel
             </Button>
             <Button type="button" variant="destructive" size="sm" onClick={() => props.onClose()}>
-              {props.panes.length === 1 ? 'Close Pane' : 'Close Panes'}
+              {props.session
+                ? 'Close Session'
+                : props.panes.length === 1
+                  ? 'Close Pane'
+                  : 'Close Panes'}
             </Button>
           </div>
         </div>

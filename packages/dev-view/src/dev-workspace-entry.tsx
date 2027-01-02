@@ -3578,7 +3578,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const running = runningTerminalCommand(terminalId)
     if (!running) return undefined
     const agent = runningTerminalAgent(terminalId)
-    return { leafId, running, ...(agent ? { agent } : {}) }
+    return { running, ...(agent ? { agent } : {}), show: () => showRunningPane(leafId) }
   }
   /** Shows the running pane the close asks about, and drops the close. */
   const showRunningPane = (leafId: string) => {
@@ -3648,9 +3648,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     return true
   }
   const guardClose = (leafIds: readonly string[], run: () => void) => {
-    const running = leafIds.flatMap((leafId) => runningInLeaf(leafId) ?? [])
-    if (running.length === 0) return run()
-    setPendingClose({ panes: running, anchor: closeAnchor(running[0]!.leafId), run })
+    const busy = leafIds.flatMap((leafId) => {
+      const pane = runningInLeaf(leafId)
+      return pane ? [{ leafId, pane }] : []
+    })
+    if (busy.length === 0) return run()
+    setPendingClose({
+      panes: busy.map(({ pane }) => pane),
+      anchor: closeAnchor(busy[0]!.leafId),
+      run,
+    })
   }
   /** The files each closed editor pane had open, so Reopen brings them back with it. */
   const closedEditorTabs = new Map<string, EditorTabsState>()
@@ -4865,7 +4872,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             <CloseRunningPanes
               panes={pending.panes}
               anchor={pending.anchor}
-              onShow={showRunningPane}
               onCancel={() => setPendingClose(undefined)}
               onClose={() => {
                 setPendingClose(undefined)
