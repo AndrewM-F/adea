@@ -876,3 +876,66 @@ describe('operation bounds', () => {
     expect(remoteApprovals(read.turns).map((row) => row.approvalId)).toEqual(['apr_ok'])
   })
 })
+
+test('a refresh finishing after sign-out cannot seed the next session’s projection cache', async () => {
+  withApprovalsFixture(['apr_delayed'])
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const members = client.listWorkspaceMembers
+  const pending = spyOn(client, 'listWorkspaceMembers').mockImplementationOnce(async (id) => {
+    entered.resolve()
+    await release.promise
+    return members(id)
+  })
+  try {
+    const oldRead = loadRemoteApprovals()
+    await entered.promise
+    failListWorkspaces = refusal(401)
+    await expect(loadRemoteApprovals()).rejects.toThrow('Signed out')
+    failListWorkspaces = undefined
+    release.resolve()
+    const old = await oldRead
+    const fresh = await loadRemoteApprovals()
+    expect(fresh.approvals).toEqual(old.approvals)
+    expect(fresh.approvals).toHaveLength(1)
+    expect(fresh.approvals[0]).not.toBe(old.approvals[0])
+    expect(fresh.workspaces[0]).not.toBe(old.workspaces[0])
+  } finally {
+    release.resolve()
+    pending.mockRestore()
+  }
+})
+
+test('late old 401 leaves current generation and concurrent current reads intact', async () => {
+  withApprovalsFixture(['apr_benign_generation'])
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const listSpy = spyOn(client, 'listWorkspaces').mockImplementationOnce(async () => {
+    entered.resolve()
+    await release.promise
+    throw refusal(401)
+  })
+  try {
+    const oldRead = loadRemoteApprovals()
+    const oldError = oldRead.catch((error) => error)
+    await entered.promise
+    failListWorkspaces = refusal(401)
+    await expect(loadRemoteApprovals()).rejects.toThrow('Signed out')
+    failListWorkspaces = undefined
+    const [current, currentConcurrent] = await Promise.all([
+      loadRemoteApprovals(),
+      loadRemoteApprovals(),
+    ])
+    expect(current.approvals).toHaveLength(1)
+    expect(currentConcurrent.approvals).toBe(current.approvals)
+    expect(currentConcurrent.workspaces).toBe(current.workspaces)
+    release.resolve()
+    expect((await oldError).message).toBe('Signed out')
+    const latest = await loadRemoteApprovals()
+    expect(latest.approvals).toBe(current.approvals)
+    expect(latest.workspaces).toBe(current.workspaces)
+  } finally {
+    release.resolve()
+    listSpy.mockRestore()
+  }
+})

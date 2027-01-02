@@ -96,19 +96,16 @@ type ProjectionOptions = Readonly<{
 const EMPTY_APPROVALS: readonly RemoteApproval[] = []
 const EMPTY_APPROVAL_ROWS: ReadonlyMap<string, RemoteApproval> = new Map()
 const EMPTY_STATUS_ROWS: ReadonlyMap<string, RemoteWorkspaceStatus> = new Map()
-let lastApprovals: readonly RemoteApproval[] = EMPTY_APPROVALS
-let lastApprovalRows: ReadonlyMap<string, RemoteApproval> = EMPTY_APPROVAL_ROWS
-let lastStatusRows: ReadonlyMap<string, RemoteWorkspaceStatus> = EMPTY_STATUS_ROWS
-let lastStatusList: readonly RemoteWorkspaceStatus[] = []
-let lastRawStatusList: readonly RemoteWorkspaceStatus[] = []
-
-function clearProjectionCache(): void {
-  lastApprovals = EMPTY_APPROVALS
-  lastApprovalRows = EMPTY_APPROVAL_ROWS
-  lastStatusRows = EMPTY_STATUS_ROWS
-  lastStatusList = []
-  lastRawStatusList = []
+function newProjectionCache() {
+  return {
+    approvals: EMPTY_APPROVALS,
+    approvalRows: EMPTY_APPROVAL_ROWS,
+    statusRows: EMPTY_STATUS_ROWS,
+    statusList: [] as readonly RemoteWorkspaceStatus[],
+    rawStatusList: [] as readonly RemoteWorkspaceStatus[],
+  }
 }
+let projectionCache = newProjectionCache()
 
 /** Pending approvals for one turn's events, parsed once per read even when checked by several passes. */
 const pendingFor = (
@@ -461,6 +458,7 @@ export class RemoteOfflineError extends Error {}
 
 /** Loads every pending approval across the account's workspaces, and each workspace's access. */
 export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
+  const cache = projectionCache
   const client = remoteClient()
   try {
     const listed = await client.listWorkspaces()
@@ -501,7 +499,7 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
     if (offlineNow()) throw new RemoteOfflineError('Offline')
     const projected = projectApprovals(
       read.map((entry) => entry.turns),
-      { pending: pendingCache, rows: lastApprovalRows, approvals: lastApprovals }
+      { pending: pendingCache, rows: cache.approvalRows, approvals: cache.approvals }
     )
     const approvals = projected.approvals
     // What was found still shows; finding nothing says "nothing waits" only when all of it was read.
@@ -530,7 +528,7 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
       const workspaceId = workspace.id
       const workspaceName = workspace.name
       const isPersonal = workspace.isPersonal === true
-      const previous = claimed.has(workspaceId) ? undefined : lastStatusRows.get(workspaceId)
+      const previous = claimed.has(workspaceId) ? undefined : cache.statusRows.get(workspaceId)
       claimed.add(workspaceId)
       const row: RemoteWorkspaceStatus =
         previous !== undefined &&
@@ -553,18 +551,18 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
       return true
     }
     let workspacesList: readonly RemoteWorkspaceStatus[]
-    if (sameList(statuses, lastRawStatusList)) {
+    if (sameList(statuses, cache.rawStatusList)) {
       // Same rows in the same read order: the last sorted list still stands.
-      workspacesList = lastStatusList
+      workspacesList = cache.statusList
     } else {
       const sorted = statuses.toSorted(compareWorkspaceStatuses)
-      workspacesList = sameList(sorted, lastStatusList) ? lastStatusList : sorted
+      workspacesList = sameList(sorted, cache.statusList) ? cache.statusList : sorted
     }
-    lastApprovals = approvals
-    if (projected.rows) lastApprovalRows = projected.rows
-    lastStatusRows = nextStatusRows
-    lastStatusList = workspacesList
-    lastRawStatusList = statuses
+    cache.approvals = approvals
+    if (projected.rows) cache.approvalRows = projected.rows
+    cache.statusRows = nextStatusRows
+    cache.statusList = workspacesList
+    cache.rawStatusList = statuses
     let unread = false
     for (const entry of read)
       if (entry.unread) {
@@ -578,7 +576,7 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
     }
   } catch (error) {
     if (unauthorized(error)) {
-      clearProjectionCache()
+      if (projectionCache === cache) projectionCache = newProjectionCache()
       throw new RemoteSignedOutError('Signed out')
     }
     throw error
