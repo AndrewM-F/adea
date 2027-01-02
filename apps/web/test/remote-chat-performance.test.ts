@@ -1005,3 +1005,88 @@ describe('remote chat operation bounds', () => {
     await expect(allAgentsFailed.loadRemoteAgents()).rejects.toThrow('No workspace answered')
   })
 })
+describe('conversation fallback ordering', () => {
+  const workspace = { id: 'wsp_1', name: 'Workspace' }
+
+  function snapshot(title: string, unread: boolean): WorkspaceFixture {
+    return {
+      workspace,
+      channels: [channel('channel', { agentId: 'agent', title })],
+      agents: [agent('agent', { name: title })],
+      readState: [readState('channel', { manuallyUnread: unread })],
+    }
+  }
+
+  test('a discarded refresh cannot roll back the next fallback in the shell resource', async () => {
+    const mod = await freshChat()
+    const older = snapshot('before', false)
+    const newer = snapshot('after', true)
+    const release = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
+    client.listChannels.mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      return older.channels
+    })
+    client.listAgents.mockImplementationOnce(async () => {
+      await release.promise
+      return older.agents
+    })
+    client.getReadState.mockImplementationOnce(async () => {
+      await release.promise
+      return { readState: older.readState }
+    })
+
+    fixtures = [older]
+    const { createAsyncResource } = await import('@adea-ai/state/async-resource')
+    const reads: Promise<RemoteConversation[]>[] = []
+    const [rows, { refetch }] = createAsyncResource(() => {
+      const read = mod.loadRemoteConversations()
+      reads.push(read)
+      return read
+    })
+    await entered.promise
+    fixtures = [newer]
+    refetch()
+    await reads[1]
+    flush()
+    expect(rows()).toEqual(referenceConversations([newer]))
+    release.resolve()
+    expect(await reads[0]).toEqual(referenceConversations([older]))
+    flush()
+    expect(rows()).toEqual(referenceConversations([newer]))
+
+    for (const kind of ['channels', 'agents', 'readState'])
+      failures.set(`${kind}:${workspace.id}`, refusal(503))
+    refetch()
+    await reads[2]
+    flush()
+    expect(rows()).toEqual(referenceConversations([newer]))
+  })
+
+  test('a newer aborted read preserves an older eventual success within its workspace and page', async () => {
+    const mod = await freshChat()
+    const older = snapshot('before', false)
+    fixtures = [older]
+    const release = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
+    client.listChannels.mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+      return older.channels
+    })
+    const pending = mod.loadRemoteConversations()
+    await entered.promise
+    failures.set('channels:wsp_1', new DOMException('aborted', 'AbortError'))
+    await expect(mod.loadRemoteConversations()).rejects.toThrow('No workspace answered')
+    release.resolve()
+    await pending
+    expect(await mod.loadRemoteConversations()).toEqual(referenceConversations([older]))
+    fixtures = [{ ...older, workspace: { id: 'wsp_other', name: 'Other' } }]
+    failures.set('channels:wsp_other', refusal(503))
+    await expect(mod.loadRemoteConversations()).rejects.toThrow('No workspace answered')
+    fixtures = [older]
+    const nextPage = await freshChat()
+    await expect(nextPage.loadRemoteConversations()).rejects.toThrow('No workspace answered')
+  })
+})
