@@ -29,6 +29,17 @@ import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
+import {
+  matchMentionAgents,
+  mentionCatalogFor,
+  openMentionStartAt,
+  parseMentionRefs,
+  sameArtifactAttachment,
+  sameArtifactOption,
+  sameSequence,
+  type MentionCatalog,
+  type MentionQueryCache,
+} from './composer-projection'
 import { mergeTranscription } from './transcription'
 import { createClientRequestId } from './request-id'
 import {
@@ -39,12 +50,6 @@ import {
 } from './composer-voice'
 import { attachmentsOf, changeAttachments } from './composer-keep'
 import { submissionIdentity } from './composer-submission-identity'
-import {
-  foldAgentNames,
-  matchAgentMentions,
-  openMentionStart,
-  parseAgentMentions,
-} from './workspace-text-match'
 import { createNoticeToast, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 
 const ComposerMentionList = lazy(() => import('./composer-mention-list'))
@@ -58,6 +63,24 @@ export type ComposerSubmission = Readonly<{
 
 /** The most artifacts one message may name; the server refuses more. */
 const MESSAGE_ARTIFACT_LIMIT = 64
+
+const NO_ARTIFACTS: readonly ArtifactSummary[] = []
+const NO_IDS: readonly string[] = []
+const NO_SUGGESTIONS: readonly AgentSummary[] = []
+
+type AttachmentProjection = ReturnType<typeof artifactAttachment>
+
+const CHECKING_ATTACHMENT: AttachmentProjection = {
+  kind: 'other',
+  name: 'Checking attachment…',
+  status: 'unavailable',
+}
+
+type AttachmentCacheEntry = {
+  artifact: ArtifactSummary | undefined
+  fetching: boolean
+  projection: AttachmentProjection
+}
 
 /**
  * `sent` marks a message the server has although `clearDraft` is false: its conversation is no longer
@@ -181,12 +204,19 @@ export function MessageComposer(props: {
   // What is attached in each conversation: one composer follows the open conversation, so what was
   // picked for one is never shown, or sent, in another. Kept with the draft text (composer-keep.ts),
   // so leaving the page, or closing the app, and coming back finds both.
-  const attachmentIds = createMemo(() => attachmentsOf(workspaceStore.getState(), props.channelId))
+  const attachmentIds = createMemo(
+    () => attachmentsOf(workspaceStore.getState(), props.channelId),
+    {
+      equals: (previous, next) => sameSequence(previous, next),
+    }
+  )
+  const attachedIds = createMemo(() => new Set(attachmentIds()))
+  const attachmentCache = new Map<string, AttachmentCacheEntry>()
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   // One composer stays while the person moves between conversations, so a send in flight and a
   // failed one belong to the conversation they started in, not to the one shown.
   const [sendingIn, setSendingIn] = createSignal<ReadonlySet<string>>(new Set())
-  const sending = () => sendingIn().has(props.channelId)
+  const sending = createMemo(() => sendingIn().has(props.channelId))
   const setSending = (channelId: string, value: boolean) =>
     setSendingIn((current) => {
       const next = new Set(current)
@@ -197,7 +227,7 @@ export function MessageComposer(props: {
   const [submissionErrors, setSubmissionErrors] = createSignal<ReadonlyMap<string, string>>(
     new Map()
   )
-  const submissionError = () => submissionErrors().get(props.channelId)
+  const submissionError = createMemo(() => submissionErrors().get(props.channelId))
   const setSubmissionError = (channelId: string, message: string | undefined) =>
     setSubmissionErrors((current) => {
       const next = new Map(current)
@@ -209,7 +239,10 @@ export function MessageComposer(props: {
   createEffect(
     () => props.channelId,
     (_shown, left) => {
-      if (left !== undefined) setSubmissionError(left, undefined)
+      if (left !== undefined) {
+        setSubmissionError(left, undefined)
+        attachmentCache.clear()
+      }
     }
   )
   // Why the last send failed, as a toast keyed to this conversation: a row above the field would
@@ -237,22 +270,51 @@ export function MessageComposer(props: {
     }
   )
   const artifacts = createMemo(() =>
-    appendArtifactPage(props.artifacts, props.artifactPager?.older ?? [])
+    appendArtifactPage(props.artifacts, props.artifactPager?.older ?? NO_ARTIFACTS)
   )
-  const artifactRows = keyedRows(artifacts, (artifact) => artifact.id)
-  const visibleArtifacts = createMemo(() => new Map(artifacts().map((row) => [row.id, row])))
-  const missingDraftIds = createMemo(() =>
-    attachmentIds().filter((id) => !visibleArtifacts().has(id))
+  const artifactRowList = keyedRows(artifacts, (artifact) => artifact.id, sameArtifactOption)
+  const artifactRows = createMemo(() => artifactRowList(), {
+    equals: (previous, next) => sameSequence(previous, next),
+  })
+  const visibleArtifacts = createMemo(() => {
+    const byId = new Map<string, ArtifactSummary>()
+    for (const artifact of artifacts()) byId.set(artifact.id, artifact)
+    return byId
+  })
+  const missingDraftIds = createMemo(
+    () => {
+      const visible = visibleArtifacts()
+      let missing: string[] | undefined
+      for (const id of attachmentIds()) {
+        if (visible.has(id)) continue
+        if (!missing) missing = []
+        missing.push(id)
+      }
+      return missing ?? NO_IDS
+    },
+    { equals: (previous, next) => sameSequence(previous, next) }
   )
   const draftLookup = props.artifactPager?.useDraftLookup(missingDraftIds)
-  const draftArtifacts = createMemo(
-    () => new Map(draftLookup?.artifacts.map((row) => [row.id, row]))
-  )
-  const draftAttachment = (id: string): ReturnType<typeof artifactAttachment> => {
+  const draftArtifacts = createMemo(() => {
+    const byId = new Map<string, ArtifactSummary>()
+    const rows = draftLookup?.artifacts
+    if (rows) for (const row of rows) byId.set(row.id, row)
+    return byId
+  })
+  const draftAttachment = (id: string): AttachmentProjection => {
     const artifact = visibleArtifacts().get(id) ?? draftArtifacts().get(id)
-    if (!artifact && draftLookup?.fetching)
-      return { kind: 'other', name: 'Checking attachment…', status: 'unavailable' }
-    return artifactAttachment(artifact)
+    const fetching = artifact === undefined && Boolean(draftLookup?.fetching)
+    const cached = attachmentCache.get(id)
+    if (cached && cached.fetching === fetching && sameArtifactAttachment(cached.artifact, artifact))
+      return cached.projection
+    const projection =
+      artifact === undefined && fetching ? CHECKING_ATTACHMENT : artifactAttachment(artifact)
+    if (cached) {
+      cached.artifact = artifact
+      cached.fetching = fetching
+      cached.projection = projection
+    } else attachmentCache.set(id, { artifact, fetching, projection })
+    return projection
   }
 
   onCleanup(() => {
@@ -300,7 +362,7 @@ export function MessageComposer(props: {
     }
   )
 
-  const openMention = createMemo(() => openMentionStart(props.draft))
+  const openMention = createMemo(() => openMentionStartAt(props.draft))
   // Escape closed the menu for the mention being typed; the next one opens it again.
   const [mentionClosed, setMentionClosed] = createSignal(false)
   const mentionKey = createMemo(() => `${props.channelId}:${openMention()}`)
@@ -308,16 +370,18 @@ export function MessageComposer(props: {
     setMentionClosed(false)
   })
   // Folding each Agent's name is the expensive part of the @ list; keep it beside the catalog so
-  // typing a query only folds the query.
-  const mentionCatalog = createMemo(() => {
-    const agents = props.agents
-    return { agents, foldedNames: foldAgentNames(agents) }
-  })
-  const mentionSuggestions = createMemo(() => {
+  // typing a query only folds the query. The cache lives outside a memo so the catalog is not
+  // folded on mount or refetched while the list is closed, and equal names keep their folds across
+  // an unchanged refresh of the Agent objects.
+  let mentionCatalog: MentionCatalog | undefined
+  const mentionQueryCache: MentionQueryCache = {}
+  const mentionSuggestions = createMemo((previous?: readonly AgentSummary[]) => {
     const start = openMention()
-    if (start === undefined || mentionClosed()) return []
-    const { agents, foldedNames } = mentionCatalog()
-    return matchAgentMentions(agents, foldedNames, props.draft.slice(start + 1))
+    if (start === undefined || mentionClosed())
+      return previous && previous.length === 0 ? previous : NO_SUGGESTIONS
+    mentionCatalog = mentionCatalogFor(mentionCatalog, props.agents)
+    const next = matchMentionAgents(mentionCatalog, props.draft.slice(start + 1), mentionQueryCache)
+    return previous && sameSequence(previous, next) ? previous : next
   })
 
   // Marked as handled, so the thread behind the composer stays open.
@@ -334,21 +398,33 @@ export function MessageComposer(props: {
   const mentionId = (index: number) => `${mentionListId}-${index}`
   const [litMention, setLitMention] = createSignal<number>()
   createEffect(
-    () =>
-      mentionSuggestions()
-        .map(({ id }) => id)
-        .join(),
+    () => {
+      const suggestions = mentionSuggestions()
+      // Subscribers still reset the lit row when the query or catalog changes even if the same
+      // Agents stay matched, without rebuilding ids and joining them on every keystroke.
+      if (suggestions.length) {
+        void props.draft
+        void props.agents
+      }
+      return suggestions
+    },
     () => {
       setLitMention(undefined)
     }
   )
-  createEffect(
+  const mentionAria = createMemo(
     () => {
       const lit = litMention()
       return mentionSuggestions().length
         ? { list: mentionListId, row: lit === undefined ? undefined : mentionId(lit) }
         : undefined
     },
+    {
+      equals: (previous, next) => previous?.list === next?.list && previous?.row === next?.row,
+    }
+  )
+  createEffect(
+    () => mentionAria(),
     (shown) => {
       for (const [name, value] of [
         ['aria-controls', shown?.list],
@@ -402,7 +478,9 @@ export function MessageComposer(props: {
     const content = {
       artifactIds: spoken === undefined ? attachmentIds() : [],
       bodyText,
-      mentions: props.mentionsIn?.(bodyText) ?? parseAgentMentions(bodyText, props.agents),
+      mentions:
+        props.mentionsIn?.(bodyText) ??
+        parseMentionRefs(bodyText, mentionCatalogFor(mentionCatalog, props.agents)),
     }
     const identity = () => ({
       channelId,
@@ -489,7 +567,7 @@ export function MessageComposer(props: {
   }
 
   const insertMention = (agent: AgentSummary) => {
-    const start = openMentionStart(props.draft) ?? props.draft.length
+    const start = openMentionStartAt(props.draft) ?? props.draft.length
     props.onDraftChange(`${props.draft.slice(0, start)}@${agent.name} `)
     props.onMention?.(agent)
     focusDraft('end')
@@ -645,15 +723,12 @@ export function MessageComposer(props: {
                 </div>
                 {/* The padding, taken back by the margin, is the room MenuSearch's field spans. */}
                 <div class="-mx-1 -mt-1 min-h-0 overflow-y-auto px-1 pt-1">
-                  <MenuSearch
-                    items={artifactRows()}
-                    text={(entry) => artifactAttachment(entry.item()).name}
-                  >
+                  <MenuSearch items={artifactRows()} text={(entry) => entry.item().filename}>
                     {(shown) => (
                       <For each={shown()}>
                         {(entry) => {
-                          const attached = () => attachmentIds().includes(entry.item().id)
-                          const attachment = () => artifactAttachment(entry.item())
+                          const attached = createMemo(() => attachedIds().has(entry.item().id))
+                          const attachment = createMemo(() => artifactAttachment(entry.item()))
                           return (
                             <ComposerMenuItem
                               type="button"
