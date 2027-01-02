@@ -163,6 +163,10 @@ const FIRST_PROMPT_WAIT_MS = 120_000
 /** The reason a stopped terminal run carries once its agent was seen to end. */
 const AGENT_STOPPED = 'stopped; the agent and its processes ended'
 
+/** The active and terminal run states as sets: membership is checked on every run projection. */
+const ACTIVE_RUN_STATES: ReadonlySet<HarnessRunState> = new Set(RUN_ACTIVE_STATES)
+const TERMINAL_RUN_STATES: ReadonlySet<HarnessRunState> = new Set(RUN_TERMINAL_STATES)
+
 export type HarnessRuntimeInput = {
   /** The app log: each launch's lane, model and argv flags, for a device run to read. */
   log?: (line: string) => void
@@ -907,22 +911,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    * takes its turn for finished (`awaiting_input`) meanwhile.
    */
   function presentedRuns(): readonly NotifiedRun[] {
-    return runs.list().map((run) => {
-      if (run.state === 'awaiting_input' && !askingRuns.has(run.id))
-        return { ...run, turn: stoppedTurns.has(run.id) ? 'stopped' : 'finished' }
-      return run.state === 'awaiting_approval' &&
+    const presented: NotifiedRun[] = []
+    for (const run of runs.list()) {
+      if (run.state === 'awaiting_input' && !askingRuns.has(run.id)) {
+        presented.push({ ...run, turn: stoppedTurns.has(run.id) ? 'stopped' : 'finished' })
+      } else if (
+        run.state === 'awaiting_approval' &&
         approvals.questionFor(run.id) !== undefined &&
         approvals.pendingFor(run.id).length === 0
-        ? { ...run, state: 'awaiting_input' as const }
-        : run
-    })
+      ) {
+        presented.push({ ...run, state: 'awaiting_input' as const })
+      } else {
+        presented.push(run)
+      }
+    }
+    return presented
   }
 
   /** The run waits on the person while a request is held, and works again once none is. */
   function syncApprovalState(harnessRunId: string, runtimeSessionId: string): void {
     const session = input.resolveSession(runtimeSessionId)
     let run = runs.get(harnessRunId)
-    if (!session || !run || RUN_TERMINAL_STATES.includes(run.state)) return
+    if (!session || !run || TERMINAL_RUN_STATES.has(run.state)) return
     const waiting = approvals.waiting(harnessRunId)
     try {
       if (waiting && run.state !== 'awaiting_approval') {
@@ -1002,13 +1012,22 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       observedAt: iso(),
     }
   }
+  /**
+   * The root installation id the last synchronous preference resolution read,
+   * so launchDefault does not read the inventory a second time for the same
+   * root_default choice.
+   */
+  let resolvedRootInstallationId: string | undefined
   const preferences = createHarnessPreferenceAuthority({
     dataDir: input.dataDir,
     scope: input.scope,
     deviceDefaultActive: () => deviceDefault.read().family !== undefined,
     // The root default is the person's own Pi when they have one; a desktop without Pi has no
     // auto-launch candidate at all until the person installs one or picks a default.
-    rootInstallationId: rootDefaultInstallationId,
+    rootInstallationId: () => {
+      resolvedRootInstallationId = rootDefaultInstallationId()
+      return resolvedRootInstallationId
+    },
   })
 
   function iso(): string {
@@ -1051,8 +1070,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
-  function requireGeneration(command: DevCommand, session: RuntimeSession): void {
-    const body = devOperationDecoders[command.operation].request(command.body)
+  /**
+   * The envelope body was already decoded by the provider; checking its expected
+   * generation against the current session does not need a second decode.
+   */
+  function requireGeneration(
+    body: Readonly<Record<string, unknown>>,
+    session: RuntimeSession
+  ): void {
     if (session.generation !== (body.expectedGeneration as number)) {
       throw devError('stale_generation', 'runtime session generation conflict')
     }
@@ -1369,15 +1394,37 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    * the session) is never the session's run: cancel, memory and relaunch keep answering for this one.
    */
   function activeRunFor(sessionId: string): HarnessRun | undefined {
-    return runs
-      .list()
-      .filter(
-        (run) =>
-          run.runtimeSessionId === sessionId &&
-          run.alongside !== true &&
-          RUN_ACTIVE_STATES.includes(run.state)
+    let newest: HarnessRun | undefined
+    let newestStartedAt = ''
+    for (const run of runs.list()) {
+      if (
+        run.runtimeSessionId !== sessionId ||
+        run.alongside === true ||
+        !ACTIVE_RUN_STATES.has(run.state)
       )
-      .toSorted((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))[0]
+        continue
+      const startedAt = run.startedAt ?? ''
+      // Ties keep the first run in store order, as the stable descending sort did.
+      if (newest === undefined || startedAt.localeCompare(newestStartedAt) > 0) {
+        newest = run
+        newestStartedAt = startedAt
+      }
+    }
+    return newest
+  }
+
+  /** How many other active runs the session owns (for the sleep recheck). */
+  function countOtherActiveRuns(sessionId: string, exceptRunId: string | undefined): number {
+    let count = 0
+    for (const other of runs.list()) {
+      if (
+        other.runtimeSessionId === sessionId &&
+        other.id !== exceptRunId &&
+        ACTIVE_RUN_STATES.has(other.state)
+      )
+        count += 1
+    }
+    return count
   }
 
   function applySession(session: RuntimeSession, patch: Partial<RuntimeSession>): RuntimeSession {
@@ -1490,7 +1537,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const confirmed = (await stopRunTerminal(run)) || (confirmable && closed)
     // Something else may have settled the run while the stop was awaited; that state stands.
     const current = runs.get(run.id)
-    if (current && RUN_TERMINAL_STATES.includes(current.state)) return current
+    if (current && TERMINAL_RUN_STATES.has(current.state)) return current
     const next = runs.observe({
       runId: run.id,
       to: confirmed ? 'cancelled' : 'disconnected',
@@ -1561,7 +1608,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const stopped = await stopRunTerminal(run)
     stopNativeTranscript(run.id)
     const settled = runs.get(run.id)
-    if (settled && RUN_TERMINAL_STATES.includes(settled.state)) return settled
+    if (settled && TERMINAL_RUN_STATES.has(settled.state)) return settled
     // The session's own run may have moved the session on while this one ended.
     const live = input.resolveSession(session.id) ?? session
     const outcome = stopped ? 'cancelled' : 'disconnected'
@@ -1601,7 +1648,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     // Refuse quarantined history before mutating its run projection.
     events.latestSequence(session.id, session.generation)
     // A run that ends answers nothing more: its held requests are refused first.
-    if (RUN_TERMINAL_STATES.includes(to)) approvals.expireRun(run.id)
+    if (TERMINAL_RUN_STATES.has(to)) approvals.expireRun(run.id)
     const observedAt = iso()
     const next = runs.observe({
       runId: run.id,
@@ -1718,7 +1765,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         const current = runs.get(params.run.id)
         if (
           current &&
-          !RUN_TERMINAL_STATES.includes(current.state) &&
+          !TERMINAL_RUN_STATES.has(current.state) &&
           current.state !== 'working' &&
           // Still waiting on the person: a reply streamed meanwhile does not end the wait.
           !approvals.waiting(current.id)
@@ -1744,7 +1791,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         approvals.expireRun(params.run.id)
         noteTurnEnd(params.run.id, (update as { stopReason?: unknown }).stopReason)
         const current = runs.get(params.run.id)
-        if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
+        if (!current || TERMINAL_RUN_STATES.has(current.state)) return
         try {
           applyRunTransition(
             input.resolveSession(params.session.id) ?? params.session,
@@ -2089,7 +2136,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         return
       if (notice.status.state !== 'idle' && notice.status.state !== 'done') return
       const current = runs.get(run.id)
-      if (!current || RUN_TERMINAL_STATES.includes(current.state)) {
+      if (!current || TERMINAL_RUN_STATES.has(current.state)) {
         if (settle()) notSent('the agent ended first')
         return
       }
@@ -2220,11 +2267,22 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       env?: Readonly<Record<string, string | undefined>>
       /** When the run started (ms): an older Codex thread in the folder is another session's. */
       since?: number
+      /** The launch's already-resolved family (null: the installation has none). */
+      family?: string | null
+      /** A shared installation lookup for a caller resolving many runs at once. */
+      connectionOf?: (installationId: string) => RuntimeConnectionEntry | undefined
     }> = {}
   ): void {
     if (run.terminalId === undefined) return
     if (nativeTranscripts.has(run.id)) return
-    const family = resolveInstallation(run.installationId)?.installation.family
+    const family =
+      typeof options.family === 'string'
+        ? options.family
+        : options.family === null
+          ? undefined
+          : options.connectionOf
+            ? options.connectionOf(run.installationId)?.family
+            : resolveInstallation(run.installationId)?.installation.family
     if (family === 'antigravity') return followReportedConversation(run, session)
     const format = nativeTranscriptFormat(family)
     // A Sandbox session's harness runs in its guest: chat follows Claude Code there through the
@@ -2263,7 +2321,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const moveRun = (to: HarnessRunState) => {
       if (replaying) return
       const current = runs.get(run.id)
-      if (!current || current.state === to || RUN_TERMINAL_STATES.includes(current.state)) return
+      if (!current || current.state === to || TERMINAL_RUN_STATES.has(current.state)) return
       if (!canTransitionRun(current.state, to)) return
       try {
         applyRunTransition(live(), current, to, 'native', 'from the harness session')
@@ -2392,12 +2450,34 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const conversationId = (pi ? saved?.conversationId : undefined) ?? run.nativeConversationId!
       for (const event of recordedNativeEvents(session, run.id))
         if (event.kind === 'turn.user_input') recordedUsers.add(event.sourceEventId)
-      // Another run's Pi session in the same folder is never this run's.
-      const taken = (id: string) =>
-        runs.list().some((other) => other.id !== run.id && other.nativeConversationId === id) ||
-        nativeSessionRecords().some(
-          (other) => other.runId !== run.id && other.conversationId === id
-        )
+      // Another run's Pi session in the same folder is never this run's. Within one
+      // rotation check the runs and host notes are read once, not once per file.
+      let takenRuns: readonly HarnessRun[] | undefined
+      let takenRecords: readonly NativeSessionRecord[] | undefined
+      const taken = (id: string) => {
+        const allRuns = (takenRuns ??= runs.list())
+        if (allRuns.some((other) => other.id !== run.id && other.nativeConversationId === id))
+          return true
+        const records = (takenRecords ??= nativeSessionRecords())
+        return records.some((other) => other.runId !== run.id && other.conversationId === id)
+      }
+      const successor = pi
+        ? piSessionSuccessor({
+            folders: piSessionFolders({ cwds, env }),
+            since: options.since ?? (Date.parse(run.startedAt ?? '') || 0),
+            taken,
+          })
+        : undefined
+      const findSuccessor = (current: string, modifiedMs: number): string | undefined => {
+        takenRuns = undefined
+        takenRecords = undefined
+        try {
+          return successor?.(current, modifiedMs)
+        } finally {
+          takenRuns = undefined
+          takenRecords = undefined
+        }
+      }
       nativeTranscripts.set(
         run.id,
         tailNativeTranscript({
@@ -2442,15 +2522,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             const noted = nativeSessionRecord(run.id)?.conversationId ?? run.nativeConversationId
             if (id !== undefined && id !== noted) onConversation(id)
           },
-          ...(pi
-            ? {
-                successor: piSessionSuccessor({
-                  folders: piSessionFolders({ cwds, env }),
-                  since: options.since ?? (Date.parse(run.startedAt ?? '') || 0),
-                  taken,
-                }),
-              }
-            : {}),
+          ...(successor ? { successor: findSuccessor } : {}),
           onLine: (line) => {
             for (const item of mapper.line(line)) {
               // The model is named once at a session's start (Pi) and its fact leaves the event
@@ -2585,7 +2657,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       // What it still asked can no longer be answered.
       approvals.expireRun(run.id)
       const current = runs.get(run.id)
-      if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
+      if (!current || TERMINAL_RUN_STATES.has(current.state)) return
       const desired: HarnessRunState =
         notice.exitCode === 0 ? 'completed' : notice.exitCode !== null ? 'failed' : 'disconnected'
       const outcome: HarnessRunState = canTransitionRun(current.state, desired)
@@ -2653,7 +2725,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (notice.terminalId !== run.terminalId) return
       if (notice.generation !== run.terminalGeneration) return
       const current = runs.get(run.id)
-      if (!current || RUN_TERMINAL_STATES.includes(current.state)) {
+      if (!current || TERMINAL_RUN_STATES.has(current.state)) {
         unsubscribeStatus()
         return
       }
@@ -2844,8 +2916,17 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
     const running = new Map(live.map((entry) => [entry.terminalId, entry.generation]))
     const watching: (Promise<void> | undefined)[] = []
+    let connections: Map<string, RuntimeConnectionEntry> | undefined
+    const connectionOf = (installationId: string): RuntimeConnectionEntry | undefined => {
+      if (connections === undefined) {
+        connections = new Map()
+        for (const entry of inventory.read(input.scope).connections)
+          connections.set(entry.id, entry)
+      }
+      return connections.get(installationId)
+    }
     for (const run of runs.list()) {
-      if (run.terminalId === undefined || !RUN_ACTIVE_STATES.includes(run.state)) continue
+      if (run.terminalId === undefined || !ACTIVE_RUN_STATES.has(run.state)) continue
       if (observedTerminalRuns.has(run.id)) continue
       const session = input.resolveSession(run.runtimeSessionId)
       const generation = running.get(run.terminalId)
@@ -2858,7 +2939,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           observeBoundRunStatus(run, session)
           // Read again from the start: what was already recorded is the same events, dropped as
           // duplicates, and what the harness wrote while the app was away is caught up.
-          observeNativeTranscript(run, session)
+          observeNativeTranscript(run, session, { connectionOf })
           watching.push(input.rewatchHarness?.(run.terminalId, generation))
         }
         continue
@@ -2888,7 +2969,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         run.runtimeSessionId !== connection.runtimeSessionId ||
         run.terminalId !== undefined ||
         run.installationId !== connection.harnessInstallationId ||
-        !RUN_ACTIVE_STATES.includes(run.state)
+        !ACTIVE_RUN_STATES.has(run.state)
       )
         continue
       // The harness is gone: what it asked can no longer be answered.
@@ -2989,7 +3070,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         'invalid_state',
         'the earlier conversation ran under another account; start a new conversation to use this one'
       )
-    if (RUN_ACTIVE_STATES.includes(prior.state))
+    if (ACTIVE_RUN_STATES.has(prior.state))
       throw devError(
         'invalid_state',
         'the earlier run is still active; end it before reopening its conversation'
@@ -3520,6 +3601,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(resume ? { fromEnd: true } : {}),
         ...(spawnedEnv ? { env: spawnedEnv } : {}),
         since: launchedAt,
+        family: installation.family ?? null,
       })
     }
     appendEventFact({
@@ -3657,18 +3739,18 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     try {
       latest = BigInt(events.latestSequence(runtimeSessionId, generation))
       const windowStart = latest >= REPLAY_LIMIT ? (latest - REPLAY_LIMIT + 1n).toString() : '0'
-      const retainedSequence = BigInt(
-        events.read(runtimeSessionId, { generation, limit: 1 })[0]?.seq ?? '0'
-      )
-      const retainedFloor = retainedSequence > 1n ? retainedSequence : 0n
-      from = [requested, BigInt(windowStart), retainedFloor]
-        .reduce((a, b) => (a > b ? a : b))
-        .toString()
+      const start = (requested > BigInt(windowStart) ? requested : BigInt(windowStart)).toString()
       replay = events.read(runtimeSessionId, {
-        fromSequence: from,
+        fromSequence: start,
         generation,
         limit: Number(REPLAY_LIMIT),
       })
+      // Retention drops a generation's oldest prefix: when the first retained event
+      // is past the requested floor, it is the retention boundary the old separate
+      // limit-1 read reported (sequence 1 is the generation start, not a boundary).
+      const retainedSequence = replay.length > 0 ? BigInt(replay[0]!.seq) : 0n
+      const retainedFloor = retainedSequence > 1n ? retainedSequence : 0n
+      from = (BigInt(start) > retainedFloor ? BigInt(start) : retainedFloor).toString()
     } catch (error) {
       if (!(error instanceof RuntimeEventRecoveryRequiredError)) throw error
       stream.close('incompatible', 'runtime event history requires recovery')
@@ -3710,13 +3792,17 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   function inventorySnapshot(
     snapshot: RuntimeConnectionSnapshot
   ): RuntimeConnectionInventorySnapshot {
+    const items: RuntimeConnectionInventorySnapshot['items'][number][] = []
+    const freshness: RuntimeConnectionInventorySnapshot['freshness'][number][] = []
+    for (const connection of snapshot.connections) {
+      const { freshness: entryFreshness, ...entry } = connection
+      items.push({ ...entry, scope: input.scope })
+      freshness.push(entryFreshness)
+    }
     return {
       scope: input.scope,
-      items: snapshot.connections.map(({ freshness: _freshness, ...entry }) => ({
-        ...entry,
-        scope: input.scope,
-      })),
-      freshness: snapshot.connections.map((entry) => entry.freshness),
+      items,
+      freshness,
       observedAt: snapshot.observedAt,
     }
   }
@@ -3820,7 +3906,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     await probeBeforeLaunch(body.harnessInstallationId as string)
     const session = resolveSessionOrThrow(body.runtimeSessionId as string)
     requireSessionResource(command, session)
-    requireGeneration(command, session)
+    requireGeneration(body, session)
     requireLaunchableSession(session)
     return launchRun({
       session,
@@ -3850,13 +3936,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     accepted(body.runtimeSessionId as string)
     let session = resolveSessionOrThrow(body.runtimeSessionId as string)
     requireSessionResource(command, session)
-    requireGeneration(command, session)
+    requireGeneration(body, session)
     requireLaunchableSession(session)
     // Launch orchestration: project default → global default → the person's
     // own Pi as root default. An explicit default that names an unlaunchable
     // installation refuses with its typed reason (never silently launches
     // something else); with NO explicit default and no Pi installed the
     // typed gap carries the install remediation.
+    resolvedRootInstallationId = undefined
     const resolution = preferences.resolveDefault(session.projectId)
     // Neither a project nor a workspace default: the device-wide family
     // default decides. A family that is not installed or not eligible here
@@ -3890,7 +3977,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       // defaults can have moved; none of that may launch on the old read.
       session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       requireLaunchableSession(session)
       if (
         deviceDefault.read().family !== deviceFamily ||
@@ -3904,7 +3991,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         } satisfies DevError
       }
     } else if (resolution?.kind === 'root_default') {
-      installationId = rootDefaultInstallationId()
+      // Resolved synchronously just above from the same inventory read.
+      installationId = resolvedRootInstallationId
     } else if (resolution?.kind === 'preference') {
       installationId = resolution.preference.harnessInstallationId
     }
@@ -4101,7 +4189,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.harness.acpConnect'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       requireLaunchableSession(session)
       const installation = requireLaunchInstallation(body.harnessInstallationId as string)
       const { account } = admitLaunch(installation, false, 'dev.harness.acpConnect')
@@ -4187,13 +4275,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       // The installation must exist on this node: a discovered inventory entry. Credential values do not
       // exist in the model, so nothing secret can be persisted here.
       const resolution = resolveInstallation(installationId)
-      const stored = preferences
-        .stored()
-        .find(
-          (record) =>
-            record.harnessInstallationId === installationId &&
-            (record.projectId ?? undefined) === projectId
-        )
+      const storedPreferences = preferences.stored()
+      const stored = storedPreferences.find(
+        (record) =>
+          record.harnessInstallationId === installationId &&
+          (record.projectId ?? undefined) === projectId
+      )
       // A stored preference outlives its installation (uninstalled, or lost in
       // a rescan). It stays addressable so the user can clear or disable it;
       // only making a missing installation the default is refused.
@@ -4223,7 +4310,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         // New records append to the ordering; updates keep their position
         // unless the patch moves them.
         sortKey:
-          patch.sortKey ?? stored?.sortKey ?? String(preferences.stored().length).padStart(10, '0'),
+          patch.sortKey ?? stored?.sortKey ?? String(storedPreferences.length).padStart(10, '0'),
         ...(projectId !== undefined ? { projectId } : {}),
         default: patch.default ?? stored?.default ?? false,
         ...(patch.agentProfileId !== undefined
@@ -4263,38 +4350,53 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       requireScope(command)
       const body = devOperationDecoders['dev.harness.runs'].request(command.body)
       const limit = Math.min(typeof body.limit === 'number' ? (body.limit as number) : 100, 500)
-      const itemsAll = runs
-        .list()
-        .filter((run) =>
-          typeof body.runtimeSessionId === 'string'
-            ? run.runtimeSessionId === body.runtimeSessionId
-            : true
-        )
-        .filter((run) =>
-          typeof body.installationId === 'string'
-            ? run.installationId === body.installationId
-            : true
-        )
-        .filter((run) => (typeof body.state === 'string' ? run.state === body.state : true))
-        .toSorted((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))
-      const cursor = typeof body.cursor === 'string' ? (body.cursor as string) : undefined
-      const seeked = cursor ? itemsAll.filter((run) => (run.startedAt ?? '') < cursor) : itemsAll
+      const runtimeSessionId =
+        typeof body.runtimeSessionId === 'string' ? body.runtimeSessionId : undefined
+      const installationId =
+        typeof body.installationId === 'string' ? body.installationId : undefined
+      const state = typeof body.state === 'string' ? body.state : undefined
+      const cursor = typeof body.cursor === 'string' ? body.cursor : undefined
+      const seeked: HarnessRun[] = []
+      for (const run of runs.list()) {
+        if (runtimeSessionId !== undefined && run.runtimeSessionId !== runtimeSessionId) continue
+        if (installationId !== undefined && run.installationId !== installationId) continue
+        if (state !== undefined && run.state !== state) continue
+        if (cursor && (run.startedAt ?? '') >= cursor) continue
+        seeked.push(run)
+      }
+      seeked.sort((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))
       // Held permission requests ride along as a host projection; they are never stored. So does
       // whether the run's conversation reopens in a terminal: the rule `dev.session.sleep` checks,
-      // so a client offers Sleep only where the host would take it.
-      const items = seeked.slice(0, limit).map((run) => {
+      // so a client offers Sleep only where the host would take it. The inventory is read once for
+      // the whole page, on the first active run that needs the reopen rule.
+      let connections: Map<string, RuntimeConnectionEntry> | undefined
+      const connectionFor = (id: string): RuntimeConnectionEntry | undefined => {
+        if (connections === undefined) {
+          connections = new Map()
+          for (const entry of inventory.read(input.scope).connections)
+            connections.set(entry.id, entry)
+        }
+        return connections.get(id)
+      }
+      const count = Math.min(seeked.length, limit)
+      const items: HarnessRun[] = []
+      for (let index = 0; index < count; index += 1) {
+        const run = seeked[index]!
         const pendingApprovals = approvals.pendingFor(run.id)
-        const reopens = RUN_ACTIVE_STATES.includes(run.state) && canReopenInTerminal(run)
+        const reopens =
+          ACTIVE_RUN_STATES.has(run.state) && canReopenInTerminal(run, (id) => connectionFor(id))
         const pendingQuestion = approvals.questionFor(run.id)
-        return pendingApprovals.length > 0 || pendingQuestion || reopens
-          ? {
-              ...run,
-              ...(pendingApprovals.length > 0 ? { pendingApprovals } : {}),
-              ...(pendingQuestion ? { pendingQuestion } : {}),
-              ...(reopens ? { reopensInTerminal: true as const } : {}),
-            }
-          : run
-      })
+        items.push(
+          pendingApprovals.length > 0 || pendingQuestion || reopens
+            ? {
+                ...run,
+                ...(pendingApprovals.length > 0 ? { pendingApprovals } : {}),
+                ...(pendingQuestion ? { pendingQuestion } : {}),
+                ...(reopens ? { reopensInTerminal: true as const } : {}),
+              }
+            : run
+        )
+      }
       return {
         items,
         observedAt: iso(),
@@ -4328,13 +4430,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.harness.runStatus'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       const run = runs.get(body.harnessRunId as string)
       if (!run) throw devError('not_found', 'harness run not found')
       if (run.runtimeSessionId !== session.id) {
         throw devError('identity_mismatch', 'harness run belongs to another runtime session')
       }
-      if (RUN_TERMINAL_STATES.includes(run.state)) {
+      if (TERMINAL_RUN_STATES.has(run.state)) {
         throw devError('already_completed', `harness run is already ${run.state}`)
       }
       const next = applyRunTransition(
@@ -4355,7 +4457,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.session.resumeHarness'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       requireLaunchableSession(session)
       const prior = runs.get(body.harnessRunId as string)
       if (!prior) throw devError('not_found', 'harness run not found')
@@ -4384,7 +4486,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }
       // Resume creates a new run generation under the SAME session; it never
       // reuses the stale run's write authority.
-      const disconnectPrior = RUN_ACTIVE_STATES.includes(prior.state)
+      const disconnectPrior = ACTIVE_RUN_STATES.has(prior.state)
       const recordDisconnection = (target: RuntimeSession) =>
         appendEventFact({
           session: target,
@@ -4473,14 +4575,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(typeof body.idleAfterMs === 'number' ? { idleAfterMs: body.idleAfterMs } : {}),
         now: now(),
         lastActivityAt: run ? lastRunActivity(run, session.id) : undefined,
-        otherActiveRuns: runs
-          .list()
-          .filter(
-            (other) =>
-              other.runtimeSessionId === session.id &&
-              other.id !== run?.id &&
-              RUN_ACTIVE_STATES.includes(other.state)
-          ).length,
+        otherActiveRuns: countOtherActiveRuns(session.id, run?.id),
         terminalAlive:
           run?.terminalId === undefined
             ? undefined
@@ -4527,7 +4622,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.session.wake'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       // Two windows opening the same sleeping session wake it once.
       const inFlight = waking.get(session.id)
       if (inFlight) return inFlight
@@ -4542,7 +4637,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.session.answerHarnessApproval'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       const run = runs.get(body.harnessRunId as string)
       if (!run) throw devError('not_found', 'harness run not found')
       if (run.runtimeSessionId !== session.id)
@@ -4565,7 +4660,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.session.answerHarnessQuestion'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       const run = runs.get(body.harnessRunId as string)
       if (!run) throw devError('not_found', 'harness run not found')
       if (run.runtimeSessionId !== session.id)
@@ -4587,13 +4682,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.session.cancelHarness'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       const run = runs.get(body.harnessRunId as string)
       if (!run) throw devError('not_found', 'harness run not found')
       if (run.runtimeSessionId !== session.id) {
         throw devError('identity_mismatch', 'harness run belongs to another runtime session')
       }
-      if (RUN_TERMINAL_STATES.includes(run.state)) {
+      if (TERMINAL_RUN_STATES.has(run.state)) {
         throw devError('already_completed', `harness run is already ${run.state}`)
       }
       if (stopping.has(run.id)) {
@@ -4618,7 +4713,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       // Authority stays with the current generation; `generation` only picks which of this same
       // session's retained records to read. A stop or a launch starts a new generation, and the
       // prompts before it are still the session's own.
@@ -4674,7 +4769,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       const body = devOperationDecoders['dev.memory.propose'].request(command.body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
-      requireGeneration(command, session)
+      requireGeneration(body, session)
       requireLaunchableSession(session)
       const run = activeRunFor(session.id)
       if (!run) {
@@ -4783,12 +4878,19 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   /** Whether the run's harness can reopen its conversation in a new terminal. */
-  function canReopenInTerminal(run: HarnessRun): boolean {
-    const installation = resolveInstallation(run.installationId)?.installation
-    if (!installation?.family) return false
+  function canReopenInTerminal(
+    run: HarnessRun,
+    connectionOf?: (installationId: string) => RuntimeConnectionEntry | undefined
+  ): boolean {
+    const connection = connectionOf
+      ? connectionOf(run.installationId)
+      : inventory
+          .read(input.scope)
+          .connections.find((candidate) => candidate.id === run.installationId)
+    if (!connection?.family) return false
     return (
-      installation.capabilities.includes('resume') &&
-      resumesHarnessConversation(installation.family) &&
+      connection.capabilities.includes('resume') &&
+      resumesHarnessConversation(connection.family) &&
       run.nativeConversationId !== undefined &&
       isHarnessConversationId(run.nativeConversationId)
     )
@@ -4855,9 +4957,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   function endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void {
+    if (terminalIds.size === 0) return
     for (const run of runs.list()) {
       if (run.terminalId === undefined || !terminalIds.has(run.terminalId)) continue
-      if (RUN_TERMINAL_STATES.includes(run.state)) continue
+      if (TERMINAL_RUN_STATES.has(run.state)) continue
       try {
         runs.observe({ runId: run.id, to: 'cancelled', source: 'host', observedAt: iso(), detail })
       } catch {
@@ -4912,7 +5015,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (
         run.runtimeSessionId !== runtimeSessionId ||
         run.terminalId !== undefined ||
-        !RUN_ACTIVE_STATES.includes(run.state)
+        !ACTIVE_RUN_STATES.has(run.state)
       )
         continue
       approvals.expireRun(run.id)
