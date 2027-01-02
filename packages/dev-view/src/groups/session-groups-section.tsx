@@ -1,8 +1,9 @@
 // The Dev sidebar's session groups (adea#397), above the projects: each group a collapsible row
-// with its name, its most urgent member status and a menu, and under it the sessions it links to,
-// from any project and any machine this computer lists. A member row opens its session where it
-// lives; leaving the group (or deleting it) never closes, archives or deletes a session. Members
-// this window cannot show are only counted, never named. Loaded on first use.
+// with its name, its most urgent session status and a menu, and under it the projects it lists,
+// each with the sessions it has now, then the sessions linked on their own, from any project and
+// any machine this computer lists. A row opens its session or project where it lives; leaving the
+// group (or deleting it) never closes, archives or deletes anything. Links this window cannot
+// show are only counted, never named. Loaded on first use.
 import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -32,29 +33,98 @@ import { For, Show, createEffect } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { SessionGroup } from '@adea-ai/types/dev-runtime'
-import { groupSummary, type GroupMemberView, type SessionGroupView } from './session-groups-model'
+import {
+  groupSummary,
+  type GroupMemberRow,
+  type GroupMemberView,
+  type GroupProjectView,
+  type SessionGroupView,
+} from './session-groups-model'
 
 export type SessionGroupsSectionProps = Readonly<{
   views: readonly SessionGroupView[]
   selectedLeafId: string | null | undefined
+  selectedProjectRowId?: string | null | undefined
+  /** Sessions show as tabs, not in the sidebar: a listed project opens instead of expanding. */
+  projectsOnly?: boolean
+  /** The collapsed groups, and the collapsed projects inside one (ids `onToggle` was given). */
   collapsedIds: ReadonlySet<string>
-  onToggle(groupId: string): void
-  onSelectMember(member: GroupMemberView): void
+  /** A project row's own icon, as the projects list draws it. */
+  projectIcon(rowId: string, open: boolean): JSX.Element
+  onToggle(id: string): void
+  onSelectMember(session: GroupMemberRow): void
+  onSelectProject(project: GroupProjectView): void
   onNewGroup(): void
   onRename(group: SessionGroup): void
   onTogglePin(group: SessionGroup): void
   onMove(group: SessionGroup, direction: -1 | 1): void
   onDelete(group: SessionGroup): void
   onRemoveMember(group: SessionGroup, member: GroupMemberView): void
+  onRemoveProject(group: SessionGroup, project: GroupProjectView): void
   /** Tooltips on the icon buttons (off in the mobile sheet). */
   tooltips?: boolean
 }>
 
+/** A session in a group: its status, its name and, on its own, the project it is from. */
+function SessionButton(props: {
+  session: GroupMemberRow
+  selected: boolean
+  showProject?: boolean
+  onSelect(): void
+}): JSX.Element {
+  return (
+    <Button
+      type="button"
+      variant="subtle"
+      size="sm"
+      class="min-w-0 flex-1 justify-start"
+      aria-current={props.selected ? 'true' : undefined}
+      data-dev-session-group-member={props.session.leafId}
+      title={`${props.session.label} · ${props.session.projectName}`}
+      onClick={() => props.onSelect()}
+    >
+      <LeafStatusIcon status={props.session.status} />
+      <span class="min-w-0 flex-1 truncate text-start">{props.session.label}</span>
+      <Show when={props.showProject}>
+        <span class="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
+          {props.session.projectName}
+        </span>
+      </Show>
+    </Button>
+  )
+}
+
+function RemoveButton(props: {
+  group: string
+  label: string
+  tooltip: string | undefined
+  onRemove(button: HTMLElement): void
+}): JSX.Element {
+  return (
+    <ActionButton
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      tooltip={props.tooltip}
+      aria-label={`Remove ${props.label} from ${props.group}`}
+      data-dev-session-group-remove=""
+      onClick={(event: MouseEvent) => props.onRemove(event.currentTarget as HTMLElement)}
+    >
+      <X aria-hidden="true" />
+    </ActionButton>
+  )
+}
+
 export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Element {
   const tip = (text: string) => (props.tooltips === false ? undefined : text)
-  // A removed session takes its own button away: the keyboard goes to the session now in its
-  // place, or to the group once it is empty.
+  // A removed row takes its own button away: the keyboard goes to the row now in its place, or to
+  // the group once it is empty.
   let removed: { row: HTMLElement; list: HTMLElement; index: number } | undefined
+  const noteRemoved = (button: HTMLElement) => {
+    const row = button.closest('li')
+    const list = row?.parentElement
+    if (row && list) removed = { row, list, index: [...list.children].indexOf(row) }
+  }
   createEffect(
     () => props.views,
     () => {
@@ -74,11 +144,7 @@ export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Elem
     }
   )
   return (
-    <section
-      class="flex flex-col gap-0.5 pb-1"
-      aria-label="Session groups"
-      data-dev-session-groups=""
-    >
+    <section class="flex flex-col gap-0.5 pb-1" aria-label="Groups" data-dev-session-groups="">
       <div class="flex items-center justify-between gap-1 ps-2">
         <span class="text-xs font-medium text-muted-foreground">Groups</span>
         <ActionButton
@@ -171,44 +237,89 @@ export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Elem
                   {groupSummary(view())}
                 </p>
                 <ul class="flex flex-col">
+                  <For each={view().projectRows} keyed={(project) => project.key}>
+                    {(project) => {
+                      const collapseKey = () => `${view().group.id}\u0000${project().key}`
+                      // With sessions as tabs the sidebar lists projects only, here too.
+                      const expandable = () => !props.projectsOnly && project().sessions.length > 0
+                      const open = () => expandable() && !props.collapsedIds.has(collapseKey())
+                      return (
+                        <li class="flex flex-col">
+                          <div class="flex items-center gap-0.5 ps-4">
+                            <Button
+                              type="button"
+                              variant="subtle"
+                              size="sm"
+                              class="min-w-0 flex-1 justify-start"
+                              aria-expanded={expandable() ? (open() ? 'true' : 'false') : undefined}
+                              aria-current={
+                                !expandable() && props.selectedProjectRowId === project().rowId
+                                  ? 'true'
+                                  : undefined
+                              }
+                              data-dev-session-group-project={project().rowId}
+                              title={project().label}
+                              onClick={() =>
+                                expandable()
+                                  ? props.onToggle(collapseKey())
+                                  : props.onSelectProject(project())
+                              }
+                            >
+                              {props.projectIcon(project().rowId, open())}
+                              <span class="min-w-0 flex-1 truncate text-start">
+                                {project().label}
+                              </span>
+                              <Show when={!open() && project().status !== 'idle'}>
+                                <LeafStatusIcon status={project().status} />
+                              </Show>
+                            </Button>
+                            <RemoveButton
+                              group={view().group.name}
+                              label={project().label}
+                              tooltip={tip('Remove from group')}
+                              onRemove={(button) => {
+                                noteRemoved(button)
+                                props.onRemoveProject(view().group, project())
+                              }}
+                            />
+                          </div>
+                          <Show when={open()}>
+                            <ul class="flex flex-col">
+                              <For each={project().sessions} keyed={(session) => session.leafId}>
+                                {(session) => (
+                                  <li class="flex items-center ps-8">
+                                    <SessionButton
+                                      session={session()}
+                                      selected={props.selectedLeafId === session().leafId}
+                                      onSelect={() => props.onSelectMember(session())}
+                                    />
+                                  </li>
+                                )}
+                              </For>
+                            </ul>
+                          </Show>
+                        </li>
+                      )
+                    }}
+                  </For>
                   <For each={view().members} keyed={(member) => member.key}>
                     {(member) => (
                       <li class="flex items-center gap-0.5 ps-4">
-                        <Button
-                          type="button"
-                          variant="subtle"
-                          size="sm"
-                          class="min-w-0 flex-1 justify-start"
-                          aria-current={
-                            props.selectedLeafId === member().leafId ? 'true' : undefined
-                          }
-                          data-dev-session-group-member={member().leafId}
-                          title={`${member().label} · ${member().projectName}`}
-                          onClick={() => props.onSelectMember(member())}
-                        >
-                          <LeafStatusIcon status={member().status} />
-                          <span class="min-w-0 flex-1 truncate text-start">{member().label}</span>
-                          <span class="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
-                            {member().projectName}
-                          </span>
-                        </Button>
-                        <ActionButton
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
+                        <SessionButton
+                          session={member()}
+                          selected={props.selectedLeafId === member().leafId}
+                          showProject
+                          onSelect={() => props.onSelectMember(member())}
+                        />
+                        <RemoveButton
+                          group={view().group.name}
+                          label={member().label}
                           tooltip={tip('Remove from group')}
-                          aria-label={`Remove ${member().label} from ${view().group.name}`}
-                          data-dev-session-group-remove=""
-                          onClick={(event: MouseEvent) => {
-                            const row = (event.currentTarget as HTMLElement).closest('li')
-                            const list = row?.parentElement
-                            if (row && list)
-                              removed = { row, list, index: [...list.children].indexOf(row) }
+                          onRemove={(button) => {
+                            noteRemoved(button)
                             props.onRemoveMember(view().group, member())
                           }}
-                        >
-                          <X aria-hidden="true" />
-                        </ActionButton>
+                        />
                       </li>
                     )}
                   </For>

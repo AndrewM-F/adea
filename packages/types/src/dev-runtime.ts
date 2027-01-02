@@ -1156,6 +1156,8 @@ export type LocalRuntimeSession = Readonly<{
 export const SESSION_GROUPS_MAX = 64
 /** The most sessions one group lists. */
 export const SESSION_GROUP_MEMBERS_MAX = 200
+/** The most whole projects one group lists. */
+export const SESSION_GROUP_PROJECTS_MAX = 64
 
 /**
  * One session a group lists: a link to an existing session, never a copy of it. `hostId` names
@@ -1168,9 +1170,21 @@ export type SessionGroupMember = Readonly<{
 }>
 
 /**
- * A named collection of related Dev sessions across projects and machines (adea#397). Grouping is
- * navigation metadata: renaming, reordering or deleting a group never stops, archives or deletes a
- * member session.
+ * One whole project a group lists: a link to the project, so the sessions it has at any time are
+ * the group's too. `instanceId` names another folder of a project that lists one row per folder
+ * (adea#326); `hostId` names the paired machine the project is on when that is not this runtime
+ * node.
+ */
+export type SessionGroupProject = Readonly<{
+  projectId: string
+  instanceId?: string
+  hostId?: FolderHostId
+}>
+
+/**
+ * A named collection of Dev sessions and whole projects, across projects and machines (adea#397).
+ * Grouping is navigation metadata: renaming, reordering or deleting a group never stops, archives
+ * or deletes a member session, and never changes a project.
  */
 export type SessionGroup = Readonly<{
   id: string
@@ -1183,6 +1197,8 @@ export type SessionGroup = Readonly<{
   /** Position among the workspace's groups, pinned groups first; ties keep creation order. */
   order: number
   members: readonly SessionGroupMember[]
+  /** The whole projects the group lists; absent when it lists none. */
+  projects?: readonly SessionGroupProject[]
   createdAt: string
   updatedAt: string
   version: number
@@ -4662,6 +4678,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     return value
   }
   if (name === 'SessionGroupMember') return decodeSessionGroupMember(value, path)
+  if (name === 'SessionGroupProject') return decodeSessionGroupProject(value, path)
   if (name === 'SessionGroup') return decodeSessionGroup(value, path)
   if (name === 'TaskFolderMemberRequest') {
     // A task folder member as the preview names it; the host checks it against its registry.
@@ -6629,12 +6646,22 @@ function decodeSessionGroupMember(value: unknown, path: string): SessionGroupMem
   return value as SessionGroupMember
 }
 
+function decodeSessionGroupProject(value: unknown, path: string): SessionGroupProject {
+  const project = record(value, path)
+  exactKeys(project, ['projectId'], ['instanceId', 'hostId'], path)
+  stringValue(project.projectId, `${path}.projectId`, 1, 256)
+  if (project.instanceId !== undefined)
+    stringValue(project.instanceId, `${path}.instanceId`, 1, 256)
+  if (project.hostId !== undefined) folderHostIdValue(project.hostId, `${path}.hostId`)
+  return value as SessionGroupProject
+}
+
 function decodeSessionGroup(value: unknown, path: string): SessionGroup {
   const group = record(value, path)
   exactKeys(
     group,
     ['id', 'name', 'pinned', 'order', 'members', 'createdAt', 'updatedAt', 'version'],
-    ['objective', 'taskId'],
+    ['objective', 'taskId', 'projects'],
     path
   )
   stringValue(group.id, `${path}.id`, 1, 64)
@@ -6648,6 +6675,13 @@ function decodeSessionGroup(value: unknown, path: string): SessionGroup {
   group.members.forEach((member, index) =>
     decodeSessionGroupMember(member, `${path}.members[${index}]`)
   )
+  if (group.projects !== undefined) {
+    if (!Array.isArray(group.projects) || group.projects.length > SESSION_GROUP_PROJECTS_MAX)
+      fail(`${path}.projects`, `expected at most ${SESSION_GROUP_PROJECTS_MAX} projects`)
+    group.projects.forEach((project, index) =>
+      decodeSessionGroupProject(project, `${path}.projects[${index}]`)
+    )
+  }
   timestamp(group.createdAt, `${path}.createdAt`)
   timestamp(group.updatedAt, `${path}.updatedAt`)
   integerValue(group.version, `${path}.version`, 1)

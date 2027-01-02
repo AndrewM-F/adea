@@ -1,7 +1,12 @@
 // Session group reads and edits (adea#397). Loaded on first use. An edit names the version it read;
 // the host refuses one made on a group that changed meanwhile (`stale_version`), and the sidebar
 // reads the groups again so the person sees the other edit before trying theirs once more.
-import type { Scope, SessionGroup, SessionGroupMember } from '@adea-ai/types/dev-runtime'
+import type {
+  Scope,
+  SessionGroup,
+  SessionGroupMember,
+  SessionGroupProject,
+} from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_sessionGroup_delete,
   devOperationMetadataFor_dev_sessionGroup_list,
@@ -38,6 +43,7 @@ export type SessionGroupFields = Readonly<{
   pinned: boolean
   order: number
   members: readonly SessionGroupMember[]
+  projects?: readonly SessionGroupProject[]
 }>
 
 /** Creates a group (no `group`) or saves new fields over the version of `group` the caller read. */
@@ -57,11 +63,15 @@ export function saveSessionGroup(
       pinned: fields.pinned,
       order: fields.order,
       members: fields.members.map((member) => ({ ...member })),
+      // Sent only when there are some: a host from before projects could join a group refuses it.
+      ...(fields.projects?.length
+        ? { projects: fields.projects.map((project) => ({ ...project })) }
+        : {}),
     },
   })
 }
 
-/** Deletes a group; its sessions are untouched. */
+/** Deletes a group; its projects and sessions are untouched. */
 export function deleteSessionGroup(
   runtime: Execute,
   scope: Scope,
@@ -82,5 +92,6 @@ export function fieldsOf(group: SessionGroup): SessionGroupFields {
     pinned: group.pinned,
     order: group.order,
     members: group.members,
+    ...(group.projects ? { projects: group.projects } : {}),
   }
 }

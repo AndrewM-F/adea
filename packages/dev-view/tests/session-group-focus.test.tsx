@@ -21,7 +21,9 @@ test('the keyboard follows a removed session to the next one, then to the group'
     const views = () =>
       [
         {
-          group: { id: 'g', name: 'Release', pinned: false },
+          group: { id: 'g', name: 'Release', pinned: false, members: labels() },
+          projectRows: [],
+          sessions: labels().length,
           members: labels().map((label) => ({
             key: label,
             leafId: label,
@@ -41,6 +43,9 @@ test('the keyboard follows a removed session to the next one, then to the group'
         views={views()}
         selectedLeafId={undefined}
         collapsedIds={new Set()}
+        projectIcon={nothing}
+        onSelectProject={nothing}
+        onRemoveProject={nothing}
         onToggle={nothing}
         onSelectMember={nothing}
         onNewGroup={nothing}

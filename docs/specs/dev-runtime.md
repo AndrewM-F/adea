@@ -2329,25 +2329,35 @@ sleeps.
 
 #### Session groups (adea#397)
 
-A session group is a person-made, named set of sessions across projects and
-machines: `SessionGroup { id, name, objective?, taskId?, pinned, order, members,
-createdAt, updatedAt, version }` with `SessionGroupMember { runtimeSessionId,
-hostId? }`, where `hostId` names the directly paired machine a peer's session
-lives on (absent: this runtime node). Groups are stored in the scope's
-authority record (`sessionGroups`, at most 64 groups and 200 members each) and
-reference sessions by id only: they never move, copy, archive or stop a
-session, and deleting a group leaves its sessions as they are. `dev.sessionGroup.list`
+A session group is a person-made, named set of sessions and whole projects across
+projects and machines: `SessionGroup { id, name, objective?, taskId?, pinned,
+order, members, projects?, createdAt, updatedAt, version }` with
+`SessionGroupMember { runtimeSessionId, hostId? }` and `SessionGroupProject {
+projectId, instanceId?, hostId? }`. `hostId` names the directly paired machine a
+peer's session or project lives on (absent: this runtime node), and `instanceId`
+the folder when a project lists one row per folder. Groups are stored in the
+scope's authority record (`sessionGroups`, at most 64 groups, each with at most
+200 members and 64 projects) and reference sessions and projects by id only:
+they never move, copy, archive or stop a session or change a project, and
+deleting a group leaves both as they are. `projects` is left out, on the wire
+and in the record, when a group lists none. `dev.sessionGroup.list`
 (`dev.session.read`) returns the scope's groups pinned first, then by `order`,
 creation time and id. `dev.sessionGroup.put` (`dev.session.manage`, no resource)
 creates a group (id `grp_<uuid>`) or, with `groupId` and `expectedVersion`,
 replaces one (`stale_version` when it moved, `not_found` when gone); the name is
-1..80 characters after whitespace is collapsed, members are deduplicated, and
+1..80 characters after whitespace is collapsed, members and projects are deduplicated, and
 going past a limit is refused `limit_exceeded`. `dev.sessionGroup.delete` takes
 `groupId` and `expectedVersion`. The Dev sidebar shows a "Groups" section above
-the projects: each group lists its members with their status and project, the
-group's status is its members' combined status, and a member the client cannot
-see now (archived, deleted, or on a machine that is offline) is counted, not
-named. A session joins a group from Add to group in its row's menu or its tab's.
+the projects. A group lists its projects first, each with the sessions it has now,
+so one started later is in the group too; then the sessions linked on their own,
+with their status and project. A session that is linked and also in a listed
+project is drawn once, under the project. The group's status is its sessions'
+combined status, and a link the client cannot see now (archived, deleted, or on a
+machine that is offline) is counted, not named. A project joins a group from Add
+to group in its row's menu, and a session from its row's menu or its tab's; a row
+with several sessions adds the one it opens. With sessions as tabs, a project in
+a group opens as its own row does instead of listing its sessions, and a session
+of it that is linked as well keeps its own row.
 Groups are local to the runtime node that stores them; they are not
 synced through the cloud and are not tied to Octy tasks yet.
 

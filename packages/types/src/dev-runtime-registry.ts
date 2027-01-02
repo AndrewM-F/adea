@@ -2214,7 +2214,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.sessionGroup.put': {
-    body: '{ groupId?: string(1..64); expectedVersion?: integer; name: string(1..80); objective?: string(0..500); taskId?: string(1..256); pinned: boolean; order: integer(0..10000); members: SessionGroupMember[]<=200 }',
+    body: '{ groupId?: string(1..64); expectedVersion?: integer; name: string(1..80); objective?: string(0..500); taskId?: string(1..256); pinned: boolean; order: integer(0..10000); members: SessionGroupMember[]<=200; projects?: SessionGroupProject[]<=64 }',
     capabilities: ['dev.session.manage'],
     reply: 'SessionGroup',
     resource: null,
