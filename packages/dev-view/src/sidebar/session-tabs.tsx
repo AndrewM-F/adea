@@ -38,7 +38,7 @@ import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@adea-ai/ui/components/ui/hover-card'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import type { NavMenuChoice, NavMenuItem } from '@adea-ai/workspace-nav/adapters'
+import type { NavMenuChoice, NavMenuItem, NavMenuItemId } from '@adea-ai/workspace-nav/adapters'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
 import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
@@ -123,10 +123,10 @@ export type DevSessionTabsProps = Readonly<{
   onSleep?: (id: string) => void
   /** Wakes a sleeping session (its menu's Wake). */
   onWake?: (id: string) => void
-  /** Add to group, as the session's row offers it; none for a tab with no one session. */
+  /** The group items its session's row offers; none for a tab with no one session. */
   groupItems?: (id: string) => readonly NavMenuItem[]
-  /** A group picked in Add to group (its choice's value). */
-  onAddToGroup?: (id: string, choice: string | undefined) => void
+  /** One of those picked, with its choice's value. */
+  onGroupItem?: (id: string, item: NavMenuItemId, choice: string | undefined) => void
   /** Shows the session in a native window of its own; absent where the host cannot (adea#404). */
   onOpenInNewWindow?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
@@ -436,7 +436,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         </Show>
                         <NavMenuItems
                           items={props.groupItems?.(tab().id) ?? []}
-                          onSelect={(_, choice) => props.onAddToGroup?.(tab().id, choice)}
+                          onSelect={(item, choice) => props.onGroupItem?.(tab().id, item, choice)}
                           Item={ContextMenuItem}
                           Separator={ContextMenuSeparator}
                           Sub={ContextMenuSub}

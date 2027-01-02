@@ -53,8 +53,10 @@ export type NavMenuItemId =
   /** Dev: put an idle session's agent to sleep, or wake a sleeping one (adea#394). */
   | 'sleep'
   | 'wake'
-  /** Dev: add a session to a session group, picked from the item's choices (adea#397). */
+  /** Dev: put a project or a session in a group, picked from the item's choices (adea#397). */
   | 'add-to-group'
+  /** Dev: take a project or a session out of its group, back to its usual place. */
+  | 'remove-from-group'
   /** Dev: the repository's own actions (`.adea/actions.json`) for a worktree or checkout. */
   | 'project-actions'
   /** Dev: the project's task folders, one worktree per repository on one branch (adea#401). */

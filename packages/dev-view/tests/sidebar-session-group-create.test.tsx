@@ -146,7 +146,7 @@ describe('session groups in the Dev sidebar', () => {
     ])
     const group = view.container.querySelector('[data-dev-session-group="grp-1"]')
     expect(group?.textContent).toContain('Release')
-    expect(group?.querySelector('[data-dev-session-group-member="wt-main"]')).not.toBeNull()
+    expect(group?.querySelector('[data-leaf-id="wt-main"]')).not.toBeNull()
     view.dispose()
   })
 })

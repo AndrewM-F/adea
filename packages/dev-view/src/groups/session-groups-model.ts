@@ -1,13 +1,16 @@
 /*
  * Session groups as the Dev sidebar shows them (adea#397). Pure data: no Solid, no DOM, no fetching.
  *
- * A group lists links to sessions and to whole projects; it never holds either. Each is resolved
- * against the rows this window already lists (local ones, and ones on paired machines this computer
- * may see). A link that resolves to nothing (archived, deleted, on a machine that is offline or
- * no longer shared) is counted as unavailable and never named, so a group shows no title,
- * project or status from something the person cannot see here. A listed project brings every
- * session it has now, so a session linked on its own as well is drawn once, under its project.
- * The group's own status is the most urgent of its visible sessions', as a project row's is.
+ * A group lists links to sessions and to whole projects. Each is resolved against the rows this
+ * window lists (local ones, and ones on paired machines this computer may see). A link that
+ * resolves to nothing (archived, deleted, on a machine that is offline or no longer shared) draws
+ * nothing, so a group shows no title, project or status from something the person cannot see here.
+ *
+ * The sidebar draws each row once: what a group lists leaves the projects list, and comes back
+ * when it leaves the group. A listed project brings its whole row, so a session linked on its own
+ * as well is drawn under it. Where two groups list the same thing (an edit made in another window,
+ * or before each row had one place), the first draws it.
+ * The group's own status is the most urgent of its sessions', as a project row's is.
  * The model follows T3 Code's thread groups (pingdotgg/t3code a4eb11a6, MIT); no code is copied.
  */
 import type {
@@ -16,47 +19,29 @@ import type {
   SessionGroupProject,
 } from '@adea-ai/types/dev-runtime'
 import { directFolderHostId, parseFolderHostId } from '@adea-ai/types/machine-host'
-import type { LeafStatus } from '@adea-ai/workspace-nav/model'
+import type { LeafStatus, NavLeaf, NavProject } from '@adea-ai/workspace-nav/model'
 
-/** What the sidebar knows about one row a member may point at. */
-export type GroupMemberRow = Readonly<{
-  leafId: string
-  projectId: string
-  label: string
-  projectName: string
-  status: LeafStatus
-  /** The person has seen the row's wait: no dot, not counted as needing them. */
-  needsYouSeen?: boolean
+/** The sidebar rows a group's links point at, when they are listed now. */
+export type GroupRows = Readonly<{
+  project(link: SessionGroupProject): NavProject | undefined
+  session(link: SessionGroupMember): Readonly<{ leaf: NavLeaf; project: NavProject }> | undefined
 }>
-
-export type GroupMemberView = GroupMemberRow & Readonly<{ member: SessionGroupMember; key: string }>
-
-/** What the sidebar knows about one project row a group may list, with its sessions now. */
-export type GroupProjectRow = Readonly<{
-  /** The project row's own id in the sidebar. */
-  rowId: string
-  label: string
-  sessions: readonly GroupMemberRow[]
-}>
-
-export type GroupProjectView = GroupProjectRow &
-  Readonly<{ project: SessionGroupProject; key: string; status: LeafStatus }>
 
 export type SessionGroupView = Readonly<{
   group: SessionGroup
-  /** The whole projects it lists, drawn before the sessions linked on their own. */
-  projectRows: readonly GroupProjectView[]
-  /** The sessions linked on their own, without those drawn under a listed project. */
-  members: readonly GroupMemberView[]
-  /** Every session drawn in the group, its projects' included. */
-  sessions: number
-  /** Links this window cannot show: gone, archived, or on a machine not reachable now. */
-  unavailable: number
-  needsYou: number
-  running: number
+  /** The whole projects it draws, each without the sessions another group draws. */
+  projects: readonly NavProject[]
+  /** The sessions it draws on their own, each in its project with no other. */
+  sessions: readonly NavProject[]
   status: LeafStatus
-  /** How many projects the visible sessions and listed projects come from. */
-  projects: number
+  /** Why it draws nothing: it lists nothing, or nothing it lists can be shown now. */
+  empty?: 'new' | 'unavailable'
+}>
+
+export type GroupedRows = Readonly<{
+  views: readonly SessionGroupView[]
+  /** The projects as the list outside the groups draws them: without what a group draws. */
+  ungrouped(projects: readonly NavProject[]): readonly NavProject[]
 }>
 
 /** One key per member: the machine it runs on and its session id. */
@@ -98,9 +83,12 @@ export function listsProject(
   return (group.projects ?? []).some((listed) => groupProjectKey(listed) === key)
 }
 
-/** What a person adds to a group: one session, or a whole project. */
+/**
+ * What a person puts in a group: a whole project, or one session with the other sessions its row
+ * stands for, which leave a group with it.
+ */
 export type GroupEntry =
-  | Readonly<{ member: SessionGroupMember }>
+  | Readonly<{ member: SessionGroupMember; others?: readonly SessionGroupMember[] }>
   | Readonly<{ project: SessionGroupProject }>
 
 type GroupContents = Readonly<{
@@ -128,72 +116,103 @@ export function withoutProject<T extends GroupContents>(
   }
 }
 
-function groupStatus(members: readonly GroupMemberRow[]): LeafStatus {
-  if (members.some((member) => member.status === 'needs_you' && !member.needsYouSeen))
-    return 'needs_you'
-  if (members.some((member) => member.status === 'running')) return 'running'
-  if (members.length > 0 && members.every((member) => member.status === 'sleeping'))
-    return 'sleeping'
+/** Whether `group` lists what `entry` names, by itself (a project's sessions are not asked). */
+export function holdsEntry(group: GroupContents, entry: GroupEntry): boolean {
+  if (!('member' in entry)) return listsProject(group, entry.project)
+  const keys = new Set([entry.member, ...(entry.others ?? [])].map(memberKey))
+  return group.members.some((member) => keys.has(memberKey(member)))
+}
+
+/** The fields of a group without what `entry` names. */
+export function withoutEntry<T extends GroupContents>(fields: T, entry: GroupEntry): T {
+  if (!('member' in entry)) return withoutProject(fields, entry.project)
+  return {
+    ...fields,
+    members: [entry.member, ...(entry.others ?? [])].reduce(withoutMember, fields.members),
+  }
+}
+
+function groupStatus(leaves: readonly NavLeaf[]): LeafStatus {
+  if (leaves.some((leaf) => leaf.status === 'needs_you' && !leaf.needsYouSeen)) return 'needs_you'
+  if (leaves.some((leaf) => leaf.status === 'running')) return 'running'
+  if (leaves.length > 0 && leaves.every((leaf) => leaf.status === 'sleeping')) return 'sleeping'
   return 'idle'
 }
 
+// The same project with the same sessions is the same object on the next read, so the rows of an
+// unchanged project are not worked out again when something else in the sidebar changes.
+const partsOf = new WeakMap<NavProject, Map<string, NavProject>>()
+
+/** `project` with only the sessions `keep` names. */
+function withLeaves(project: NavProject, keep: (leaf: NavLeaf) => boolean): NavProject {
+  const leaves = project.leaves.filter(keep)
+  if (leaves.length === project.leaves.length) return project
+  const key = leaves.map((leaf) => leaf.id).join('\u0000')
+  let parts = partsOf.get(project)
+  if (!parts) partsOf.set(project, (parts = new Map()))
+  let part = parts.get(key)
+  if (!part) parts.set(key, (part = { ...project, leaves }))
+  return part
+}
+
 /**
- * Resolves every group's links against the rows listed now (`rowOf` and `projectRowOf` return
- * undefined for one that is not). With `projectsOnly` a listed project does not draw its sessions,
- * so a session of its own that is linked as well keeps its row.
+ * Gives every row its one place: resolves each group's links against the rows listed now, and
+ * says what the projects list outside the groups still draws. With `projectsOnly` (sessions as
+ * tabs) a project draws none of its sessions, so one that is linked as well has a row of its own.
  */
-export function sessionGroupViews(
+export function groupedRows(
   groups: readonly SessionGroup[],
-  rowOf: (member: SessionGroupMember) => GroupMemberRow | undefined,
-  projectRowOf: (project: SessionGroupProject) => GroupProjectRow | undefined = () => undefined,
+  rows: GroupRows,
   projectsOnly = false
-): SessionGroupView[] {
-  return groups.map((group) => {
-    const projectRows: GroupProjectView[] = []
-    const members: GroupMemberView[] = []
-    let unavailable = 0
-    for (const project of group.projects ?? []) {
-      const row = projectRowOf(project)
-      if (row)
-        projectRows.push({
-          ...row,
-          project,
-          key: groupProjectKey(project),
-          status: groupStatus(row.sessions),
-        })
-      else unavailable += 1
+): GroupedRows {
+  const drawnProjects = new Set<string>()
+  const drawnLeaves = new Set<string>()
+  const placed = groups.map((group) => {
+    const projects: NavProject[] = []
+    for (const link of group.projects ?? []) {
+      const project = rows.project(link)
+      if (!project || drawnProjects.has(project.id)) continue
+      drawnProjects.add(project.id)
+      projects.push(project)
     }
-    const sessions: GroupMemberRow[] = projectRows.flatMap((project) => project.sessions)
-    const counted = new Set(sessions.map((session) => session.leafId))
-    const drawn = new Set(projectsOnly ? [] : counted)
-    for (const member of group.members) {
-      const row = rowOf(member)
-      if (!row) {
-        unavailable += 1
-        continue
-      }
-      if (drawn.has(row.leafId)) continue
-      drawn.add(row.leafId)
-      members.push({ ...row, member, key: memberKey(member) })
-      if (!counted.has(row.leafId)) sessions.push(row)
+    const sessions = new Map<string, { project: NavProject; leafIds: Set<string> }>()
+    for (const link of group.members) {
+      const row = rows.session(link)
+      if (!row || drawnLeaves.has(row.leaf.id)) continue
+      if (!projectsOnly && projects.some((project) => project.id === row.project.id)) continue
+      drawnLeaves.add(row.leaf.id)
+      const held = sessions.get(row.project.id) ?? { project: row.project, leafIds: new Set() }
+      held.leafIds.add(row.leaf.id)
+      sessions.set(row.project.id, held)
     }
-    return {
-      group,
-      projectRows,
-      members,
-      sessions: sessions.length,
-      unavailable,
-      needsYou: sessions.filter(
-        (session) => session.status === 'needs_you' && !session.needsYouSeen
-      ).length,
-      running: sessions.filter((session) => session.status === 'running').length,
-      status: groupStatus(sessions),
-      projects: new Set([
-        ...projectRows.map((project) => project.rowId),
-        ...sessions.map((session) => session.projectId),
-      ]).size,
-    }
+    return { group, projects, sessions: [...sessions.values()] }
   })
+  const remaining = (project: NavProject) =>
+    projectsOnly || drawnLeaves.size === 0
+      ? project
+      : withLeaves(project, (leaf) => !drawnLeaves.has(leaf.id))
+  return {
+    views: placed.map((place) => {
+      const projects = place.projects.map(remaining)
+      const sessions = place.sessions.map(({ project, leafIds }) =>
+        withLeaves(project, (leaf) => leafIds.has(leaf.id))
+      )
+      const listed = place.group.members.length + (place.group.projects?.length ?? 0)
+      return {
+        group: place.group,
+        projects,
+        sessions,
+        status: groupStatus([...projects, ...sessions].flatMap((project) => project.leaves)),
+        ...(projects.length + sessions.length > 0
+          ? {}
+          : { empty: listed === 0 ? ('new' as const) : ('unavailable' as const) }),
+      }
+    }),
+    ungrouped: (projects) =>
+      drawnProjects.size + drawnLeaves.size === 0
+        ? projects
+        : projects.filter((project) => !drawnProjects.has(project.id)).map(remaining),
+  }
 }
 
 /** The group's members with `member` added at the end (once). */
@@ -238,18 +257,4 @@ export function reorderedGroups(
     if (group.order !== position) changes.set(group.id, position)
   })
   return changes
-}
-
-/** A short line under a group's name: its size, where its sessions are, and what is hidden. */
-export function groupSummary(view: SessionGroupView): string {
-  // A new group says how it is filled; nothing else on the row does.
-  if (!view.group.members.length && !view.group.projects?.length)
-    return 'Empty. Add a project or session from its menu.'
-  const parts: string[] = []
-  const count = view.sessions
-  parts.push(`${count} ${count === 1 ? 'session' : 'sessions'}`)
-  if (view.projects > 1) parts.push(`${view.projects} projects`)
-  else if (view.projectRows.length > 0) parts.push('1 project')
-  if (view.unavailable > 0) parts.push(`${view.unavailable} unavailable`)
-  return parts.join(' · ')
 }

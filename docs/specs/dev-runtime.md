@@ -2348,16 +2348,23 @@ replaces one (`stale_version` when it moved, `not_found` when gone); the name is
 1..80 characters after whitespace is collapsed, members and projects are deduplicated, and
 going past a limit is refused `limit_exceeded`. `dev.sessionGroup.delete` takes
 `groupId` and `expectedVersion`. The Dev sidebar shows a "Groups" section above
-the projects. A group lists its projects first, each with the sessions it has now,
-so one started later is in the group too; then the sessions linked on their own,
-with their status and project. A session that is linked and also in a listed
-project is drawn once, under the project. The group's status is its sessions'
-combined status, and a link the client cannot see now (archived, deleted, or on a
-machine that is offline) is counted, not named. A project joins a group from Add
-to group in its row's menu, and a session from its row's menu or its tab's; a row
-with several sessions adds the one it opens. With sessions as tabs, a project in
-a group opens as its own row does instead of listing its sessions, and a session
-of it that is linked as well keeps its own row.
+the projects, and draws each row in one place: what a group lists is under the
+group and not in the projects list, in every layout and grouping of that list. It
+is the same row there, with its menu and folding. A group draws its projects
+first, each whole (a session started later is in the group too), then the
+sessions linked on their own, each naming its project. A session in another group
+than its project is drawn in its own group only; one linked beside its own project
+is drawn under it. A project whose every session is grouped elsewhere stays listed.
+With sessions as tabs the projects draw no sessions: a grouped session has a row in
+its group and keeps its tab. A group shows its sessions' combined status and no
+counts; it has a line of text only when it draws nothing. A link the client cannot
+see now (archived, deleted, or on a machine that is offline) draws nothing. Add to
+group is in a project row's menu, a session row's and a session tab's; a row with
+several sessions adds the one it opens. For what is in a group already it reads Move
+to group, which saves the new group and then takes it out of the old one, beside
+Remove from group. What leaves a group, or was in one that is deleted, is back in
+the projects list. Two groups that list the same thing (another window's edit)
+draw it in the first.
 Groups are local to the runtime node that stores them; they are not
 synced through the cloud and are not tied to Octy tasks yet.
 
