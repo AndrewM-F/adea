@@ -7,9 +7,12 @@ import {
   groupSummary,
   memberFor,
   memberPeerMachine,
+  peerGroupProject,
   reorderedGroups,
   sessionGroupViews,
+  withEntry,
   withMember,
+  withoutProject,
   withoutMember,
   type GroupMemberRow,
 } from '../src/groups/session-groups-model'
@@ -66,6 +69,64 @@ describe('session group views (adea#397)', () => {
       status: 'sleeping',
     }))
     expect(asleep!.status).toBe('sleeping')
+  })
+
+  test('a listed project brings its sessions, and one linked on its own too is drawn once', () => {
+    const listed = group('g', {
+      members: [memberFor('rs_l'), memberFor('rs_r', 'mini')],
+      projects: [{ projectId: 'p1' }, { projectId: 'gone' }],
+    })
+    const [view] = sessionGroupViews(
+      [listed],
+      (member) => (member.runtimeSessionId === 'rs_l' ? rows.local : rows.remote),
+      (project) =>
+        project.projectId === 'p1'
+          ? {
+              rowId: 'p1',
+              label: 'web',
+              sessions: [rows.local!, { ...rows.local!, leafId: 'l2', status: 'running' }],
+            }
+          : undefined
+    )
+    expect(view!.projectRows.map((project) => [project.label, project.status])).toEqual([
+      ['web', 'running'],
+    ])
+    expect(view!.members.map((member) => member.label)).toEqual(['Bench'])
+    expect(view).toMatchObject({ sessions: 3, running: 1, needsYou: 1, status: 'needs_you' })
+    expect(groupSummary(view!)).toBe('3 sessions · 2 projects · 1 unavailable')
+    // With sessions as tabs the project draws none, so the one linked on its own keeps its row.
+    const [tabs] = sessionGroupViews(
+      [group('g', { members: [memberFor('rs_l')], projects: [{ projectId: 'p1' }] })],
+      () => rows.local,
+      () => ({ rowId: 'p1', label: 'web', sessions: [rows.local!] }),
+      true
+    )
+    expect(tabs!.members.map((member) => member.label)).toEqual(['Fix login'])
+    expect(groupSummary(tabs!)).toBe('1 session · 1 project')
+    const [alone] = sessionGroupViews(
+      [group('g', { projects: [{ projectId: 'p1' }] })],
+      () => undefined,
+      () => ({ rowId: 'p1', label: 'web', sessions: [] })
+    )
+    expect(groupSummary(alone!)).toBe('0 sessions · 1 project')
+  })
+
+  test('projects are added once and removed by machine, id and folder', () => {
+    const here = { project: { projectId: 'p1' } }
+    const one = withEntry(group('g', { members: [memberFor('a')] }), here)
+    expect(withEntry(one, here)).toBe(one)
+    const three = withEntry(
+      withEntry(one, { project: { projectId: 'p1', instanceId: 'folder-2' } }),
+      { project: peerGroupProject('p1', 'mini') }
+    )
+    expect(three.projects).toHaveLength(3)
+    expect(withEntry(three, { member: memberFor('b') }).members).toHaveLength(2)
+    const left = withoutProject(three, here.project)
+    expect(left.projects).toEqual([
+      { projectId: 'p1', instanceId: 'folder-2' },
+      peerGroupProject('p1', 'mini'),
+    ])
+    expect(left.members).toEqual([memberFor('a')])
   })
 
   test('members are added once and removed by machine and id', () => {

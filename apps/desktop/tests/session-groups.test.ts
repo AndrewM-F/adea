@@ -13,6 +13,8 @@ import {
 import {
   SESSION_GROUPS_MAX,
   SESSION_GROUP_MEMBERS_MAX,
+  SESSION_GROUP_PROJECTS_MAX,
+  devOperationDecoders,
   type SessionGroup,
 } from '../../../packages/types/src/dev-runtime'
 
@@ -126,6 +128,40 @@ describe('session groups (adea#397)', () => {
       runtimeSessionId: `rs_${index}`,
     }))
     expect(refusal(() => create([], 'Big', { members }))).toBe('limit_exceeded')
+  })
+
+  test('whole projects are kept once each, left out when there are none, and bounded', () => {
+    const { groups, group } = create([], 'Launch', {
+      projects: [
+        { projectId: 'p1' },
+        { projectId: 'p1', instanceId: 'folder-2' },
+        { projectId: 'p1', hostId: 'direct:mac-mini' },
+        { projectId: 'p1' },
+      ],
+    })
+    expect(group.projects).toEqual([
+      { projectId: 'p1' },
+      { projectId: 'p1', instanceId: 'folder-2' },
+      { projectId: 'p1', hostId: 'direct:mac-mini' },
+    ])
+    expect(storedSessionGroupsValid(groups)).toBe(true)
+    expect(
+      devOperationDecoders['dev.sessionGroup.put'].reply({
+        schemaVersion: 1,
+        operation: 'dev.sessionGroup.put',
+        requestId: newId(),
+        ok: true,
+        observedAt: AT,
+        value: group,
+      })
+    ).toMatchObject({ value: group })
+    expect('projects' in create([], 'Plain', { projects: [] }).group).toBe(false)
+    const projects = Array.from({ length: SESSION_GROUP_PROJECTS_MAX + 1 }, (_, index) => ({
+      projectId: `p${index}`,
+    }))
+    expect(refusal(() => create([], 'Big', { projects }))).toBe('limit_exceeded')
+    for (const wrong of ['p1', [{}], [null], [{ projectId: 'p1', instanceId: 1 }], projects])
+      expect(storedSessionGroupsValid([{ ...group, projects: wrong }])).toBe(false)
   })
 
   test('groups list pinned first, then by order', () => {

@@ -901,6 +901,23 @@ test('each reason a worktree cannot be deleted is said on its own', async () => 
   expect(said.map((line) => line.textContent?.trim())).toEqual(reasons)
 })
 
+const PEER = {
+  machineId: 'mini',
+  name: 'Mac mini',
+  state: 'reachable',
+  grant: 'live',
+  access: 'full',
+  scope: SCOPE,
+}
+const PEER_SESSION = {
+  id: 'ses-peer',
+  projectId: 'p-api',
+  displayName: 'Bench',
+  repoId: 'repo-api',
+  worktreeId: 'wt-api',
+  lifecycle: 'ready',
+  generation: 1,
+}
 const savedGroup = (body: Body) => ({ pinned: false, order: 0, members: [], ...body, version: 1 })
 test("a session tab's menu adds its session to a group", async () => {
   let groups = [savedGroup({ id: 'grp-1', name: 'Release' })]
@@ -934,6 +951,160 @@ test("a session tab's menu adds its session to a group", async () => {
   expect(menuItem('Release')).toBeUndefined()
   await press(menuItem('New group…'))
   expect(form()?.textContent).toContain('Group name')
+})
+
+const groupsHost = () => {
+  const held = { groups: [savedGroup({ id: 'grp-1', name: 'Release' })] }
+  return {
+    held,
+    answers: {
+      'dev.gitbutler.status': () => WORKTREES_ON,
+      'dev.sessionGroup.list': () => ({ items: held.groups }),
+      'dev.sessionGroup.put': (body: Body) => {
+        const saved = savedGroup({ ...body, id: String(body.groupId ?? 'grp-2') })
+        const at = held.groups.findIndex((group) => group.id === saved.id)
+        held.groups = at < 0 ? [...held.groups, saved] : held.groups.with(at, saved)
+        return saved
+      },
+    },
+  }
+}
+const contextMenu = async (row: Element | null | undefined) => {
+  row!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  await settle()
+}
+
+test('a whole project joins a group from its row and brings every session it has', async () => {
+  const { held, answers } = groupsHost()
+  const view = mount({
+    worktrees: [
+      primary('wt-main', 'repo-1'),
+      managed('wt-1', 'one'),
+      managed('wt-2', 'two'),
+      managed('wt-3', 'three'),
+    ],
+    sessions: [session('ses-1', 'wt-1', 'One'), session('ses-2', 'wt-2', 'Two')],
+    answers,
+  })
+  await settle()
+  const group = () => view.container.querySelector('[data-dev-session-group="grp-1"]')!
+  const grouped = () =>
+    [...group().querySelectorAll('[data-dev-session-group-member]')].map((row) =>
+      row.getAttribute('data-dev-session-group-member')
+    )
+  const grouping = () => group().querySelector<HTMLElement>('[data-dev-session-group-project]')
+  const openProjectMenu = async () => {
+    await contextMenu(view.container.querySelector(`[data-project-id="${PROJECT}"]`))
+    await press(menuItem('Add to group'))
+  }
+  expect(group().textContent).toContain('Empty. Add a project or session from its menu.')
+
+  await openProjectMenu()
+  await press(menuItem('Release'))
+  expect(held.groups[0]).toMatchObject({ members: [], projects: [{ projectId: PROJECT }] })
+  expect(view.announced.at(-1)).toBe('Added to Release.')
+  expect(grouped().toSorted()).toEqual(['wt-1', 'wt-2'])
+  expect(group().textContent).toContain('2 sessions · 1 project')
+
+  // A session the project gets later is in the group too, without another step.
+  view.setSessions((all) => [...all, session('ses-3', 'wt-3', 'Three')])
+  await settle()
+  expect(grouped().toSorted()).toEqual(['wt-1', 'wt-2', 'wt-3'])
+
+  // Neither the project nor one of its sessions is offered the group it is in.
+  await openProjectMenu()
+  expect(menuItem('Release')).toBeUndefined()
+  await press(menuItem('New group…'))
+  typeInto(form()!.querySelector('input')!, 'Later')
+  await settle()
+  await submit(form())
+  expect(held.groups[1]).toMatchObject({ name: 'Later', projects: [{ projectId: PROJECT }] })
+  expect(group().textContent).toContain('3 sessions · 1 project')
+  await contextMenu(leafRow(view, 'wt-1'))
+  await press(menuItem('Add to group'))
+  expect(menuItem('Release')).toBeUndefined()
+
+  // It folds on its own, a session in it opens, and removing it leaves the project alone.
+  await press(grouping())
+  expect(grouping()!.getAttribute('aria-expanded')).toBe('false')
+  expect(grouped()).toEqual([])
+  await press(grouping())
+  await press(group().querySelector('[data-dev-session-group-member="wt-2"]'))
+  expect(view.selected.at(-1)).toEqual([PROJECT, 'ses-2'])
+  await press(group().querySelector('[aria-label="Remove App from Release"]'))
+  expect(held.groups[0]).not.toHaveProperty('projects')
+  expect(grouping()).toBeNull()
+  expect(view.container.querySelector(`[data-project-id="${PROJECT}"]`)).not.toBeNull()
+})
+
+test("a project's other folder, and a project on a paired machine, join a group as their rows", async () => {
+  const { held, answers } = groupsHost()
+  const view = otherFolder({
+    sessions: [session('ses-1', 'wt-1', 'One'), session('ses-2', 'wt-2', 'Two')],
+    answers: {
+      ...answers,
+      'dev.peer.list': () => ({ items: [PEER] }),
+      'dev.peer.projects': () => ({ items: [{ id: 'p-api', name: 'API' }] }),
+      'dev.peer.sessions': () => ({ items: [PEER_SESSION] }),
+    },
+  })
+  await settle()
+  for (const id of ['instance:f-docs', 'peer:mini:p-api']) {
+    await contextMenu(view.container.querySelector(`[data-project-id="${id}"]`))
+    await press(menuItem('Add to group'))
+    await press(menuItem('Release'))
+  }
+  expect((held.groups[0] as Body).projects).toEqual([
+    { projectId: PROJECT, instanceId: 'f-docs' },
+    { projectId: 'p-api', hostId: 'direct:mini' },
+  ])
+  const group = view.container.querySelector('[data-dev-session-group="grp-1"]')!
+  expect(
+    [...group.querySelectorAll('[data-dev-session-group-member]')].map((row) =>
+      row.getAttribute('data-dev-session-group-member')
+    )
+  ).toEqual(['wt-2', 'peer-session:mini:ses-peer'])
+})
+
+test('with sessions as tabs, a project in a group opens like its own row', async () => {
+  const { held, answers } = groupsHost()
+  held.groups = [savedGroup({ id: 'grp-1', name: 'Release', projects: [{ projectId: PROJECT }] })]
+  const view = mount({
+    tabs: true,
+    worktrees: [primary('wt-main', 'repo-1'), managed('wt-1', 'one')],
+    sessions: [session('ses-1', 'wt-1', 'One')],
+    answers,
+  })
+  await settle()
+  const row = view.container.querySelector('[data-dev-session-group-project]')
+  expect(row?.hasAttribute('aria-expanded')).toBe(false)
+  expect(view.container.querySelector('[data-dev-session-group-member]')).toBeNull()
+  await press(row)
+  expect(view.selected.at(-1)).toEqual([PROJECT, 'ses-1'])
+})
+
+test("a checkout's session and a row with several sessions can join a group", async () => {
+  const { held, answers } = groupsHost()
+  const view = mount({
+    worktrees: [primary('wt-main', 'repo-1'), managed('wt-1', 'one')],
+    sessions: [
+      session('ses-main', 'wt-main', 'Main'),
+      session('ses-1', 'wt-1', 'One'),
+      session('ses-2', 'wt-1', 'Two'),
+    ],
+    answers,
+  })
+  await settle()
+  for (const row of ['wt-main', 'wt-1']) {
+    await contextMenu(leafRow(view, row))
+    await press(menuItem('Add to group'))
+    await press(menuItem('Release'))
+  }
+  // The row's newest session is the one it opens.
+  expect(held.groups[0]!.members as unknown).toEqual([
+    { runtimeSessionId: 'ses-main' },
+    { runtimeSessionId: 'ses-2' },
+  ])
 })
 
 test("a task folder's worktrees are listed as soon as they are made", async () => {
