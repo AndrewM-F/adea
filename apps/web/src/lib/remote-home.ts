@@ -52,7 +52,11 @@ type WorkspacesFlight = Readonly<{
 }>
 let workspacesFlight: WorkspacesFlight | undefined
 
-/** The account's open workspaces. Concurrent Home reads share one list request. */
+/**
+ * Home's simultaneous reads share one list request, but only within the
+ * initiating synchronous burst. A later route read must not inherit a
+ * departed route's pending workspace snapshot, even on the same client.
+ */
 function openWorkspaces(client: RemoteClient): Promise<readonly Workspace[]> {
   const existing = workspacesFlight
   if (existing?.client === client) return existing.promise
@@ -76,6 +80,8 @@ function openWorkspaces(client: RemoteClient): Promise<readonly Workspace[]> {
   const settle = () => {
     if (workspacesFlight === flight) workspacesFlight = undefined
   }
+  // A later turn belongs to a new read, not this pending result.
+  queueMicrotask(settle)
   void promise.then(settle, settle)
   return promise
 }
@@ -468,6 +474,8 @@ export function loadRemoteBriefing(): Promise<RemoteBriefingRead> {
   const settle = () => {
     if (briefingFlight === flight) briefingFlight = undefined
   }
+  // A later turn belongs to a new read, not this pending result.
+  queueMicrotask(settle)
   void promise.then(settle, settle)
   return promise
 }
@@ -628,6 +636,8 @@ export function loadRemoteUsage(): Promise<RemoteUsage> {
   const settle = () => {
     if (usageFlight === flight) usageFlight = undefined
   }
+  // A later turn belongs to a new read, not this pending result.
+  queueMicrotask(settle)
   void promise.then(settle, settle)
   return promise
 }

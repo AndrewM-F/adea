@@ -878,3 +878,151 @@ function referenceLatestBrief(messages: readonly OpenedMessage[]) {
     )
   })
 }
+
+describe('Home reads on route return', () => {
+  test('a new route read does not reuse a prior read from a departed workspace inventory', async () => {
+    accountForWorkspace('wsp_old', [briefMessage('old', 'Old inventory')])
+    let arrive!: () => void
+    let release!: () => void
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    // The old read already completed its inventory scan and started the messages request.
+    listMessagesGate = blocked
+    const original = client.listMessages
+    client.listMessages = async (...args) => {
+      if (args[0] === 'wsp_old') arrive()
+      return original(...args)
+    }
+    const first = loadRemoteBriefing()
+    try {
+      await arrived
+      workspaces = []
+      accountForWorkspace('wsp_new', [briefMessage('new', 'Fresh inventory')])
+      listMessagesGate = undefined
+      // A different Home mount starts its own async resource while the old result is pending.
+      const second = loadRemoteBriefing()
+      release()
+      const [old, fresh] = await Promise.all([first, second])
+      expect(old).toMatchObject({
+        state: 'brief',
+        brief: { workspaceId: 'wsp_old', text: 'Old inventory' },
+      })
+      expect(fresh).toMatchObject({
+        state: 'brief',
+        brief: { workspaceId: 'wsp_new', text: 'Fresh inventory' },
+      })
+    } finally {
+      release()
+      client.listMessages = original
+    }
+  })
+  test.each(['usage', 'briefing'])(
+    'a later usage route read gets a fresh workspace list while the old %s list is pending',
+    async (firstLoader) => {
+      workspaces = [{ id: 'wsp_old' }]
+      access.set('wsp_old', 'needs_approval')
+      let arrive!: () => void
+      let release!: () => void
+      const arrived = new Promise<void>((resolve) => (arrive = resolve))
+      const blocked = new Promise<void>((resolve) => (release = resolve))
+      const original = client.listWorkspaces
+      let reads = 0
+      // Simulate the older HTTP response having captured a snapshot before its delivery.
+      client.listWorkspaces = async () => {
+        const snapshot = workspaces.slice()
+        if (++reads === 1) {
+          arrive()
+          await blocked
+        }
+        return snapshot
+      }
+      const first = firstLoader === 'usage' ? loadRemoteUsage() : loadRemoteBriefing()
+      try {
+        await arrived
+        workspaces = [{ id: 'wsp_new' }]
+        access.set('wsp_new', 'no_machine')
+        const second = loadRemoteUsage()
+        release()
+        const [old, fresh] = await Promise.all([first, second])
+        expect(old).toEqual(
+          firstLoader === 'usage' ? { machines: [], locked: true } : { state: 'locked' }
+        )
+        expect(fresh).toEqual({ machines: [], locked: false })
+        expect(reads).toBe(2)
+      } finally {
+        release()
+        client.listWorkspaces = original
+      }
+    }
+  )
+
+  test('a rejection from the departed route is not published by a new usage read', async () => {
+    let rejectOld!: (error: Error) => void
+    const blockedOld = new Promise<WorkspaceFixture[]>((_resolve, reject) => (rejectOld = reject))
+    const original = client.listWorkspaces
+    let reads = 0
+    client.listWorkspaces = async () => (++reads === 1 ? blockedOld : workspaces)
+    const departed = loadRemoteBriefing().catch((error: unknown) => error)
+    try {
+      await Promise.resolve()
+      workspaces = [{ id: 'wsp_new' }]
+      access.set('wsp_new', 'needs_approval')
+      const fresh = loadRemoteUsage()
+      void fresh.catch(() => undefined)
+      rejectOld(refusal(503))
+      expect(await departed).toBeInstanceOf(ApiClientError)
+      expect(await fresh).toEqual({ machines: [], locked: true })
+      expect(reads).toBe(2)
+    } finally {
+      rejectOld(refusal(503))
+      client.listWorkspaces = original
+    }
+  })
+
+  test('a rejected departed read cannot poison a later simultaneous Home mount', async () => {
+    let rejectOld!: (error: Error) => void
+    let releaseNew!: () => void
+    const blockedOld = new Promise<WorkspaceFixture[]>((_resolve, reject) => (rejectOld = reject))
+    const blockedNew = new Promise<void>((resolve) => (releaseNew = resolve))
+    const original = client.listWorkspaces
+    let reads = 0
+    client.listWorkspaces = async () => {
+      reads += 1
+      if (reads === 1) return blockedOld
+      if (reads === 2) await blockedNew
+      return workspaces
+    }
+    const departed = loadRemoteBriefing()
+    const rejected = departed.catch((error: unknown) => error)
+    try {
+      // The new route loader resumes in a later microtask while the old request is unresolved.
+      await Promise.resolve()
+      workspaces = [{ id: 'wsp_new' }]
+      access.set('wsp_new', 'needs_approval')
+      const briefing = loadRemoteBriefing()
+      const briefingAgain = loadRemoteBriefing()
+      const usage = loadRemoteUsage()
+      const usageAgain = loadRemoteUsage()
+      const fresh = Promise.all([briefing, briefingAgain, usage, usageAgain])
+      void fresh.catch(() => undefined)
+      rejectOld(refusal(503))
+      expect(await rejected).toBeInstanceOf(ApiClientError)
+      releaseNew()
+      expect(await fresh).toEqual([
+        { state: 'locked' },
+        { state: 'locked' },
+        { machines: [], locked: true },
+        { machines: [], locked: true },
+      ])
+      expect(briefingAgain).toBe(briefing)
+      expect(usageAgain).toBe(usage)
+      expect(reads).toBe(2)
+      expect(await loadRemoteBriefing()).toEqual({ state: 'locked' })
+      expect(reads).toBe(3)
+    } finally {
+      rejectOld(refusal(503))
+      releaseNew()
+      client.listWorkspaces = original
+    }
+  })
+})
