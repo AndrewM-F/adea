@@ -201,7 +201,7 @@ export async function resolveLeadHandoffSupply(
   // Defense in depth: the read is already target-scoped server-side; a
   // mistargeted turn never becomes supply even if it arrives here.
   const target = turn.handoffTarget
-  if (target === undefined) return { status: 'resolved', leadAgent, channelId }
+  if (target === undefined || target === null) return { status: 'resolved', leadAgent, channelId }
   const targetRuntimeSessionId = target.runtimeSessionId
   if (targetRuntimeSessionId !== runtimeSessionId)
     return { status: 'resolved', leadAgent, channelId }

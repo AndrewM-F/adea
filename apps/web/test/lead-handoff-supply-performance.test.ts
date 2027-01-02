@@ -435,6 +435,19 @@ describe('lead handoff supply performance contract', () => {
     expect(counters.jsonParse).toBe(0)
   })
 
+  test('an explicit null target from a decoded response is treated as unbound', async () => {
+    const { port, calls } = handoffPort({
+      channels: [LINKED_CHANNEL],
+      turn: makeTurn('running', { handoffTarget: null }),
+    })
+    expect(await resolveLeadHandoffSupply(port, 'workspace-1', TASK, SESSION)).toEqual({
+      status: 'resolved',
+      leadAgent: { id: LEAD.id, isWorkspaceLead: true, lifecycleState: 'active' },
+      channelId: CHANNEL_ID,
+    })
+    expect([calls.lead, calls.channels, calls.turn]).toEqual([1, 1, 1])
+  })
+
   test('projection copies known fields once, keeps stable key order, and strips server-only extras', async () => {
     const raw = makeTurn('running', {
       reasonCode: 'server-only-reason',
