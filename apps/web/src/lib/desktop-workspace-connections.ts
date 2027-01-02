@@ -287,7 +287,12 @@ export function createDesktopWorkspaceConnectionsService(
       },
       status: async (harnessId) => {
         await awaitReady(runtime)
-        return decodeHarnessInstallStatus(await execute('dev.harness.installStatus', { harnessId }))
+        const status = decodeHarnessInstallStatus(
+          await execute('dev.harness.installStatus', { harnessId })
+        )
+        // A finished install changes what a load lists, so the next one joins no read from before it.
+        if (status.state !== 'installing') loadEpoch += 1
+        return status
       },
     },
   })

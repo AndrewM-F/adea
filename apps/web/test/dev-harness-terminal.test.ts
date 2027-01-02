@@ -115,6 +115,39 @@ test('a harness signed in to since the last launch starts with the next one', as
   expect(await launch(runtime)).toEqual({ ok: true, terminalId: 'term_1' })
 })
 
+test('a launch that joined a read from before an install reads again', async () => {
+  const installed: unknown[] = []
+  const { runtime, seen } = runtimeWith({}, installed)
+  const waiting: (() => void)[] = []
+  const start = (harness?: string) =>
+    launchDefaultHarnessTerminal({
+      client: {
+        getWorkspace: () =>
+          new Promise((resolve) => waiting.push(() => resolve({ agents: [] } as never))),
+      },
+      runtime,
+      workspaceId: scope.workspaceId,
+      target: { scope, projectId: 'p', runtimeSessionId },
+      selection: {},
+      ...(harness ? { harness } : {}),
+    })
+  const inventoryReads = () => seen.filter((entry) => entry === 'dev.harness.inventory').length
+  const first = start()
+  while (inventoryReads() < 1 || waiting.length < 1) await new Promise((r) => setTimeout(r, 1))
+  await new Promise((r) => setTimeout(r, 5))
+  installed.push(installation)
+  const second = start()
+  const named = start('pi')
+  const release = setInterval(() => waiting.splice(0).forEach((answer) => answer()), 1)
+  try {
+    await first
+    expect(await second).toEqual({ ok: true, terminalId: 'term_1' })
+    expect(await named).toEqual({ ok: true, terminalId: 'term_1' })
+  } finally {
+    clearInterval(release)
+  }
+})
+
 test('a deadline during the inventory read answers at once and never dispatches', async () => {
   const gate = Promise.withResolvers<void>()
   const { runtime, seen } = runtimeWith({ 'dev.harness.inventory': gate.promise })

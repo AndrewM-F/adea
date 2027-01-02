@@ -24,6 +24,7 @@ import { conversationAt } from '../../../lib/remote-navigation'
 import { roamConversations } from '../../../lib/remote-roam'
 import { roamSessionAt, withRoamConversations } from '../../../lib/remote-roam-conversations'
 import { ConversationActions } from '../agents/conversation-actions'
+import { useNow } from '../tasks/conversation-tasks'
 import { useRemoteShell } from './remote-shell-context'
 
 const KIND_ICON = { direct_agent: MessageCircle, group: Users, project: FolderOpen } as const
@@ -48,6 +49,8 @@ export function ConversationList(props: { onOpen?: () => void }) {
   )
   const groups = createMemo(() => groupConversations(all(), pinned(), query()))
   const empty = () => groups().pinned.length + groups().recent.length === 0
+  // A list read again keeps an unchanged row, so its age follows a clock, not the read.
+  const now = useNow()
 
   function togglePin(conversation: RemoteConversation) {
     const key = conversationKey(conversation)
@@ -67,6 +70,7 @@ export function ConversationList(props: { onOpen?: () => void }) {
             {(conversation) => (
               <ConversationRow
                 conversation={conversation()}
+                now={now()}
                 current={conversationKey(conversation()) === open()}
                 pinned={pinned().includes(conversationKey(conversation()))}
                 onOpen={() => props.onOpen?.()}
@@ -142,13 +146,14 @@ export function ConversationList(props: { onOpen?: () => void }) {
 
 function ConversationRow(props: {
   conversation: RemoteConversation
+  now: number
   current: boolean
   pinned: boolean
   onOpen: () => void
   onTogglePin: () => void
 }) {
   const detail = () =>
-    [props.conversation.workspaceName, seenAgo(props.conversation.updatedAt)]
+    [props.conversation.workspaceName, seenAgo(props.conversation.updatedAt, props.now)]
       .filter(Boolean)
       .join(' · ')
   // An open conversation is being read.

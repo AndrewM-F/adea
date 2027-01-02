@@ -98,7 +98,7 @@ describe('identity memo caches', () => {
     expect(loads).toBe(4)
   })
 
-  test('a stable failure is not re-run, a changed file re-runs it, and a racing write is not cached', () => {
+  test('a failure is read again while its file is unchanged, and a racing write is not cached', () => {
     const dir = scratch('adea-index-memo-failure-')
     const path = join(dir, 'state.json')
     writeFileSync(path, 'one')
@@ -114,11 +114,11 @@ describe('identity memo caches', () => {
     })
     expect(() => memo.get()).toThrow('refused')
     expect(() => memo.get()).toThrow('refused')
-    expect(loads).toBe(1)
-    fail = false
-    writeFileSync(path, 'changed')
-    expect(memo.get()).toBe(2)
     expect(loads).toBe(2)
+    fail = false
+    expect(memo.get()).toBe(3)
+    expect(memo.get()).toBe(3)
+    expect(loads).toBe(3)
     // A loader that changes the file underneath itself returns its value but leaves nothing stale cached.
     const racingPath = join(dir, 'racing.json')
     writeFileSync(racingPath, 'a')
