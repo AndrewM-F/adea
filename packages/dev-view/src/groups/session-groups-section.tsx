@@ -75,7 +75,7 @@ function SessionButton(props: {
   return (
     <Button
       type="button"
-      variant="subtle"
+      variant={props.selected ? 'subtle' : 'ghost'}
       size="sm"
       class="min-w-0 flex-1 justify-start"
       aria-current={props.selected ? 'true' : undefined}
@@ -171,7 +171,7 @@ export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Elem
               <div class="flex items-center gap-0.5">
                 <Button
                   type="button"
-                  variant="subtle"
+                  variant="ghost"
                   size="sm"
                   class="min-w-0 flex-1 justify-start"
                   aria-expanded={expanded() ? 'true' : 'false'}
@@ -243,20 +243,18 @@ export function SessionGroupsSection(props: SessionGroupsSectionProps): JSX.Elem
                       // With sessions as tabs the sidebar lists projects only, here too.
                       const expandable = () => !props.projectsOnly && project().sessions.length > 0
                       const open = () => expandable() && !props.collapsedIds.has(collapseKey())
+                      const selected = () =>
+                        !expandable() && props.selectedProjectRowId === project().rowId
                       return (
                         <li class="flex flex-col">
                           <div class="flex items-center gap-0.5 ps-4">
                             <Button
                               type="button"
-                              variant="subtle"
+                              variant={selected() ? 'subtle' : 'ghost'}
                               size="sm"
                               class="min-w-0 flex-1 justify-start"
                               aria-expanded={expandable() ? (open() ? 'true' : 'false') : undefined}
-                              aria-current={
-                                !expandable() && props.selectedProjectRowId === project().rowId
-                                  ? 'true'
-                                  : undefined
-                              }
+                              aria-current={selected() ? 'true' : undefined}
                               data-dev-session-group-project={project().rowId}
                               title={project().label}
                               onClick={() =>
