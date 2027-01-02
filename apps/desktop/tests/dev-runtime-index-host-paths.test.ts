@@ -274,6 +274,8 @@ async function bootFixture(): Promise<HostFixture> {
     approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
     credentialStore: createInMemoryVaultKeyStore(),
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
+    runGh: async () => ({ exitCode: 0, stdout: '[]', stderr: '' }),
+    runGlab: async () => ({ exitCode: 0, stdout: '[]', stderr: '' }),
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     runResourceCommand: async () => ({
@@ -399,11 +401,11 @@ async function warmTiming(run: () => Promise<unknown>) {
 }
 
 describe('dev runtime host index hot paths', () => {
-  test('unchanged repeats do no target reads; external changes and revocations are seen at once', async () => {
+  test('unchanged repeats keep bounded reads; external changes and revocations are seen at once', async () => {
     const fixture = await bootFixture()
     const { peer, authority, caller, presentCaller } = fixture
 
-    // Peer project list: the SSH-only project is filtered out; unchanged repeat does no store reads.
+    // Peer project list: the SSH-only project is filtered out; repeated reach checks read fresh folders.
     const projectList = () => peer({ v: 1, operation: 'dev.project.list', body: {} }, caller)
     const first = await projectList()
     expect(first.status).toBe(200)
@@ -413,7 +415,10 @@ describe('dev runtime host index hot paths', () => {
     expect(firstReply.value.items.some((item) => item.id === SSH_PROJECT)).toBe(false)
     await projectList()
     const projectReads = await targetReadsDuring(projectList)
-    expect(projectReads).toEqual([])
+    expect(projectReads).toContain(fixture.foldersFile)
+    expect(
+      projectReads.every((path) => path === fixture.foldersFile || path === fixture.instancesFile)
+    ).toBe(true)
 
     // Removing the SSH folder entry invalidates the folder view: the project lists immediately.
     writeFileSync(fixture.foldersFile, JSON.stringify({ schemaVersion: 1, folders: [] }))
@@ -423,7 +428,7 @@ describe('dev runtime host index hot paths', () => {
     expect(secondReply.value.items).toHaveLength(REPO_COUNT + 1)
     expect(secondReply.value.items.some((item) => item.id === SSH_PROJECT)).toBe(true)
 
-    // Worktree lookup cache: unchanged dispatch does no worktree-store read, and a changed file is seen.
+    // Worktree lookup reads the durable registry once per dispatch, even when metadata is unchanged.
     const gitMissing = commandFor(
       'dev.git.status',
       SCOPE,
@@ -435,7 +440,7 @@ describe('dev runtime host index hot paths', () => {
       ok: false,
       error: { code: 'not_found' },
     })
-    expect(await targetReadsDuring(dispatchGit)).toEqual([])
+    expect(await targetReadsDuring(dispatchGit)).toEqual([fixture.worktreeFile])
     const foreignCommand = commandFor(
       'dev.git.status',
       SCOPE,
@@ -566,6 +571,126 @@ describe('dev runtime host index hot paths', () => {
     )
   }, 30_000)
 
+  test('worktree dispatch sees same-size registry edits even with unchanged file metadata', async () => {
+    const fixture = await bootFixture()
+    const oldId = 'retired-worktree'
+    const envelope = (id: string) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        savedAt: '2026-01-02T00:00:00.000Z',
+        records: [...fixture.worktrees, { ...fixture.worktrees[0], id, lifecycle: 'cleaned' }],
+      })
+    // These two harmless fixture files are the same size, and a restore may preserve the mtime.
+    const original = envelope(oldId)
+    const updated = envelope(MISSING_WORKTREE)
+    expect(original.length).toBe(updated.length)
+    const mtime = new Date('2026-01-02T00:00:00.000Z')
+    const write = (data: string) => {
+      writeFileSync(fixture.worktreeFile, data)
+      nodeFs.utimesSync(fixture.worktreeFile, mtime, mtime)
+    }
+    const identity = () => {
+      const { dev, ino, size, mtimeNs } = nodeFs.statSync(fixture.worktreeFile, { bigint: true })
+      return { dev, ino, size, mtimeNs }
+    }
+    write(original)
+    const before = identity()
+    const command = commandFor(
+      'dev.git.status',
+      SCOPE,
+      { worktreeId: MISSING_WORKTREE, limit: 1 },
+      { resource: { kind: 'worktree', id: MISSING_WORKTREE, generation: 1 } }
+    )
+    const dispatch = () => fixture.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, { ...command })
+    expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'not_found' } })
+    write(updated)
+    expect(identity()).toEqual(before)
+    expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+    write(original)
+    expect(identity()).toEqual(before)
+    expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  }, 30_000)
+
+  test.each(['foreign', 'malformed'] as const)(
+    'worktree dispatch refuses same-size %s state even with unchanged file metadata',
+    async (change) => {
+      const fixture = await bootFixture()
+      const envelope = (scope: Scope) =>
+        JSON.stringify({
+          schemaVersion: 1,
+          savedAt: '2026-01-02T00:00:00.000Z',
+          records: [
+            ...fixture.worktrees,
+            { ...fixture.worktrees[0], id: MISSING_WORKTREE, scope, lifecycle: 'cleaned' },
+          ],
+        })
+      const original = envelope(SCOPE)
+      const foreign = envelope(OTHER_SCOPE)
+      const malformed = `[${original.slice(1)}`
+      expect(original.length).toBe(foreign.length)
+      expect(original.length).toBe(malformed.length)
+      const mtime = new Date('2026-01-02T00:00:00.000Z')
+      const write = (data: string) => {
+        writeFileSync(fixture.worktreeFile, data)
+        nodeFs.utimesSync(fixture.worktreeFile, mtime, mtime)
+      }
+      const identity = () => {
+        const { dev, ino, size, mtimeNs } = nodeFs.statSync(fixture.worktreeFile, { bigint: true })
+        return { dev, ino, size, mtimeNs }
+      }
+      write(original)
+      const before = identity()
+      const command = commandFor(
+        'dev.git.status',
+        SCOPE,
+        { worktreeId: MISSING_WORKTREE, limit: 1 },
+        { resource: { kind: 'worktree', id: MISSING_WORKTREE, generation: 1 } }
+      )
+      const dispatch = () =>
+        fixture.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, { ...command })
+      expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+      write(change === 'foreign' ? foreign : malformed)
+      expect(identity()).toEqual(before)
+      expect(await dispatch()).toMatchObject({
+        ok: false,
+        error: { code: change === 'foreign' ? 'not_found' : 'corrupt_state' },
+      })
+      write(original)
+      expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+    },
+    30_000
+  )
+
+  test('worktree dispatch keeps the durable regular-file requirement on repeated reads', async () => {
+    const fixture = await bootFixture()
+    const command = commandFor(
+      'dev.git.status',
+      SCOPE,
+      { worktreeId: MISSING_WORKTREE, limit: 1 },
+      { resource: { kind: 'worktree', id: MISSING_WORKTREE, generation: 1 } }
+    )
+    const dispatch = () => fixture.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, { ...command })
+    expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'not_found' } })
+    const identity = () => {
+      const { dev, ino, size, mtimeNs } = nodeFs.statSync(fixture.worktreeFile, { bigint: true })
+      return { dev, ino, size, mtimeNs }
+    }
+    const before = identity()
+    // The only target is the same benign fixture file, moved inside its temporary directory.
+    const retained = `${fixture.worktreeFile}.retained`
+    nodeFs.renameSync(fixture.worktreeFile, retained)
+    try {
+      nodeFs.symlinkSync(retained, fixture.worktreeFile, 'file')
+      expect(identity()).toEqual(before)
+      expect(nodeFs.lstatSync(fixture.worktreeFile).isSymbolicLink()).toBe(true)
+      expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'corrupt_state' } })
+    } finally {
+      rmSync(fixture.worktreeFile, { force: true })
+      nodeFs.renameSync(retained, fixture.worktreeFile)
+    }
+    expect(await dispatch()).toMatchObject({ ok: false, error: { code: 'not_found' } })
+  }, 30_000)
+
   test('warm median/p95 stay bounded on the large fixture', async () => {
     const fixture = await bootFixture()
     const projectList = () =>
@@ -617,4 +742,167 @@ describe('dev runtime host index hot paths', () => {
       )}`
     )
   }, 30_000)
+})
+
+describe('repo registry durable freshness', () => {
+  const repoIdentity = (file: string) => {
+    const { dev, ino, size, mtimeNs } = nodeFs.statSync(file, { bigint: true })
+    return [dev, ino, size, mtimeNs]
+  }
+  const dispatch = (fixture: HostFixture, repoId: string) =>
+    fixture.authority.dispatchLocal(
+      INTERNAL_DISPATCH_MARKER,
+      commandFor(
+        'dev.github.pullRequests',
+        SCOPE,
+        { repoId, state: 'open', limit: 1 },
+        {
+          resource: { kind: 'repository', id: repoId, generation: 1 },
+        }
+      )
+    )
+
+  test.each(['id change', 'scope move', 'malformed', 'symlink'])(
+    'repo registry dispatch revalidates %s with the same cached metadata',
+    async (change) => {
+      const fixture = await bootFixture()
+      const file = join(fixture.dataDir, 'dev-runtime', 'repos', 'registry.json')
+      const id = idOf(1, 0)
+      const replacementId = idOf(1, 999)
+      const raw = nodeFs.readFileSync(file, 'utf8')
+      const mtime = new Date('2026-01-02T00:00:00.000Z')
+      nodeFs.utimesSync(file, mtime, mtime)
+      const initialIdentity = repoIdentity(file)
+      // Minimal synthetic git directory with an origin. The fixture's runner returns [] locally.
+      const gitDir = join(fixture.dataDir, 'fixture-repo', '.git')
+      mkdirSync(join(gitDir, 'objects'), { recursive: true })
+      mkdirSync(join(gitDir, 'refs'), { recursive: true })
+      writeFileSync(join(gitDir, 'HEAD'), 'ref: refs/heads/main\n')
+      writeFileSync(
+        join(gitDir, 'config'),
+        '[remote "origin"]\n\turl = https://github.com/org/fixture.git\n'
+      )
+      expect(await dispatch(fixture, id)).toMatchObject({ ok: true })
+      const retained = `${file}.retained`
+      try {
+        let next: string | undefined
+        if (change === 'id change') next = raw.replace(id, replacementId)
+        else if (change === 'scope move')
+          next = raw.replace(SCOPE.workspaceId, OTHER_SCOPE.workspaceId)
+        else if (change === 'malformed') next = '!' + raw.slice(1)
+        if (next !== undefined) {
+          expect(next).not.toBe(raw)
+          expect(Buffer.byteLength(next)).toBe(Buffer.byteLength(raw))
+          writeFileSync(file, next)
+          nodeFs.utimesSync(file, mtime, mtime)
+        } else {
+          nodeFs.renameSync(file, retained)
+          nodeFs.symlinkSync(retained, file, 'file')
+          expect(nodeFs.lstatSync(file).isSymbolicLink()).toBe(true)
+        }
+        expect(repoIdentity(file)).toEqual(initialIdentity)
+        expect(await dispatch(fixture, id)).toMatchObject({
+          ok: false,
+          error: {
+            code: change === 'id change' || change === 'scope move' ? 'not_found' : 'corrupt_state',
+          },
+        })
+        if (change === 'id change')
+          expect(await dispatch(fixture, replacementId)).toMatchObject({
+            ok: true,
+          })
+      } finally {
+        if (nodeFs.existsSync(retained)) {
+          rmSync(file, { force: true })
+          nodeFs.renameSync(retained, file)
+        }
+      }
+    }
+  )
+  test('repo registry missing dispatch timing', async () => {
+    const fixture = await bootFixture()
+    const invoke = () => dispatch(fixture, idOf(1, 999))
+    expect(await invoke()).toMatchObject({ ok: false, error: { code: 'not_found' } })
+    console.log('repo missing timing', JSON.stringify(await warmTiming(invoke)))
+  })
+})
+
+describe('project-folder inventory freshness', () => {
+  test.each(['hide', 'show'])(
+    'peer project inventory re-evaluates %s on same-size edit',
+    async (direction) => {
+      const fixture = await bootFixture()
+      const list = () =>
+        fixture.peer({ v: 1, operation: 'dev.project.list', body: {} }, fixture.caller)
+      const ids = (reply: Awaited<ReturnType<typeof list>>) => {
+        expect(reply.status).toBe(200)
+        const body = reply.body as { ok: boolean; value: { items: Array<{ id: string }> } }
+        expect(body.ok).toBe(true)
+        return body.value.items.map((item) => item.id)
+      }
+      if (direction === 'hide') {
+        const raw = nodeFs.readFileSync(fixture.foldersFile, 'utf8')
+        writeFileSync(fixture.foldersFile, raw.replace(SSH_PROJECT, idOf(3, 0)))
+      }
+      const expectBefore = (items: string[]) => {
+        if (direction === 'hide') expect(items).toContain(SSH_PROJECT)
+        else expect(items).not.toContain(SSH_PROJECT)
+      }
+      expectBefore(ids(await list()))
+      const stamp = new Date('2026-01-06T00:00:00.000Z')
+      nodeFs.utimesSync(fixture.foldersFile, stamp, stamp)
+      expectBefore(ids(await list()))
+      expectBefore(ids(await list()))
+      const identity = () => {
+        const { dev, ino, size, mtimeNs } = nodeFs.statSync(fixture.foldersFile, { bigint: true })
+        return [dev, ino, size, mtimeNs]
+      }
+      const before = identity()
+      const raw = nodeFs.readFileSync(fixture.foldersFile, 'utf8')
+      // Replace only the remote folder's projectId, not a local project binding.
+      const parsed = JSON.parse(raw) as { folders: Array<{ projectId: string; hostId: string }> }
+      const remote = parsed.folders.find((folder) => folder.hostId === 'ssh:box-a')!
+      remote.projectId = direction === 'hide' ? SSH_PROJECT : idOf(3, 0)
+      const previousId = direction === 'hide' ? idOf(3, 0) : SSH_PROJECT
+      const next = raw.replace(
+        new RegExp(
+          '("projectId"\\s*:\\s*")' + previousId + '("(?=[^{}]*"hostId"\\s*:\\s*"ssh:box-a"))'
+        ),
+        (_match, prefix: string, suffix: string) => prefix + remote.projectId + suffix
+      )
+      expect(next).not.toBe(raw)
+      expect(Buffer.byteLength(next)).toBe(Buffer.byteLength(raw))
+      writeFileSync(fixture.foldersFile, next)
+      nodeFs.utimesSync(fixture.foldersFile, stamp, stamp)
+      expect(identity()).toEqual(before)
+      if (direction === 'hide') expect(ids(await list())).not.toContain(SSH_PROJECT)
+      else expect(ids(await list())).toContain(SSH_PROJECT)
+    }
+  )
+  test('peer project inventory fails closed on malformed same-size folder state', async () => {
+    const fixture = await bootFixture()
+    const list = () =>
+      fixture.peer({ v: 1, operation: 'dev.project.list', body: {} }, fixture.caller)
+    const stamp = new Date('2026-01-06T00:00:00.000Z')
+    await list()
+    nodeFs.utimesSync(fixture.foldersFile, stamp, stamp)
+    const read = async () => {
+      const reply = await list()
+      expect(reply.status).toBe(200)
+      const body = reply.body as { ok: boolean; value: { items: unknown[] } }
+      expect(body.ok).toBe(true)
+      return body.value.items
+    }
+    expect(await read()).toHaveLength(REPO_COUNT)
+    const identity = () => {
+      const { dev, ino, size, mtimeNs } = nodeFs.statSync(fixture.foldersFile, { bigint: true })
+      return [dev, ino, size, mtimeNs]
+    }
+    const before = identity()
+    const raw = nodeFs.readFileSync(fixture.foldersFile, 'utf8')
+    writeFileSync(fixture.foldersFile, '!' + raw.slice(1))
+    nodeFs.utimesSync(fixture.foldersFile, stamp, stamp)
+    expect(identity()).toEqual(before)
+    expect(await read()).toHaveLength(0)
+  })
 })

@@ -36,7 +36,7 @@ export function fileIdentity(path: string): string | undefined {
 }
 
 /** A composite identity over several files; undefined when one cannot be observed. */
-export function fileIdentities(paths: readonly string[]): string | undefined {
+function fileIdentities(paths: readonly string[]): string | undefined {
   const parts: string[] = []
   for (const path of paths) {
     const identity = fileIdentity(path)
